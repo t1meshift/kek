@@ -283,11 +283,11 @@ separates them, at ~8 seconds a frame in float, and it is not a target (see Sett
 
 ## Tier 3 — Engine: prerequisites for levels
 
-- **Own transcendentals.** libm calls across four files: `sinf`/`cosf` (18), `roundf` (4), `tanf` (2),
-  `sqrtf` (2), `floorf`, `fabsf` (2). Table-driven replacements drop the libm dependency and, more
-  importantly, make rendering bit-reproducible across toolchains — libm accuracy is not specified, unlike
-  `+ - * /` and `sqrt`. What they cost with DJGPP's libm, which is fdlibm and never uses the x87's own
-  instructions, in cycles per call on 86Box:
+- **Keep the math calls in libm; custom replacements rejected.** Candidate helpers were benchmarked
+  both per-call and in the actual demo scene on the emulated Pentium 100. Despite wins in isolated
+  microbenchmarks, the real scene showed no measurable frame-time improvement. The extra code and
+  maintenance do not pay for themselves, so this optimization is abandoned and `libm` stays.
+  Reference costs for DJGPP's fdlibm on 86Box, in cycles per call:
 
   | | Pentium 100 | 486DX2-66 |
   | --- | --- | --- |
@@ -299,23 +299,8 @@ separates them, at ~8 seconds a frame in float, and it is not a target (see Sett
   | `lrintf` | 65 | 147 |
   | `(int)` cast | 26 | 58 |
 
-  Per frame that is small next to the pixels: camera trigonometry is once per view and model
-  trigonometry once per model; `sqrtf` per face in the light costs ~1 ms and ~2.5 ms for 300 faces. `floorf` was twice per
-  texel under `REPEAT`, ~33 ms of a full-screen wall on the Pentium, until the scanline rasteriser
-  wrapped with a mask; it is left only where a span end lands past ±32,768 texels, and in the
-  per-pixel sampler that textures whose sides are not powers of two still go through. `sqrtf` has a
-  cheap fix: `sqrtf` stays a library call even with
-  `-fno-math-errno`, but `(float)__builtin_sqrtl(x)` under it is one `fsqrt`, ~70 and ~85 cycles, and
-  rounds to the same float (a 64-bit intermediate is more than the 2 × 24 + 2 bits double rounding of
-  a square root needs to be harmless). The builtin is GCC and Clang only, so it wants a small helper
-  with `sqrtf` as the fallback. `-fno-math-errno` for the library is safe regardless — nothing reads
-  `errno` — and the span loop wants it for `lrintf`, which it makes a single `fistp`.
-  `-funsafe-math-optimizations` would also give `fsqrt`, but it licenses reassociation, which golden
-  frames cannot have. Together with `-ffp-contract=off` and no fast-math this puts golden-frame tests back on the
-  table — per instruction set, not across them: with geometry staying float (Settled decisions), x87
-  and SSE builds differ in intermediate precision, and the benchmark's checksums already do. The x87
-  frames matched bit for bit between a desktop `-m32 -mfpmath=387` build and DJGPP on 86Box, so one
-  set of golden frames for x87 and one for SSE would cover every target and the CI.
+  These isolated call costs did not predict a visible improvement in the real workload. Keep future
+  math changes out of scope unless they show an end-to-end gain on the Pentium demo scene.
 
 ## Tier 4 — Levels (`.klf`)
 

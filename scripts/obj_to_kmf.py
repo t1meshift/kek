@@ -377,6 +377,56 @@ def emit_indexed_bmp_with_engine_palette(
     indexed.save(dst_path, format="BMP", bits=8)
 
 
+PALETTE_MATERIAL_PREFIX = "pal_"
+
+
+def palette_material_index(material: str) -> int | None:
+    """A material named pal_<N>, N in 0..255, is palette index N, exactly.
+
+    Blender writes a material's Principled base colour as Kd, in linear
+    space, so matching Kd against the palette is approximate at best. A
+    name says which index is meant. Blender may add a suffix to a
+    duplicated name (pal_12.001); everything after the digits is ignored.
+    """
+    if not material.startswith(PALETTE_MATERIAL_PREFIX):
+        return None
+    digits = ""
+    for ch in material[len(PALETTE_MATERIAL_PREFIX):]:
+        if not ch.isdigit():
+            break
+        digits += ch
+    if not digits:
+        return None
+    index = int(digits)
+    if index > 255:
+        raise ObjConversionError(f"Material {material!r} names palette index {index}, past 255")
+    return index
+
+
+def convert_right_handed(
+    vertices: list[tuple[float, float, float]],
+    normals: list[tuple[float, float, float]],
+    triangles: list[ObjTriangle],
+) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]], list[ObjTriangle]]:
+    """OBJ is right-handed; kek is left-handed: x right, y up, z forward.
+
+    Mirroring x and reversing each triangle's winding takes one to the other
+    without turning the model inside out or mirroring it. With Blender's
+    default OBJ export (forward -Z, up Y) the model's front, Blender's -Y,
+    ends up facing kek's +Z, and its own left, Blender's +X, at kek's -X.
+    """
+    vertices = [(-x, y, z) for x, y, z in vertices]
+    normals = [(-x, y, z) for x, y, z in normals]
+    triangles = [
+        ObjTriangle(
+            vertices=(t.vertices[0], t.vertices[2], t.vertices[1]),
+            material=t.material,
+        )
+        for t in triangles
+    ]
+    return vertices, normals, triangles
+
+
 def build_face_colors_from_materials(
     triangles: list[ObjTriangle],
     mtllibs: list[Path],
@@ -390,6 +440,12 @@ def build_face_colors_from_materials(
     for triangle in triangles:
         if triangle.material is None:
             face_colors.append(15)
+            continue
+
+        index = palette_material_index(triangle.material)
+        if index is not None:
+            face_colors.append(index)
+            found_any = True
             continue
 
         rgb = material_colors.get(triangle.material)
@@ -507,8 +563,11 @@ def convert_obj_to_kmdl(
     convert_texture: bool,
     nearest: bool,
     keep_uvs: bool,
+    right_handed: bool = False,
 ) -> tuple[Path | None, str | None]:
     vertices, uvs, normals, triangles, mtllibs = parse_obj(src_path)
+    if right_handed:
+        vertices, normals, triangles = convert_right_handed(vertices, normals, triangles)
     uvs = transform_uvs(uvs, keep_uvs=keep_uvs)
     vertices, vertex_remap = compact_entries(vertices)
     uvs, uv_remap = compact_entries(uvs)
@@ -626,6 +685,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Keep OBJ UVs unchanged instead of flipping the V coordinate during export",
     )
+    parser.add_argument(
+        "--right-handed",
+        action="store_true",
+        help="Treat the OBJ as right-handed, as Blender and most tools write it: mirror x and "
+        "reverse the winding for kek's left-handed space. With Blender's default export "
+        "(forward -Z, up Y) the model's front faces kek's +Z. Without it, such a model "
+        "draws inside out",
+    )
     return parser
 
 
@@ -646,6 +713,7 @@ def main() -> int:
             convert_texture=args.convert_texture,
             nearest=args.nearest,
             keep_uvs=args.keep_uvs,
+            right_handed=args.right_handed,
         )
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)

@@ -45,6 +45,10 @@ After any change that affects what is drawn, take a shot and look at it.
 | `platform/main_headless.c` | The headless runner above |
 | `platform/platform_assets_fs.c` | Assets from files under a root directory |
 | `platform/png_write.c` | Indexed PNG writer for the runner |
+| `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides on one PNG |
+| `ART_DIRECTION.md` | The game's look: palette roles, budgets, shapes. Fill it in before making models |
+| `.claude/skills/kek-models/` | How to make a model in Blender (through its MCP server) and get it into the game |
+| `art/` | Sources: `.blend` files, kept next to the game (create it) |
 | `assets/` | Copied next to the executables on every build |
 
 New `.c` files go into `game_core` in `CMakeLists.txt`. Nothing under `src/`
@@ -145,12 +149,17 @@ then `kek_3d_begin_view` again for the main view.
 are in kek's `scripts/` and need Python 3 with Pillow:
 
 ```sh
-python3 <kek>/scripts/obj_to_kmf.py model.obj assets/model.kmf --convert-texture
+python3 <kek>/scripts/obj_to_kmf.py model.obj assets/model.kmf --right-handed --convert-texture
 python3 <kek>/scripts/bmp_to_kif.py --nearest texture.bmp assets/texture.kif
+./build/Debug/game_model_view assets/model.kmf --out model.png
 ```
 
-KIF images are up to 1024×1024. `--nearest` maps colours to the nearest
-palette entry instead of refusing ones that are not in it.
+`--right-handed` is for OBJ from Blender and most tools; without it such a
+model draws inside out. Materials named `pal_<N>` give their faces palette
+index N exactly. KIF images are up to 1024×1024. `--nearest` maps colours to
+the nearest palette entry instead of refusing ones that are not in it. For
+making models, follow the `kek-models` skill: it has the budgets, the
+orientation and the tested Blender export.
 
 ## Levels and collision
 

@@ -108,6 +108,20 @@ if(NOT EMSCRIPTEN)
   target_include_directories(game_headless PRIVATE platform)
   target_link_libraries(game_headless PRIVATE game_core)
 
+  # One model as the engine draws it, from all sides, as a PNG. The check for
+  # a model out of Blender; see the comment in platform/model_view.c.
+  add_executable(game_model_view
+    platform/model_view.c
+    platform/png_write.h
+    platform/png_write.c
+    platform/platform_assets_fs.h
+    platform/platform_assets_fs.c
+  )
+  set_target_properties(game_model_view PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  game_warnings(game_model_view)
+  target_include_directories(game_model_view PRIVATE platform)
+  target_link_libraries(game_model_view PRIVATE kek::kek)
+
   # Both executables read "./assets/", so the assets go next to them. One
   # target copies them for both; two post-build steps would race.
   add_custom_target(game_assets

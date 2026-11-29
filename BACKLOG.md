@@ -311,26 +311,13 @@ rendering is a single hardcoded `kek_3d_draw_model` call.
 
 - An entity/instance concept in the engine: a pooled array of `{model handle, texture handle, transform,
   flags}` and a draw pass over it, following the existing `KEK_ModelPool` pattern.
-- **No model animation.** The most important of what is left here, and it wants thinking through
-  before code. Models will be made by vibecoding too, in Blender driven through its MCP server, so
-  the pipeline is part of the design: the export has to be a script an agent can run from a
-  `.blend` (or a glTF out of it) to frames and clips, with errors it can read, and a model's frames
-  should be checkable headless the way levels are now. `KEK_model` has one vertex array and KMF v1 stores one pose;
-  `kek_3d_draw_model` only rotates and places that static mesh. Characters need multiple named
-  clips over a shared set of MDL-style vertex frames and one set of faces and UVs: at least a
-  looping walk and one-shot death, with attacks and idle as needed. A clip needs its frame range,
-  rate and playback mode; an instance selects a clip and tracks its time independently of other
-  instances. Death can hold its last frame, while an attack can return to idle or walk when it
-  finishes. Try frame selection first; interpolation between sparse keyframes is optional if its
-  look and CPU cost justify it. No skeletal animation. Independently transformed rigid parts
-  are another option for models with visible joints. Plan for roughly 4–8 named attachment
-  points per animated model: each frame gives their position and orientation, so an instance
-  can equip separate weapons, a head or props without storing those vertices in every parent
-  frame. Slots need not all have a visible child; each drawn child adds a model draw. Decide
-  frame packing, clip metadata and the exact attachment limit with a real animated asset before
-  changing KMF or the draw API. Keep attached children in the instance too. Initially all frames
-  of a loaded model stay in the application's arena, shared by its instances; add an evicting
-  model cache only if real level assets show that it is needed.
+- **No model animation.** The most important of what is left here. Designed, not built:
+  [docs/animation.md](docs/animation.md) has the decisions — vertex frames with a box each,
+  characters as rigid parts baked into those frames (no rigging), stepped playback, clips with
+  events, up to 8 tags, KMF version 2, and one exporter running inside Blender for static and
+  animated models — and the plan, which starts with a prototype character made in Blender
+  through MCP before the format is fixed. All frames of a loaded model stay in the application's
+  arena, shared by its instances; an evicting model cache only if real level assets need one.
 - The `.klf` format, magic `KLVL`: header, model table (paths), instance table (transform plus model
   index), camera spawn, and the light: per-vertex shade for level geometry, a light per zone, fog. Same
   discipline as KMF — fixed-size records, bounds-checked, no allocation. Level geometry is brushes

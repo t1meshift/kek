@@ -1668,11 +1668,12 @@ static int kek_3d_screen_visible_(const KEK_engine* e, KEK_IVec2 sv[3]) {
         && kek_area_triangle_signed(sv) >= 1.f;
 }
 
-/* The model's byte coordinates are in [0, 255]. Test the transformed box
-   against a view-space plane using its exact support radius along that plane.
-   A small tolerance keeps float roundoff from rejecting a touching box. */
-static int kek_3d_model_outside_plane_(const KEK_Mat3* to_view, KEK_FVec3 center, KEK_FVec3 normal) {
-    const float half = 127.5f;
+/* The model's stored coordinates are in [0, 2 * half]: half is 127.5 for a
+   byte an axis, 32767.5 for two. Test the transformed box against a
+   view-space plane using its exact support radius along that plane. A small
+   tolerance keeps float roundoff from rejecting a touching box. */
+static int kek_3d_model_outside_plane_(const KEK_Mat3* to_view, KEK_FVec3 center, KEK_FVec3 normal,
+                                       float half) {
     float distance, support, tolerance;
 
     if (!kek_3d_finite_(center)) return 0;
@@ -1693,28 +1694,29 @@ static int kek_3d_model_outside_plane_(const KEK_Mat3* to_view, KEK_FVec3 center
 #define KEK_3D_MODEL_FRUSTUM_CULL 1
 #endif
 static int kek_3d_model_outside_frustum_(const KEK_3D_Lens_* lens, const KEK_camera* camera,
-                                        const KEK_Mat3* to_view, KEK_FVec3 origin, KEK_engine* e) {
+                                        const KEK_Mat3* to_view, KEK_FVec3 origin, KEK_engine* e,
+                                        float half) {
     KEK_FVec3 left = {lens->focal_length, 0.f, lens->aspect_ratio * (1.f + 2.f / (float)e->w)};
     KEK_FVec3 right = {-lens->focal_length, 0.f, lens->aspect_ratio};
     KEK_FVec3 top = {0.f, -lens->focal_length, 1.f + 2.f / (float)e->h};
     KEK_FVec3 bottom = {0.f, lens->focal_length, 1.f};
-    KEK_FVec3 center = kek_mat3_apply(*to_view, (KEK_FVec3){127.5f, 127.5f, 127.5f});
+    KEK_FVec3 center = kek_mat3_apply(*to_view, (KEK_FVec3){half, half, half});
     float z_radius, z_tolerance;
 
     center.x += origin.x;
     center.y += origin.y;
     center.z += origin.z;
     if (!kek_3d_finite_(center)) return 0;
-    z_radius = 127.5f * (fabsf(to_view->m[6]) + fabsf(to_view->m[7]) + fabsf(to_view->m[8]));
+    z_radius = half * (fabsf(to_view->m[6]) + fabsf(to_view->m[7]) + fabsf(to_view->m[8]));
     if (!(z_radius >= 0.f && z_radius <= FLT_MAX)) return 0;
     z_tolerance = 1.e-5f * (fabsf(center.z) + z_radius + camera->far_plane + 1.f);
     if (center.z + z_radius < camera->near_plane - z_tolerance
         || center.z - z_radius > camera->far_plane + z_tolerance) return 1;
 
-    return kek_3d_model_outside_plane_(to_view, center, left)
-        || kek_3d_model_outside_plane_(to_view, center, right)
-        || kek_3d_model_outside_plane_(to_view, center, top)
-        || kek_3d_model_outside_plane_(to_view, center, bottom);
+    return kek_3d_model_outside_plane_(to_view, center, left, half)
+        || kek_3d_model_outside_plane_(to_view, center, right, half)
+        || kek_3d_model_outside_plane_(to_view, center, top, half)
+        || kek_3d_model_outside_plane_(to_view, center, bottom, half);
 }
 
 /* Clipped triangles still need the screen-space winding/coverage check. */
@@ -1823,7 +1825,8 @@ void kek_3d_draw_model(KEK_engine *e, KEK_model *mdl, KEK_Transform3D transform)
     uint32_t i;
     int row;
 
-    if (!e || !e->view_valid || !mdl || !kek_3d_finite_(transform.position)
+    if (!e || !e->view_valid || !mdl || (!mdl->verts && !mdl->verts_wide)
+        || !kek_3d_finite_(transform.position)
         || !kek_3d_finite_(transform.rotation) || !kek_3d_finite_(transform.scale)
         || !kek_3d_finite_(mdl->scale) || !kek_3d_finite_(mdl->offset)) return;
     mark = kek_arena_temp_mark(&e->arena);
@@ -1860,7 +1863,9 @@ void kek_3d_draw_model(KEK_engine *e, KEK_model *mdl, KEK_Transform3D transform)
     /* Large models wholly outside the view can be dropped before allocating
        temporary vertex arrays or transforming every vertex. */
 #if KEK_3D_MODEL_FRUSTUM_CULL
-    if (mdl->verts_count >= 16 && kek_3d_model_outside_frustum_(&lens, camera, &to_view, origin, e)) {
+    if (mdl->verts_count >= 16
+        && kek_3d_model_outside_frustum_(&lens, camera, &to_view, origin, e,
+                                         mdl->verts_wide ? 32767.5f : 127.5f)) {
         kek_arena_temp_release(&e->arena, mark);
         return;
     }
@@ -1875,8 +1880,19 @@ void kek_3d_draw_model(KEK_engine *e, KEK_model *mdl, KEK_Transform3D transform)
     }
 
     for (i = 0; i < mdl->verts_count; ++i) {
-        KEK_model_vertex q = mdl->verts[i];
-        float x = (float)q.x, y = (float)q.y, z = (float)q.z;
+        float x, y, z;
+        /* The same branch every time round, so a predicted one. */
+        if (mdl->verts_wide) {
+            KEK_model_vertex_wide q = mdl->verts_wide[i];
+            x = (float)q.x;
+            y = (float)q.y;
+            z = (float)q.z;
+        } else {
+            KEK_model_vertex q = mdl->verts[i];
+            x = (float)q.x;
+            y = (float)q.y;
+            z = (float)q.z;
+        }
         /* Keep the fixed matrix in this loop instead of passing its nine
            floats by value through an external call for every vertex. */
         KEK_FVec3 v = {

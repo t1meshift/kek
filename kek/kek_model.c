@@ -75,26 +75,38 @@ KEK_model KEK_CUBE_MODEL = {
     .face_uvs_count = 12
 };
 
-/* One axis: the step and the start, from the least and greatest coordinate. */
-static void kek_model_axis_(float least, float greatest, float* out_scale, float* out_offset) {
+/* One axis: the step and the start, from the least and greatest coordinate,
+   for steps 0..most. */
+static void kek_model_axis_(float least, float greatest, float most, float* out_scale, float* out_offset) {
     float extent = greatest - least;
 
     *out_offset = least;
-    *out_scale = extent > 0.f ? extent / 255.f : 0.f;
+    *out_scale = extent > 0.f ? extent / most : 0.f;
 }
 
-/* The step nearest value, written so that NaN fails the first test. */
-static uint8_t kek_model_step_(float value, float offset, float scale) {
-    float step;
+/* The step nearest value, 0..most, written so that NaN fails the first
+   test. Wide steps in double: a float's 24 bits are too few to round a
+   position near the top of a large box to the nearest of 65,536 steps.
+   Byte steps stay in float, as they always were, so no model a file or a
+   game already has moves by a step. */
+static uint16_t kek_model_step_(float value, float offset, float scale, float most) {
+    double step;
 
     if (!(scale > 0.f)) {
         return 0;
     }
-    step = (value - offset) / scale + 0.5f;
-    if (!(step >= 0.f)) {
+    if (most > 255.f) {
+        step = ((double)value - (double)offset) / (double)scale + 0.5;
+    } else {
+        /* Through a float variable: on x87 the expression is computed wider,
+           and only the assignment rounds it back to what it used to be. */
+        float narrow = (value - offset) / scale + 0.5f;
+        step = (double)narrow;
+    }
+    if (!(step >= 0.)) {
         return 0;
     }
-    return step >= 255.f ? 255 : (uint8_t)step;
+    return step >= (double)most ? (uint16_t)most : (uint16_t)step;
 }
 
 /* The box around the coordinates that are numbers, one axis at a time, so a
@@ -116,34 +128,52 @@ static void kek_model_extend_(float value, int* found, float* least, float* grea
 void kek_model_quantise(KEK_model* model, const KEK_FVec3* positions) {
     KEK_FVec3 least = {0.f, 0.f, 0.f}, greatest = {0.f, 0.f, 0.f};
     int found_x = 0, found_y = 0, found_z = 0;
+    float most;
     uint16_t i;
 
-    if (!model || !positions) {
+    if (!model || !positions || (!model->verts && !model->verts_wide)) {
         return;
     }
+    most = model->verts_wide ? 65535.f : 255.f;
 
     for (i = 0; i < model->verts_count; ++i) {
         kek_model_extend_(positions[i].x, &found_x, &least.x, &greatest.x);
         kek_model_extend_(positions[i].y, &found_y, &least.y, &greatest.y);
         kek_model_extend_(positions[i].z, &found_z, &least.z, &greatest.z);
     }
-    kek_model_axis_(least.x, greatest.x, &model->scale.x, &model->offset.x);
-    kek_model_axis_(least.y, greatest.y, &model->scale.y, &model->offset.y);
-    kek_model_axis_(least.z, greatest.z, &model->scale.z, &model->offset.z);
+    kek_model_axis_(least.x, greatest.x, most, &model->scale.x, &model->offset.x);
+    kek_model_axis_(least.y, greatest.y, most, &model->scale.y, &model->offset.y);
+    kek_model_axis_(least.z, greatest.z, most, &model->scale.z, &model->offset.z);
 
     for (i = 0; i < model->verts_count; ++i) {
-        model->verts[i].x = kek_model_step_(positions[i].x, model->offset.x, model->scale.x);
-        model->verts[i].y = kek_model_step_(positions[i].y, model->offset.y, model->scale.y);
-        model->verts[i].z = kek_model_step_(positions[i].z, model->offset.z, model->scale.z);
+        uint16_t x = kek_model_step_(positions[i].x, model->offset.x, model->scale.x, most);
+        uint16_t y = kek_model_step_(positions[i].y, model->offset.y, model->scale.y, most);
+        uint16_t z = kek_model_step_(positions[i].z, model->offset.z, model->scale.z, most);
+        if (model->verts_wide) {
+            model->verts_wide[i] = (KEK_model_vertex_wide){x, y, z};
+        } else {
+            model->verts[i] = (KEK_model_vertex){(uint8_t)x, (uint8_t)y, (uint8_t)z};
+        }
     }
 }
 
 KEK_FVec3 kek_model_position(const KEK_model* model, uint16_t index) {
-    KEK_model_vertex v = model->verts[index];
+    float x, y, z;
 
+    if (model->verts_wide) {
+        KEK_model_vertex_wide v = model->verts_wide[index];
+        x = (float)v.x;
+        y = (float)v.y;
+        z = (float)v.z;
+    } else {
+        KEK_model_vertex v = model->verts[index];
+        x = (float)v.x;
+        y = (float)v.y;
+        z = (float)v.z;
+    }
     return (KEK_FVec3){
-        model->offset.x + model->scale.x * (float)v.x,
-        model->offset.y + model->scale.y * (float)v.y,
-        model->offset.z + model->scale.z * (float)v.z
+        model->offset.x + model->scale.x * x,
+        model->offset.y + model->scale.y * y,
+        model->offset.z + model->scale.z * z
     };
 }

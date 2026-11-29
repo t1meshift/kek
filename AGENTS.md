@@ -15,7 +15,7 @@ the engine from the user's side.
 
 | Path | What |
 | --- | --- |
-| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h` |
+| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h`. Rendering in `kek_2d`/`kek_3d`, models and textures in `kek_model`/`kek_texture`/`kek_pool`, level geometry and collision in `kek_brush`/`kek_collide` |
 | `demo/` | The demo scene and its platform layers: SDL3 (desktop, browser), DOS, headless |
 | `template/` | The starter game a new game is copied from. A project of its own over `kek::kek` |
 | `tests/` | Unity suites, one executable each, run by CTest |

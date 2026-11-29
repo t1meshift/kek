@@ -119,6 +119,8 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_arena.h
   kek/include/kek_asset.h
   kek/include/kek_asset_memory.h
+  kek/include/kek_brush.h
+  kek/include/kek_collide.h
   kek/include/kek_keyboard.h
   kek/include/kek_light.h
   kek/include/kek_macro.h
@@ -136,6 +138,8 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_file_model.h
   kek/kek_internal.h
   kek/kek_arena.c
+  kek/kek_brush.c
+  kek/kek_collide.c
   kek/kek_default_font.c
   kek/kek_model.c
   kek/kek_palette.c

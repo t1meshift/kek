@@ -44,8 +44,9 @@ static size_t kek_pool_array_size_(uint16_t count, size_t element) {
 static void kek_pool_model_layout_(uint16_t verts_count, uint16_t faces_count, uint16_t uvs_count, unsigned flags,
                                    KEK_ModelLayout_* out) {
     int has_uvs = (flags & KEK_MODEL_FACE_UVS) != 0;
+    size_t vertex = (flags & KEK_MODEL_WIDE_VERTS) ? sizeof(KEK_model_vertex_wide) : sizeof(KEK_model_vertex);
 
-    out->faces = kek_pool_array_size_(verts_count, sizeof(KEK_model_vertex));
+    out->faces = kek_pool_array_size_(verts_count, vertex);
     out->colors = out->faces + kek_pool_array_size_(faces_count, sizeof(KEK_model_face));
     out->uvs = out->colors + ((flags & KEK_MODEL_FACE_COLORS) ? kek_pool_array_size_(faces_count, 1u) : 0);
     out->face_uvs = out->uvs + (has_uvs ? kek_pool_array_size_(uvs_count, sizeof(KEK_FVec2)) : 0);
@@ -252,7 +253,13 @@ KEK_ModelHandle kek_model_create(KEK_engine* e, uint16_t verts_count, uint16_t f
     mdl = &slot->model;
     /* Every offset in the layout is on an alignment boundary, and so is the
        block, which is what makes these casts sound. */
-    mdl->verts = (KEK_model_vertex*)data;
+    if (flags & KEK_MODEL_WIDE_VERTS) {
+        mdl->verts = 0;
+        mdl->verts_wide = (KEK_model_vertex_wide*)data;
+    } else {
+        mdl->verts = (KEK_model_vertex*)data;
+        mdl->verts_wide = 0;
+    }
     mdl->scale = (KEK_FVec3){ 0.f, 0.f, 0.f };
     mdl->offset = (KEK_FVec3){ 0.f, 0.f, 0.f };
     mdl->faces = (KEK_model_face*)(data + layout.faces);
@@ -277,8 +284,11 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
     unsigned flags = 0;
     uint16_t colors_count, face_uvs_count, uvs_count;
 
-    if (!source || !source->verts || !source->faces) {
+    if (!source || (!source->verts && !source->verts_wide) || !source->faces) {
         return KEK_MODEL_HANDLE_INVALID;
+    }
+    if (source->verts_wide) {
+        flags |= KEK_MODEL_WIDE_VERTS;
     }
     colors_count = source->face_colors ? source->colors_count : 0;
     face_uvs_count = source->face_uvs && source->uvs ? source->face_uvs_count : 0;
@@ -300,7 +310,11 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
         return KEK_MODEL_HANDLE_INVALID;
     }
 
-    memcpy(mdl->verts, source->verts, sizeof(mdl->verts[0]) * source->verts_count);
+    if (source->verts_wide) {
+        memcpy(mdl->verts_wide, source->verts_wide, sizeof(mdl->verts_wide[0]) * source->verts_count);
+    } else {
+        memcpy(mdl->verts, source->verts, sizeof(mdl->verts[0]) * source->verts_count);
+    }
     memcpy(mdl->faces, source->faces, sizeof(mdl->faces[0]) * source->faces_count);
     mdl->scale = source->scale;
     mdl->offset = source->offset;

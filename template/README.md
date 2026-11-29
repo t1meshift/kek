@@ -1,8 +1,9 @@
 # A game on kek
 
-The starting point for a game: one scene with a floor, spinning cubes, a
-free-flying camera and a HUD, a window build (SDL3, desktop and browser) and a
-headless build that writes frames as PNG.
+The starting point for a game: a level of three rooms built from boxes, a
+first-person player that collides, climbs stairs and jumps, five cubes to
+collect and a HUD; a window build (SDL3, desktop and browser) and a headless
+build that writes frames as PNG.
 
 Copy this directory into a new repository, then:
 
@@ -16,7 +17,7 @@ cmake --build build
 (`cmake --install` in kek's tree), pass `-DCMAKE_PREFIX_PATH=<prefix>` instead.
 SDL3 is taken from the system or fetched.
 
-W/A/S/D move, arrows look, Space/Shift go up and down.
+W/A/S/D walk, Shift runs, Space jumps, arrows look.
 
 [AGENTS.md](AGENTS.md) explains the headless runner, the layout and the
 engine; it is written for coding agents and works as well for people.

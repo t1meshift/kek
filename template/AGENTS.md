@@ -38,7 +38,9 @@ After any change that affects what is drawn, take a shot and look at it.
 | Path | What |
 | --- | --- |
 | `src/game.h` | Frame size, asset memory budget, `game_init()` |
-| `src/game.c` | The starting scene. Replace it; keep the patterns |
+| `src/game.c` | The starting scene: walk the level, collect cubes. Replace it; keep the patterns |
+| `src/level.c` | The level as rooms of brushes (boxes): drawn and solid at once |
+| `src/player.c` | First-person player: walk, run, jump, climb steps, camera |
 | `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
 | `platform/main_headless.c` | The headless runner above |
 | `platform/platform_assets_fs.c` | Assets from files under a root directory |
@@ -83,8 +85,9 @@ numbering, same as SDL). There is no mouse or gamepad yet.
 **Coordinates.** Y is up. At yaw 0 the camera looks down +Z, and +X is to the
 right. A `KEK_camera` has `position`, `rotation` (radians, Euler), `fov` in
 degrees, `near_plane`, `far_plane`; start from `KEK_DEFAULT_CAMERA`. For a
-yaw/pitch camera, convert with `game_camera_rotation_` in `game.c`: plain
-Euler angles roll once you pitch after turning.
+yaw/pitch camera, convert with `game_player_rotation_` in `player.c`: plain
+Euler angles roll once you pitch after turning. A unit is about a metre: the
+player is 1.6 tall.
 
 **Drawing a frame.** `render` gets a frame cleared to palette index 0 with an
 empty depth buffer. The order:
@@ -116,12 +119,16 @@ end)` and `kek_3d_set_fog_color(e, index)` fade by view depth.
 `KEK_MODEL_FACE_COLORS` (a palette index per face) and/or `KEK_MODEL_FACE_UVS`
 (a texture). Fill positions through `kek_model_quantise(m, positions)`, then
 `faces`, `face_colors` or `uvs` + `face_uvs`, then `m->texture`. See
-`game_make_floor_` and `game_make_pyramid_`. Things to know:
+`game_make_pyramid_`. Things to know:
 - Faces are triangles, **clockwise as seen from the side that shows**; the
   other side is culled. A face that vanishes is wound the wrong way.
 - Vertices are stored as a byte per axis inside the model's bounding box: a
-  model 64 units across has quarter-unit steps. Build big levels from several
-  models, not one.
+  model 64 units across has quarter-unit steps. Fine for props and
+  characters. For anything level-sized, add `KEK_MODEL_WIDE_VERTS`: two bytes
+  an axis, a thousandth of a unit across 64. Brush models always are.
+- A model wholly outside the view is dropped before its vertices are
+  transformed, but only one with 16 vertices or more: a room is, a crate is
+  not. That is why the level is one model per room, not per box.
 - `kek_default_cube_model_handle(e)` is a unit cube with the default texture,
   never destroyed.
 
@@ -145,19 +152,66 @@ python3 <kek>/scripts/bmp_to_kif.py --nearest texture.bmp assets/texture.kif
 KIF images are up to 1024×1024. `--nearest` maps colours to the nearest
 palette entry instead of refusing ones that are not in it.
 
+## Levels and collision
+
+**Brushes** (`kek_brush.h`). A level is solid boxes: a floor is a slab, a
+wall is a slab, a step is a box. `KEK_Brush` is a `KEK_AABB` plus a palette
+colour and which `sides` to build (0 = all six; a floor needs only
+`KEK_BRUSH_POS_Y`). `kek_brush_model(e, brushes, count, texture, repeat)`
+makes one model out of a list of them: textured with UVs in world space, one
+repeat every `repeat` units, so neighbouring walls line up; draw it under
+`KEK_TEXTURE_WARP_REPEAT`. With `KEK_TEXTURE_HANDLE_INVALID` each brush is
+its flat colour. `level.c` builds each room as two models, textured walls and
+plain floors, and copies every brush's box into `level.solids`.
+
+Things to know when editing `level.c`:
+- Brushes that only touch leave no gap; brushes that stop short do, and
+  you see the sky through it. Run floors under doorways.
+- Coordinates are best kept on a grid of 0.25; corners land within a
+  thousandth of where they are put.
+- Watch the counts: `GAME_LEVEL_MAX_SOLIDS`, `GAME_LEVEL_MAX_MODELS`, the
+  engine's model table (64 by default, `KEK_desc.models`) and
+  `GAME_ASSET_BUDGET`. When a room does not fit, the HUD says so.
+
+**Collision** (`kek_collide.h`), all against an array of `KEK_AABB` the game
+owns, so a door is a box the game moves:
+- `kek_move_aabb(boxes, n, &body, delta, step_height)` moves a box as far as
+  it can: y, then x, then z, stopping just short of what is in the way
+  (`KEK_MOVE_SKIN`) and sliding along it. Returns `KEK_MOVE_GROUND`,
+  `_CEILING`, `_HIT_X`, `_HIT_Z`, `_STEPPED`. With `step_height` above 0 and
+  the body on the ground, it climbs anything up to that high: stairs are
+  boxes. Nothing tunnels, however fast.
+- `kek_ray_aabbs(boxes, n, origin, dir, max_t, &hit)` finds the nearest box
+  along a ray: shots, line of sight, what the crosshair is on. `hit.t`,
+  `hit.point`, `hit.normal`, `hit.index`.
+- `kek_aabb_overlap(a, b)` for triggers and pickups. Touching is not
+  overlapping.
+- Boxes do not rotate: a turned prop collides as the box around it (see the
+  pyramid in `game.c`).
+
+**The player** (`player.c`) is a 0.6 × 1.6 × 0.6 box with gravity, a jump
+of about 1.05 and a 0.35 step, moved through `level.solids` every update. Its
+numbers are the `GAME_PLAYER_*` defines at the top.
+
+To check movement, script it headless and read the bottom HUD line, which
+prints the feet position, `ground`/`air` and the distance the crosshair ray
+hit. For example, from the spawn to the top of the stairs:
+
+```sh
+./build/Debug/game_headless --frames 200 --hold d:0-20 --hold w:21-80 --hold a:81-101 --hold w:102-199 --shot top.png --scale 2
+```
+
 ## What the engine does not have yet
 
-Write these in the game for now, in plain C over fixed arrays:
-
 - **Entities.** Keep an array of structs with a model handle and a
-  `KEK_Transform3D` and draw them in a loop, as the starting scene does.
-- **Collision.** Axis-aligned boxes and a sphere or box for the player are
-  enough for rooms. Resolve one axis at a time so the player slides along
-  walls.
-- **Animation.** No vertex animation. Move rigid parts as separate models.
-- **Levels.** No level format yet. Build levels in code from boxes, or export
-  pieces from Blender to OBJ and convert them.
-- **Audio, mouse, gamepad.** None. Audio would go in `platform/` through SDL3.
+  `KEK_Transform3D` and draw them in a loop, as the pickups do.
+- **Animation.** No vertex animation yet. Move rigid parts as separate
+  models.
+- **A level file format.** Levels are C in `level.c` for now.
+- **Audio, mouse, gamepad.** None. They will come as engine interfaces that
+  each platform implements, SDL and DOS alike, so do not wire them to SDL in
+  `platform/` on your own.
+- **Skyboxes.** Clear to a colour and use fog.
 
 ## Rules
 

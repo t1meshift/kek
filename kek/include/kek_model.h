@@ -31,6 +31,13 @@ typedef struct KEK_model_vertex {
     uint8_t x, y, z;
 } KEK_model_vertex;
 
+/* Two bytes an axis, for what a byte is too coarse for: level geometry,
+   where a room 64 units across would step in quarter units and open seams
+   between pieces. 65,536 steps put the same room's within a thousandth. */
+typedef struct KEK_model_vertex_wide {
+    uint16_t x, y, z;
+} KEK_model_vertex_wide;
+
 /* Three indices into verts. */
 typedef struct KEK_model_face {
     uint16_t a, b, c;
@@ -52,8 +59,12 @@ typedef struct KEK_model_face_uv {
    are either absent or faces_count long; colors_count and face_uvs_count say
    how many of their entries a model built by hand has filled. */
 struct KEK_model {
+    /* Exactly one of the two is set: verts for a byte an axis, verts_wide for
+       two (KEK_MODEL_WIDE_VERTS). */
     KEK_model_vertex* verts;
-    /* Vertex i is at offset + scale * verts[i], axis by axis. */
+    KEK_model_vertex_wide* verts_wide;
+    /* Vertex i is at offset + scale * verts[i], axis by axis; the same with
+       verts_wide[i]. The step is the box divided by 255 or by 65535. */
     KEK_FVec3 scale;
     KEK_FVec3 offset;
     KEK_model_face* faces;
@@ -79,11 +90,15 @@ struct KEK_model {
 /* Which per-face arrays a model has beyond vertices and faces. */
 #define KEK_MODEL_FACE_COLORS 1u
 #define KEK_MODEL_FACE_UVS 2u
+/* verts_wide instead of verts: two bytes an axis. Not a per-face array, but
+   it is chosen at creation like them. */
+#define KEK_MODEL_WIDE_VERTS 4u
 
 /* A model with room for exactly this many vertices, faces and, under
    KEK_MODEL_FACE_UVS, UVs, zeroed, its counts set to the sizes asked for:
    colors_count and face_uvs_count are faces_count when the flag is there and
-   0, with a null array, when it is not; uvs_count is 0 without the flag. The
+   0, with a null array, when it is not; uvs_count is 0 without the flag.
+   Under KEK_MODEL_WIDE_VERTS verts is null and verts_wide is set. The
    storage comes from the engine's arena, all of it in one block, so the sizes
    have to be known up front — there is no growing a model later.
    KEK_MODEL_HANDLE_INVALID when the arena or the handle table is full. */
@@ -93,7 +108,8 @@ KEK_ModelHandle kek_model_create(KEK_engine* e, uint16_t verts_count, uint16_t f
    faces_count for colours or face UVs are refused. */
 KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source);
 /* Sets the model's scale and offset to the box around positions, and its
-   verts_count vertices to the nearest step inside it. positions has
+   verts_count vertices to the nearest step inside it, 256 or 65,536 of them
+   an axis. A position at either end of the box is stored exactly. positions has
    verts_count entries. A box with no depth along an axis gets a scale of 0
    there, and a position that is not a number comes out at the box's corner. */
 void kek_model_quantise(KEK_model* model, const KEK_FVec3* positions);

@@ -1,11 +1,12 @@
 /*
-The starting scene: a floor, a few spinning cubes, a pyramid built by hand, a
-free-flying camera and a HUD. Everything a scene does is here once — loading
-and freeing with an arena mark, building a model in code, a camera from yaw and
-pitch, polling keys, drawing 3D then 2D — so replace it piece by piece rather
+The starting scene: walk the level, pick up the five spinning cubes. It shows
+each part of a scene once — the level and the player from their own files,
+props drawn from an array, a prop that blocks, overlap tests for pickups, a
+ray for what the crosshair is on, 3D then a 2D HUD, and everything loaded
+after an arena mark and freed at exit — so replace it piece by piece rather
 than starting from nothing.
 
-Controls: W/A/S/D move, arrows look, Space/Shift up and down.
+Controls: W/A/S/D walk, Shift runs, Space jumps, arrows look.
 */
 #include <math.h>
 #include <stdio.h>
@@ -13,84 +14,42 @@ Controls: W/A/S/D move, arrows look, Space/Shift up and down.
 #include <kek_2d.h>
 #include <kek_3d.h>
 #include <kek_arena.h>
+#include <kek_collide.h>
 #include <kek_model.h>
-#include <kek_texture.h>
 #include "game.h"
+#include "level.h"
+#include "player.h"
 
 #define GAME_SKY_COLOR 77u
-#define GAME_FLOOR_SIZE 40.f
-#define GAME_FLOOR_TILE 4.f
-#define GAME_CUBES 5
-#define GAME_MOVE_SPEED 3.f      /* units a second */
-#define GAME_TURN_SPEED 1.6f     /* radians a second */
+#define GAME_PICKUPS 5
+#define GAME_PICKUP_SIZE 0.5f
 #define GAME_PI 3.14159265f
 
-typedef struct GAME_Prop {
-    KEK_ModelHandle model;
-    KEK_Transform3D transform;
-    float spin; /* radians a second around y */
-} GAME_Prop;
+typedef struct GAME_Pickup {
+    KEK_FVec3 position;
+    float spin;
+    int taken;
+} GAME_Pickup;
 
 typedef struct GAME_MainScene {
     KEK_scene base; /* first, so a KEK_scene* is a GAME_MainScene* */
     KEK_ArenaMark mark;
-    KEK_camera camera;
-    float yaw;
-    float pitch;
-    float elapsed;
-    KEK_ModelHandle floor;
+    GAME_Level level;
+    GAME_Player player;
     KEK_ModelHandle pyramid;
-    GAME_Prop props[GAME_CUBES + 1];
-    int props_count;
+    KEK_Transform3D pyramid_transform;
+    GAME_Pickup pickups[GAME_PICKUPS];
+    int taken;
+    float elapsed;
+    /* What the crosshair is on, for the HUD: a distance, or < 0 for nothing. */
+    float aim;
 } GAME_MainScene;
 
 static GAME_MainScene GAME_MAIN;
 
-/* The engine applies Euler rotations X, then Y, then Z. A camera that turns
-   by yaw and then tilts by pitch around its own sideways axis has to be
-   converted, or pitching after a turn rolls the view instead. */
-static KEK_FVec3 game_camera_rotation_(float yaw, float pitch) {
-    float cy = cosf(yaw), sy = sinf(yaw);
-    float cp = cosf(pitch), sp = sinf(pitch);
-    float horizontal = sqrtf(cy * cy + sy * sy * sp * sp);
-    return (KEK_FVec3){
-        atan2f(sp, cy * cp),
-        atan2f(sy * cp, horizontal),
-        atan2f(sy * sp, cy)
-    };
-}
-
-/* +1, -1, or 0 when both or neither are held. */
-static float game_key_axis_(const KEK_engine* e, KEK_scancode positive, KEK_scancode negative) {
-    return (float)kek_key_held(e, positive) - (float)kek_key_held(e, negative);
-}
-
-/* One quad facing up, its texture repeated every GAME_FLOOR_TILE units. A
-   model's vertices are a byte an axis inside its box, so a big flat model
-   is fine but a big detailed one loses precision: split large levels into
-   pieces. */
-static KEK_ModelHandle game_make_floor_(KEK_engine* e) {
-    const float h = GAME_FLOOR_SIZE * 0.5f;
-    const float t = GAME_FLOOR_SIZE / GAME_FLOOR_TILE;
-    const KEK_FVec3 positions[4] = {{-h, 0.f, -h}, {-h, 0.f, h}, {h, 0.f, h}, {h, 0.f, -h}};
-    KEK_ModelHandle handle = kek_model_create(e, 4, 2, 4, KEK_MODEL_FACE_UVS);
-    KEK_model* m = kek_model_get(e, handle);
-
-    if (!m) {
-        return KEK_MODEL_HANDLE_INVALID;
-    }
-    kek_model_quantise(m, positions);
-    m->faces[0] = (KEK_model_face){0, 1, 2};
-    m->faces[1] = (KEK_model_face){0, 2, 3};
-    m->uvs[0] = (KEK_FVec2){0.f, 0.f};
-    m->uvs[1] = (KEK_FVec2){0.f, t};
-    m->uvs[2] = (KEK_FVec2){t, t};
-    m->uvs[3] = (KEK_FVec2){t, 0.f};
-    m->face_uvs[0] = (KEK_model_face_uv){0, 1, 2};
-    m->face_uvs[1] = (KEK_model_face_uv){0, 2, 3};
-    m->texture = kek_default_texture_handle(e);
-    return handle;
-}
+static const KEK_FVec3 GAME_PICKUP_PLACES[GAME_PICKUPS] = {
+    {3.f, 1.f, 3.f}, {-3.f, 1.f, 3.f}, {0.f, 2.f, 13.f}, {5.f, 2.6f, 22.5f}, {-6.f, 2.f, 24.f}
+};
 
 /* A square pyramid with a palette colour per face and no texture. Faces wind
    clockwise as seen from outside; the other side is culled. */
@@ -119,86 +78,70 @@ static KEK_ModelHandle game_make_pyramid_(KEK_engine* e) {
 
 static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
-    KEK_ModelHandle cube = kek_default_cube_model_handle(e);
 
     /* Everything the scene creates comes after this mark, and exit() gives
-       it all back at once. Load a level the same way. */
+       it all back at once. */
     s->mark = kek_arena_mark(e);
 
-    s->camera = KEK_DEFAULT_CAMERA;
-    s->camera.position = (KEK_FVec3){0.f, 1.5f, -6.f};
-    s->yaw = 0.f;
-    s->pitch = -0.15f;
-    s->camera.rotation = game_camera_rotation_(s->yaw, s->pitch);
-    s->elapsed = 0.f;
-
-    kek_3d_set_light(e, (KEK_FVec3){0.4f, -1.f, 0.6f}, 0.35f);
-    kek_3d_set_fog(e, 12.f, 30.f);
+    kek_3d_set_light(e, (KEK_FVec3){0.4f, -1.f, 0.6f}, 0.45f);
+    kek_3d_set_fog(e, 15.f, 40.f);
     kek_3d_set_fog_color(e, GAME_SKY_COLOR);
 
-    s->floor = game_make_floor_(e);
-    s->pyramid = game_make_pyramid_(e);
+    /* A level that does not fit is a bug to see at once, not to play around:
+       the HUD says so. */
+    if (!game_level_build(&s->level, e)) {
+        s->level.models_count = 0;
+    }
+    game_player_spawn(&s->player, s->level.spawn, s->level.spawn_yaw);
 
-    /* Assets from files instead, through the asset provider (assets/):
+    /* Assets from files go the same way, through the asset provider:
          KEK_ModelHandle cat = kek_file_model_load(e, "cat.kmf");
-         KEK_TextureHandle tex = kek_file_image_load(e, "wall.kif");
-       Both return an invalid handle when the file is missing or broken. */
+       An invalid handle means the file is missing or broken. */
+    s->pyramid = game_make_pyramid_(e);
+    s->pyramid_transform = (KEK_Transform3D){{0.f, 0.f, 0.f}, {0.f, GAME_PI / 4.f, 0.f}, {1.5f, 2.f, 1.5f}};
+    /* It blocks as the box around it, turned or not. */
+    (void)game_level_add_solid(&s->level, (KEK_AABB){{-1.06f, 0.f, -1.06f}, {1.06f, 2.f, 1.06f}});
 
-    s->props_count = 0;
-    for (int i = 0; i < GAME_CUBES; ++i) {
-        float a = 2.f * GAME_PI * (float)i / (float)GAME_CUBES;
-        GAME_Prop* p = &s->props[s->props_count++];
-        p->model = cube;
-        p->transform = (KEK_Transform3D){
-            {4.f * sinf(a), 0.5f, 4.f * cosf(a)}, {0.f, a, 0.f}, {1.f, 1.f, 1.f}
-        };
-        p->spin = 0.5f + 0.25f * (float)i;
+    for (int i = 0; i < GAME_PICKUPS; ++i) {
+        s->pickups[i].position = GAME_PICKUP_PLACES[i];
+        s->pickups[i].spin = 1.f + 0.3f * (float)i;
+        s->pickups[i].taken = 0;
     }
-    if (s->pyramid != KEK_MODEL_HANDLE_INVALID) {
-        GAME_Prop* p = &s->props[s->props_count++];
-        p->model = s->pyramid;
-        p->transform = (KEK_Transform3D){{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.5f, 2.f, 1.5f}};
-        p->spin = -0.3f;
-    }
+    s->taken = 0;
+    s->elapsed = 0.f;
+    s->aim = -1.f;
 }
 
 static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
     kek_arena_release(e, s->mark);
-    s->floor = KEK_MODEL_HANDLE_INVALID;
+    s->level.models_count = 0;
     s->pyramid = KEK_MODEL_HANDLE_INVALID;
-    s->props_count = 0;
+}
+
+static KEK_AABB game_pickup_box_(const GAME_Pickup* p) {
+    float h = GAME_PICKUP_SIZE * 0.5f;
+    return kek_aabb_around(p->position, (KEK_FVec3){h, h, h});
 }
 
 /* dt is milliseconds, already clamped by the engine. */
 static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
     const float t = dt / 1000.f;
-    float forward = game_key_axis_(e, KEK_SCANCODE_W, KEK_SCANCODE_S);
-    float strafe = game_key_axis_(e, KEK_SCANCODE_D, KEK_SCANCODE_A);
-    float lift = (float)kek_key_held(e, KEK_SCANCODE_SPACE)
-        - (float)(kek_key_held(e, KEK_SCANCODE_LSHIFT) || kek_key_held(e, KEK_SCANCODE_RSHIFT));
-    KEK_FVec3 move;
+    KEK_RayHit hit;
 
-    s->yaw += game_key_axis_(e, KEK_SCANCODE_LEFT, KEK_SCANCODE_RIGHT) * GAME_TURN_SPEED * t;
-    s->pitch += game_key_axis_(e, KEK_SCANCODE_UP, KEK_SCANCODE_DOWN) * GAME_TURN_SPEED * t;
-    if (s->pitch > 1.5f) s->pitch = 1.5f;
-    if (s->pitch < -1.5f) s->pitch = -1.5f;
+    game_player_update(&s->player, e, s->level.solids, s->level.solids_count, t);
 
-    /* Forward is +z at yaw 0, and yaw turns it toward -x. */
-    move = (KEK_FVec3){
-        cosf(s->yaw) * strafe - sinf(s->yaw) * forward,
-        lift,
-        sinf(s->yaw) * strafe + cosf(s->yaw) * forward
-    };
-    kek_normalize_fvec3(&move);
-    kek_mul_fvec3_n(&move, GAME_MOVE_SPEED * t);
-    kek_add_fvec3(&s->camera.position, &move);
-    s->camera.rotation = game_camera_rotation_(s->yaw, s->pitch);
-
-    for (int i = 0; i < s->props_count; ++i) {
-        s->props[i].transform.rotation.y += s->props[i].spin * t;
+    for (int i = 0; i < GAME_PICKUPS; ++i) {
+        GAME_Pickup* p = &s->pickups[i];
+        if (!p->taken && kek_aabb_overlap(s->player.body, game_pickup_box_(p))) {
+            p->taken = 1;
+            ++s->taken;
+        }
     }
+
+    s->aim = kek_ray_aabbs(s->level.solids, s->level.solids_count, game_player_eye(&s->player),
+                           game_player_forward(&s->player), 50.f, &hit) ? hit.t : -1.f;
     s->elapsed += t;
 }
 
@@ -206,28 +149,44 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
    3D first, then 2D on top: 2D does not test or write depth. */
 static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
-    KEK_model* floor = kek_model_get(e, s->floor);
+    KEK_camera camera = game_player_camera(&s->player);
+    KEK_model* cube = kek_model_get(e, kek_default_cube_model_handle(e));
+    KEK_model* pyramid = kek_model_get(e, s->pyramid);
+    KEK_FVec3 feet = game_player_feet(&s->player);
+    int cx = e->w / 2, cy = e->h / 2;
     char hud[96];
 
     kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){e->w, e->h}, GAME_SKY_COLOR);
 
-    if (kek_3d_begin_view(e, &s->camera)) {
-        if (floor) {
-            kek_texture_set_warp_mode(e, KEK_TEXTURE_WARP_REPEAT);
-            kek_3d_draw_model(e, floor, (KEK_Transform3D){{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}});
-            kek_texture_set_warp_mode(e, KEK_TEXTURE_WARP_CLAMP);
+    if (kek_3d_begin_view(e, &camera)) {
+        game_level_draw(&s->level, e);
+        if (pyramid) {
+            kek_3d_draw_model(e, pyramid, s->pyramid_transform);
         }
-        for (int i = 0; i < s->props_count; ++i) {
-            KEK_model* m = kek_model_get(e, s->props[i].model);
-            if (m) {
-                kek_3d_draw_model(e, m, s->props[i].transform);
+        for (int i = 0; cube && i < GAME_PICKUPS; ++i) {
+            const GAME_Pickup* p = &s->pickups[i];
+            KEK_FVec3 at = p->position;
+            if (p->taken) {
+                continue;
             }
+            at.y += 0.1f * sinf(2.f * s->elapsed + (float)i);
+            kek_3d_draw_model(e, cube, (KEK_Transform3D){
+                at, {0.3f, p->spin * s->elapsed, 0.f},
+                {GAME_PICKUP_SIZE, GAME_PICKUP_SIZE, GAME_PICKUP_SIZE}});
         }
     }
 
-    (void)snprintf(hud, sizeof hud, "%.1f %.1f %.1f  t=%.1f",
-                   s->camera.position.x, s->camera.position.y, s->camera.position.z, s->elapsed);
-    kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, 15);
+    kek_2d_line(e, (KEK_IVec2){cx - 3, cy}, (KEK_IVec2){cx + 3, cy}, 15);
+    kek_2d_line(e, (KEK_IVec2){cx, cy - 3}, (KEK_IVec2){cx, cy + 3}, 15);
+
+    if (s->level.models_count == 0) {
+        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 20}, "level did not fit the arena", 12);
+    }
+    (void)snprintf(hud, sizeof hud, "cubes %d/%d", s->taken, GAME_PICKUPS);
+    kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, s->taken == GAME_PICKUPS ? 14 : 15);
+    (void)snprintf(hud, sizeof hud, "%.1f %.1f %.1f %s aim %.1f", feet.x, feet.y, feet.z,
+                   s->player.on_ground ? "ground" : "air", s->aim);
+    kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, e->h - 12}, hud, 15);
 }
 
 KEK_scene* game_init(void) {

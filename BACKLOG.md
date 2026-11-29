@@ -16,7 +16,7 @@ These shape several items below, so they are recorded once here.
 | Target machine | Pentium as the primary target, able to run on a 486DX. An FPU is required: no 486SX. 3D on FPU-less machines was all-integer engines with cut-down frames or rates (Ultima Underworld, Doom, Descent), and a 486SX-33 would be ~5 fps even so; building every stage without float for that is not worth it |
 | Arithmetic | Quake's split: float for geometry and triangle setup, integers in the span loop, `lrintf` at the boundary. Measured on 86Box (Tier 2): 16.16 geometry is slower than float on a Pentium and level with it on a 486DX; only a 486SX, emulating its FPU at ~200,000 cycles a vertex, would need it. Was fixed point throughout, for the 486SX |
 | Tests | Unity (ThrowTheSwitch), C99, fetched like SDL3 and Dear ImGui, driven by CTest. The harness has to build for foreign targets too, which rules out anything needing `fork` or a prebuilt library |
-| Frame comparison | No golden images while rendering is float — see the transcendentals item in Tier 3 |
+| Frame comparison | No golden images shared across toolchains: geometry is float and libm stays (Tier 3), whose accuracy is not specified, and x87 and SSE builds already differ. Within one build, frame CRCs — the bench's checksums, the headless runners' — catch a change that was meant to be invisible |
 | Level format | `.klf`, magic `KLVL`, by analogy with `.kmf`/`KMDL` and `.kif`/`KIMG` |
 | Audio | Own format, most likely sound banks |
 | 2D coordinates | Screen pixels. `kek_2d_triangle` overflows `int` past ~46,000 px on both axes and stays that way: no screen-space caller gets near it. Noted in [kek_2d.h](kek/include/kek_2d.h) |
@@ -416,10 +416,10 @@ and camera coordinates ([demo_scene_entry.c](demo/demo_scene_entry.c)).
   as a byte indexing a table of 162 directions. KMF still carries them, so the loader has them to read.
 - **How much of libc the library needs** — `needs a decision`. Today: the freestanding headers
   (`stdint.h`, `stddef.h`, `limits.h`), `memcpy`/`memset` and one `strcmp` in the in-memory asset
-  provider, plus libm, which Tier 3's transcendentals item removes. GCC and Clang emit calls to
+  provider, plus libm, which stays (Tier 3: own replacements did not pay). GCC and Clang emit calls to
   `memcpy`/`memset`/`memmove`/`memcmp` even under `-ffreestanding`, so "no libc" means those four come
   from the platform or from kek. A CI build of the library with `-ffreestanding -nostdlib` would keep it
-  honest either way.
+  honest either way, linking libm on purpose.
 - **The DJGPP toolchain file needs the compiler's directory on `PATH`.** `cmake/toolchain-djgpp.cmake`
   names the compiler by its full path, but the gcc driver runs `stubify` to finish a DOS executable
   and looks for it on `PATH`; without `KEK_DJGPP_ROOT/bin` there, configuring fails at CMake's compiler

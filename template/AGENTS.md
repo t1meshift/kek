@@ -41,11 +41,12 @@ After any change that affects what is drawn, take a shot and look at it.
 | `src/game.c` | The starting scene: walk the level, collect cubes. Replace it; keep the patterns |
 | `src/level.c` | The level as rooms of brushes (boxes): drawn and solid at once |
 | `src/player.c` | First-person player: walk, run, jump, climb steps, camera |
+| `src/enemy.c` | Grunts with clubs through the entity pass: patrol, chase, swing, die |
 | `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
 | `platform/main_headless.c` | The headless runner above |
 | `platform/platform_assets_fs.c` | Assets from files under a root directory |
 | `platform/png_write.c` | Indexed PNG writer for the runner |
-| `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides on one PNG |
+| `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides or a clip's frames on one PNG, `--attach` for what it holds |
 | `ART_DIRECTION.md` | The game's look: palette roles, budgets, shapes. Fill it in before making models |
 | `.claude/skills/kek-models/` | How to make a model in Blender (through its MCP server) and get it into the game |
 | `art/` | Sources: `.blend` files, kept next to the game (create it) |
@@ -210,14 +211,41 @@ hit. For example, from the spawn to the top of the stairs:
 ./build/Debug/game_headless --frames 200 --hold d:0-20 --hold w:21-80 --hold a:81-101 --hold w:102-199 --shot top.png --scale 2
 ```
 
+## Animation, entities and what they hold
+
+An animated model (making one is in the `kek-models` skill) has **clips**
+(`walk`, `attack`, `death`), **events** on their frames (`step`, `hit`) and
+up to 8 **tags**, points like `hand_r` that move with every frame. Frames
+are shared by every instance; what an instance is playing is its own
+`KEK_AnimState`.
+
+The **entity pass** (`kek_entity.h`) keeps the drawing side of a thing in
+the world in one struct: model, `KEK_Transform3D`, the clip it plays, and up
+to two models hung on its tags. The array is the game's, fixed size, slots
+with `KEK_MODEL_HANDLE_INVALID` skipped:
+
+```c
+KEK_Entity ents[4];                                   /* in the scene struct */
+kek_entity_init(&ents[0], grunt, transform);
+kek_entity_attach(e, &ents[0], "hand_r", club);       /* the club swings with the clip */
+kek_entity_play(e, &ents[0], "walk");
+/* update: */ n = kek_entity_step(e, ents, 4, dt_seconds, events, 8);
+/* render: */ kek_entity_draw(e, ents, 4);
+```
+
+Each `KEK_EntityEvent` says which entity's clip passed which event, so
+`hit` lands a blow on the right frame without frame numbers in game code.
+A clip that does not loop sets `anim.finished` on its last frame and holds
+it: what follows (back to walking, staying dead) is the game's to decide.
+What an entity *is* to the game — health, state, where it walks — goes in
+the game's own struct at the same index; `src/enemy.c` is the example, two
+grunts that patrol, chase, swing and die (F strikes). For one model without
+the entity pass, `kek_anim.h` has the pieces: `kek_anim_step`,
+`kek_anim_frame`, `kek_3d_draw_model_frame`, and `kek_anim_tag` for where
+to draw a held model.
+
 ## What the engine does not have yet
 
-- **Entities.** Keep an array of structs with a model handle and a
-  `KEK_Transform3D` and draw them in a loop, as the pickups do.
-- **Tags.** An animated model plays clips (`kek_anim.h`: `kek_anim_play`,
-  `kek_anim_step` with its events, `kek_3d_draw_model_frame`; making one is
-  in the `kek-models` skill), but cannot hold anything yet: draw a weapon as
-  a separate model placed by hand.
 - **A level file format.** Levels are C in `level.c` for now.
 - **Audio, mouse, gamepad.** None. They will come as engine interfaces that
   each platform implements, SDL and DOS alike, so do not wire them to SDL in

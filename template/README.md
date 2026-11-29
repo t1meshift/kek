@@ -17,7 +17,8 @@ cmake --build build
 (`cmake --install` in kek's tree), pass `-DCMAKE_PREFIX_PATH=<prefix>` instead.
 SDL3 is taken from the system or fetched.
 
-W/A/S/D walk, Shift runs, Space jumps, arrows look.
+W/A/S/D walk, Shift runs, Space jumps, arrows look, F strikes a grunt in
+front of you.
 
 [AGENTS.md](AGENTS.md) explains the headless runner, the layout and the
 engine; it is written for coding agents and works as well for people.

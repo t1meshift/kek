@@ -1,12 +1,13 @@
 /*
-The starting scene: walk the level, pick up the five spinning cubes. It shows
-each part of a scene once — the level and the player from their own files,
-props drawn from an array, a prop that blocks, overlap tests for pickups, a
-ray for what the crosshair is on, 3D then a 2D HUD, and everything loaded
-after an arena mark and freed at exit — so replace it piece by piece rather
-than starting from nothing.
+The starting scene: walk the level, pick up the five spinning cubes, mind the
+grunts. It shows each part of a scene once — the level and the player from
+their own files, props drawn from an array, a prop that blocks, overlap tests
+for pickups, a ray for what the crosshair is on, animated enemies through the
+engine's entity pass (enemy.c), 3D then a 2D HUD, and everything loaded after
+an arena mark and freed at exit — so replace it piece by piece rather than
+starting from nothing.
 
-Controls: W/A/S/D walk, Shift runs, Space jumps, arrows look.
+Controls: W/A/S/D walk, Shift runs, Space jumps, arrows look, F strikes.
 */
 #include <math.h>
 #include <stdio.h>
@@ -16,6 +17,7 @@ Controls: W/A/S/D walk, Shift runs, Space jumps, arrows look.
 #include <kek_arena.h>
 #include <kek_collide.h>
 #include <kek_model.h>
+#include "enemy.h"
 #include "game.h"
 #include "level.h"
 #include "player.h"
@@ -39,6 +41,7 @@ typedef struct GAME_MainScene {
     KEK_ModelHandle pyramid;
     KEK_Transform3D pyramid_transform;
     GAME_Pickup pickups[GAME_PICKUPS];
+    GAME_Enemies enemies;
     int taken;
     float elapsed;
     /* What the crosshair is on, for the HUD: a distance, or < 0 for nothing. */
@@ -102,6 +105,13 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     /* It blocks as the box around it, turned or not. */
     (void)game_level_add_solid(&s->level, (KEK_AABB){{-1.06f, 0.f, -1.06f}, {1.06f, 2.f, 1.06f}});
 
+    /* A grunt pacing the far side of the hall, another across the second
+       room. Without assets/grunt.kmf and club.kmf there are none. */
+    if (game_enemies_load(&s->enemies, e)) {
+        (void)game_enemies_spawn(&s->enemies, e, (KEK_FVec3){-4.f, 0.f, 4.5f}, (KEK_FVec3){4.f, 0.f, 4.5f});
+        (void)game_enemies_spawn(&s->enemies, e, (KEK_FVec3){6.f, 1.f, 16.f}, (KEK_FVec3){-6.f, 1.f, 16.f});
+    }
+
     for (int i = 0; i < GAME_PICKUPS; ++i) {
         s->pickups[i].position = GAME_PICKUP_PLACES[i];
         s->pickups[i].spin = 1.f + 0.3f * (float)i;
@@ -140,6 +150,11 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
         }
     }
 
+    if (kek_key_pressed(e, KEK_SCANCODE_F)) {
+        (void)game_enemies_strike(&s->enemies, e, game_player_eye(&s->player), game_player_forward(&s->player));
+    }
+    game_enemies_update(&s->enemies, e, s->level.solids, s->level.solids_count, game_player_feet(&s->player), t);
+
     s->aim = kek_ray_aabbs(s->level.solids, s->level.solids_count, game_player_eye(&s->player),
                            game_player_forward(&s->player), 50.f, &hit) ? hit.t : -1.f;
     s->elapsed += t;
@@ -174,6 +189,15 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
                 at, {0.3f, p->spin * s->elapsed, 0.f},
                 {GAME_PICKUP_SIZE, GAME_PICKUP_SIZE, GAME_PICKUP_SIZE}});
         }
+        game_enemies_draw(&s->enemies, e);
+    }
+
+    /* A blow landed: the edges of the screen go red for a moment. */
+    if (s->enemies.flash > 0.f) {
+        kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){e->w, 4}, 4);
+        kek_2d_rect(e, (KEK_IVec2){0, e->h - 4}, (KEK_IVec2){e->w, e->h}, 4);
+        kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){4, e->h}, 4);
+        kek_2d_rect(e, (KEK_IVec2){e->w - 4, 0}, (KEK_IVec2){e->w, e->h}, 4);
     }
 
     kek_2d_line(e, (KEK_IVec2){cx - 3, cy}, (KEK_IVec2){cx + 3, cy}, 15);
@@ -182,7 +206,7 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     if (s->level.models_count == 0) {
         kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 20}, "level did not fit the arena", 12);
     }
-    (void)snprintf(hud, sizeof hud, "cubes %d/%d", s->taken, GAME_PICKUPS);
+    (void)snprintf(hud, sizeof hud, "cubes %d/%d  hits taken %d", s->taken, GAME_PICKUPS, s->enemies.hits);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, s->taken == GAME_PICKUPS ? 14 : 15);
     (void)snprintf(hud, sizeof hud, "%.1f %.1f %.1f %s aim %.1f", feet.x, feet.y, feet.z,
                    s->player.on_ground ? "ground" : "air", s->aim);

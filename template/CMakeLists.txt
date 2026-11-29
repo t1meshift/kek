@@ -93,6 +93,8 @@ add_library(game_core STATIC
   src/level.c
   src/player.h
   src/player.c
+  src/enemy.h
+  src/enemy.c
 )
 set_target_properties(game_core PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 game_warnings(game_core)

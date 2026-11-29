@@ -30,6 +30,13 @@ typedef struct KEK_Mat3 {
 
 KEK_Mat3 kek_mat3_from_euler(KEK_FVec3 r);
 KEK_FVec3 kek_mat3_apply(KEK_Mat3 mat, KEK_FVec3 v);
+/* a * b: applying the result is applying b, then a. */
+KEK_Mat3 kek_mat3_mul(KEK_Mat3 a, KEK_Mat3 b);
+/* The Euler angles, in kek_mat3_from_euler's convention, of a rotation
+   matrix: kek_mat3_from_euler(kek_mat3_to_euler(r)) is r again, to float
+   rounding. y is in [-pi/2, pi/2]; at either end, where x and z turn about
+   the same axis, z is 0 and x carries the turn. */
+KEK_FVec3 kek_mat3_to_euler(KEK_Mat3 r);
 
 char kek_point_in_rect(KEK_IRect2 rect, KEK_IVec2 p);
 float kek_area_triangle(KEK_IVec2 triangle[3]);

@@ -78,13 +78,14 @@ KEK_STATIC_ASSERT_DECL(kmf_face_size, sizeof(KEK_FileModel_Face) == 18);
 
 /* Version 2 adds animation: this header right after the version 1 header,
    then the version 1 body (frame 0), then frames 1 onward (vertices_count
-   KEK_FileModel_Vertex each), clips_count clips and events_count events.
+   KEK_FileModel_Vertex each), clips_count clips, events_count events,
+   tags_count tags and frames_count * tags_count tag frames, frame by frame.
    Written by scripts/blender_to_kmf.py; see docs/formats.md. */
 typedef struct KEK_FileModel_AnimHeader {
     uint16_t frames_count;   /* at least 1 */
     uint16_t clips_count;
     uint16_t events_count;
-    uint16_t reserved;
+    uint16_t tags_count;     /* at most KEK_MODEL_TAGS_MAX; 0 in files from before tags */
 } KEK_FileModel_AnimHeader;
 
 #define KEK_FILEMODEL_CLIP_LOOP 1u
@@ -107,7 +108,25 @@ typedef struct KEK_FileModel_Event {
     uint16_t reserved;
 } KEK_FileModel_Event;
 
+typedef struct KEK_FileModel_Tag {
+    char name[16];           /* NUL-terminated, NUL-padded, not empty, unique in the model */
+} KEK_FileModel_Tag;
+
+/* A tag on one frame, in kek's space: a point p in the tag's space is at
+   position + rotation * p in the model's. rotation is row-major, as
+   KEK_Mat3, and a rotation: rows of length 1 and at right angles to each
+   other within 1/100, determinant positive. */
+typedef struct KEK_FileModel_TagFrame {
+    float position[3];
+    float rotation[9];
+} KEK_FileModel_TagFrame;
+
 KEK_STATIC_ASSERT_DECL(kmf_anim_header_size, sizeof(KEK_FileModel_AnimHeader) == 8);
+KEK_STATIC_ASSERT_DECL(kmf_anim_header_tags, offsetof(KEK_FileModel_AnimHeader, tags_count) == 6);
+KEK_STATIC_ASSERT_DECL(kmf_tag_size, sizeof(KEK_FileModel_Tag) == 16);
+KEK_STATIC_ASSERT_DECL(kmf_tag_frame_size, sizeof(KEK_FileModel_TagFrame) == 48);
+KEK_STATIC_ASSERT_DECL(kmf_tag_frame_rotation, offsetof(KEK_FileModel_TagFrame, rotation) == 12);
+KEK_STATIC_ASSERT_DECL(kmf_tag_name_fits, sizeof(((KEK_FileModel_Tag*)0)->name) == KEK_MODEL_CLIP_NAME);
 KEK_STATIC_ASSERT_DECL(kmf_clip_size, sizeof(KEK_FileModel_Clip) == 32);
 KEK_STATIC_ASSERT_DECL(kmf_clip_first_frame, offsetof(KEK_FileModel_Clip, first_frame) == 16);
 KEK_STATIC_ASSERT_DECL(kmf_clip_frames, offsetof(KEK_FileModel_Clip, frames_count) == 18);
@@ -121,7 +140,7 @@ KEK_STATIC_ASSERT_DECL(kmf_clip_name_fits, sizeof(((KEK_FileModel_Clip*)0)->name
 
 /*
 Loads a model into the engine model pool and returns a handle. KMF version 1
-is one pose; version 2 adds frames, clips and events.
+is one pose; version 2 adds frames, clips, events and tags.
 */
 KEK_ModelHandle kek_file_model_load(KEK_engine* e, const char* path);
 

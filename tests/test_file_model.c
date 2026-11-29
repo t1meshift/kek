@@ -9,6 +9,7 @@
    what shows the staging taken from its top was given back on every path. */
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 #include "unity.h"
 #include "kek.h"
@@ -71,6 +72,13 @@ static struct {
         char name[16];
         uint16_t frame;
     } events[4];
+    /* Tags: one more than a model may have, for the rejection. */
+    uint16_t tags_count;
+    char tags[KEK_MODEL_TAGS_MAX + 1][16];
+    struct {
+        float position[3];
+        float rotation[9];
+    } tag_frames[4][KEK_MODEL_TAGS_MAX + 1];
 } kmf;
 
 static KEK_engine e;
@@ -104,7 +112,7 @@ static void write_kmf(void) {
         kek_test_file_u16(&model_file, kmf.frames_count);
         kek_test_file_u16(&model_file, kmf.clips_count);
         kek_test_file_u16(&model_file, kmf.events_count);
-        kek_test_file_u16(&model_file, 0);
+        kek_test_file_u16(&model_file, kmf.tags_count);
     }
 
     kek_test_file_bytes(&model_file, kmf.name, kmf.name_size);
@@ -157,6 +165,20 @@ static void write_kmf(void) {
             kek_test_file_bytes(&model_file, kmf.events[i].name, 16);
             kek_test_file_u16(&model_file, kmf.events[i].frame);
             kek_test_file_u16(&model_file, 0);
+        }
+        for (i = 0; i < kmf.tags_count; ++i) {
+            kek_test_file_bytes(&model_file, kmf.tags[i], 16);
+        }
+        for (i = 0; i < kmf.frames_count; ++i) {
+            uint16_t t;
+            for (t = 0; t < kmf.tags_count; ++t) {
+                for (j = 0; j < 3; ++j) {
+                    kek_test_file_f32(&model_file, kmf.tag_frames[i][t].position[j]);
+                }
+                for (j = 0; j < 9; ++j) {
+                    kek_test_file_f32(&model_file, kmf.tag_frames[i][t].rotation[j]);
+                }
+            }
         }
     }
 
@@ -280,6 +302,29 @@ static void animated_model(void) {
     kmf.events[0].frame = 1;
     strcpy(kmf.events[1].name, "thud");
     kmf.events[1].frame = 0;
+
+    /* Two tags. "hand" at (f, 1, 0) on frame f, unturned on frame 0, a
+       quarter turn about y on frame 1, about x on frame 2; "head" at
+       (0, 2, 0), unturned throughout. Every entry is exact in float. */
+    {
+        static const float turns[3][9] = {
+            {1, 0, 0, 0, 1, 0, 0, 0, 1},
+            {0, 0, -1, 0, 1, 0, 1, 0, 0},
+            {1, 0, 0, 0, 0, 1, 0, -1, 0},
+        };
+        memset(kmf.tags, 0, sizeof(kmf.tags));
+        memset(kmf.tag_frames, 0, sizeof(kmf.tag_frames));
+        kmf.tags_count = 2;
+        strcpy(kmf.tags[0], "hand");
+        strcpy(kmf.tags[1], "head");
+        for (f = 0; f < 3; ++f) {
+            kmf.tag_frames[f][0].position[0] = (float)f;
+            kmf.tag_frames[f][0].position[1] = 1.f;
+            memcpy(kmf.tag_frames[f][0].rotation, turns[f], sizeof(turns[f]));
+            kmf.tag_frames[f][1].position[1] = 2.f;
+            memcpy(kmf.tag_frames[f][1].rotation, turns[0], sizeof(turns[0]));
+        }
+    }
 }
 
 /* `vertices` vertices and `faces` faces, all over the first three, for the
@@ -619,6 +664,9 @@ void test_a_version_one_file_has_one_frame_and_no_clips(void) {
     TEST_ASSERT_NULL(m->frames);
     TEST_ASSERT_EQUAL_UINT16(0, m->clips_count);
     TEST_ASSERT_EQUAL_UINT16(0, m->events_count);
+    TEST_ASSERT_EQUAL_UINT16(0, m->tags_count);
+    TEST_ASSERT_NULL(m->tags);
+    TEST_ASSERT_NULL(m->tag_frames);
 }
 
 /* Where frame f puts vertex v, back in float. */
@@ -666,7 +714,19 @@ void test_an_animated_model_round_trips(void) {
     TEST_ASSERT_EQUAL_UINT16(1, m->events[0].frame);
     TEST_ASSERT_EQUAL_STRING("thud", m->events[1].name);
 
-    /* Frames, clips and events are in the model's block: destroying it gives
+    TEST_ASSERT_EQUAL_UINT16(2, m->tags_count);
+    TEST_ASSERT_EQUAL_STRING("hand", m->tags[0].name);
+    TEST_ASSERT_EQUAL_STRING("head", m->tags[1].name);
+    for (f = 0; f < 3; ++f) {
+        for (int t = 0; t < 2; ++t) {
+            const KEK_model_tag_frame* got = &m->tag_frames[f * 2 + t];
+            assert_vec3(kmf.tag_frames[f][t].position[0], kmf.tag_frames[f][t].position[1],
+                        kmf.tag_frames[f][t].position[2], got->position);
+            TEST_ASSERT_EQUAL_FLOAT_ARRAY(kmf.tag_frames[f][t].rotation, got->rotation.m, 9);
+        }
+    }
+
+    /* Frames, clips, events and tags are in the model's block: destroying it gives
        all of it back. */
     kek_model_destroy(&e, h);
     TEST_ASSERT_EQUAL_size_t(free_bytes, kek_arena_available(&e));
@@ -704,6 +764,41 @@ void test_animation_rejections(void) {
     animated_model(); kmf.clips[1].events_count = 2; write_and_reject();
     animated_model(); kmf.events[0].frame = 3; write_and_reject();
     animated_model(); kmf.events[1].frame = 1; write_and_reject();
+}
+
+void test_tag_rejections(void) {
+    /* More tags than a model may have, every one of them well formed. */
+    animated_model();
+    kmf.tags_count = KEK_MODEL_TAGS_MAX + 1;
+    for (int t = 0; t < KEK_MODEL_TAGS_MAX + 1; ++t) {
+        (void)snprintf(kmf.tags[t], 16, "t%d", t);
+        for (int f = 0; f < 3; ++f) {
+            memcpy(kmf.tag_frames[f][t].rotation, kmf.tag_frames[0][1].rotation, sizeof(float) * 9);
+        }
+    }
+    write_and_reject();
+    /* Names: no terminator, empty, the same twice. */
+    animated_model(); memset(kmf.tags[1], 'h', 16); write_and_reject();
+    animated_model(); kmf.tags[1][0] = '\0'; write_and_reject();
+    animated_model(); strcpy(kmf.tags[1], "hand"); write_and_reject();
+    /* Positions and rotations that are not numbers. */
+    animated_model(); kmf.tag_frames[2][1].position[2] = NAN; write_and_reject();
+    animated_model(); kmf.tag_frames[1][0].position[0] = INFINITY; write_and_reject();
+    animated_model(); kmf.tag_frames[1][0].rotation[4] = NAN; write_and_reject();
+    /* Not a rotation: scaled, sheared, mirrored, a row of 1/100 past unit. */
+    animated_model(); kmf.tag_frames[0][0].rotation[0] = 2.f; write_and_reject();
+    animated_model(); kmf.tag_frames[0][0].rotation[1] = 0.5f; write_and_reject();
+    animated_model(); kmf.tag_frames[2][1].rotation[8] = -1.f; write_and_reject();
+    animated_model(); kmf.tag_frames[0][1].rotation[4] = 1.0101f; write_and_reject();
+}
+
+void test_a_tag_within_rounding_of_a_rotation_loads(void) {
+    /* What float32 does to a normalised matrix is far inside the tolerance. */
+    animated_model();
+    kmf.tag_frames[0][1].rotation[4] = 1.002f;
+    kmf.tag_frames[0][1].rotation[1] = 0.003f;
+    write_kmf();
+    TEST_ASSERT_NOT_NULL(kek_model_get(&e, load()));
 }
 
 void test_a_version_one_body_called_version_two_is_rejected(void) {
@@ -856,6 +951,8 @@ int main(void) {
     RUN_TEST(test_an_animated_model_round_trips);
     RUN_TEST(test_every_truncation_of_an_animated_model_is_rejected);
     RUN_TEST(test_animation_rejections);
+    RUN_TEST(test_tag_rejections);
+    RUN_TEST(test_a_tag_within_rounding_of_a_rotation_loads);
     RUN_TEST(test_a_version_one_body_called_version_two_is_rejected);
     RUN_TEST(test_zero_vertices_or_faces_are_rejected);
     RUN_TEST(test_a_vertex_index_out_of_range_is_rejected);

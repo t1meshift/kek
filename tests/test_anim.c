@@ -2,7 +2,9 @@
    "walk" over frames 0..3 looping at 10 fps with "a" on its frame 0 and "b"
    on its frame 2, "die" over frames 4..5 once at 5 fps with "c" on its
    frame 1. Times are chosen to land between frame boundaries, so float
-   rounding cannot move a result. */
+   rounding cannot move a result. A tag, "hand", hangs half a unit in
+   front of the quad on every frame; the entity pass draws a small quad of
+   colour 14 on it. */
 
 #include <math.h>
 #include <stdio.h>
@@ -11,6 +13,7 @@
 #include "kek.h"
 #include "kek_3d.h"
 #include "kek_anim.h"
+#include "kek_entity.h"
 #include "kek_model.h"
 #include "test_support.h"
 
@@ -30,7 +33,7 @@ void setUp(void) {
     static const KEK_FVec3 base[4] = {{-1, -1, 5}, {1, -1, 5}, {1, 1, 5}, {-1, 1, 5}};
     kek_test_init(&e);
     kek_test_frame_attach(&e, KEK_TEST_WIDTH, KEK_TEST_HEIGHT);
-    handle = kek_model_create_animated(&e, 4, 2, 0, KEK_MODEL_FACE_COLORS, 6, 2, 3);
+    handle = kek_model_create_animated(&e, 4, 2, 0, KEK_MODEL_FACE_COLORS, 6, 2, 3, 1);
     m = kek_model_get(&e, handle);
     TEST_ASSERT_NOT_NULL(m);
     for (uint16_t f = 0; f < 6; ++f) {
@@ -65,6 +68,29 @@ void setUp(void) {
     m->events[1].frame = 2;
     name(m->events[2].name, "c");
     m->events[2].frame = 1;
+
+    /* One tag, "hand": half a unit in front of the quad, moving right with
+       it, unturned except on frame 1. */
+    name(m->tags[0].name, "hand");
+    for (uint16_t f = 0; f < 6; ++f) {
+        m->tag_frames[f].position = (KEK_FVec3){(float)f * 0.1f, 0.f, 4.5f};
+        m->tag_frames[f].rotation = kek_mat3_from_euler((KEK_FVec3){0.f, 0.f, 0.f});
+    }
+    m->tag_frames[1].rotation = kek_mat3_from_euler((KEK_FVec3){0.3f, -1.1f, 0.7f});
+}
+
+/* A small quad of colour 14 around its own origin, facing the camera like m:
+   what hangs on the tag. */
+static KEK_ModelHandle held_quad(void) {
+    static const KEK_FVec3 corners[4] = {{-.2f, -.2f, 0}, {.2f, -.2f, 0}, {.2f, .2f, 0}, {-.2f, .2f, 0}};
+    KEK_ModelHandle h = kek_model_create(&e, 4, 2, 0, KEK_MODEL_FACE_COLORS);
+    KEK_model* q = kek_model_get(&e, h);
+    TEST_ASSERT_NOT_NULL(q);
+    kek_model_quantise(q, corners);
+    q->faces[0] = (KEK_model_face){0, 2, 1};
+    q->faces[1] = (KEK_model_face){0, 3, 2};
+    q->face_colors[0] = q->face_colors[1] = 14;
+    return h;
 }
 
 void tearDown(void) {
@@ -210,6 +236,187 @@ static void test_a_clone_keeps_the_animation(void) {
     TEST_ASSERT_TRUE(c->frames != m->frames);
     TEST_ASSERT_EQUAL_MEMORY(m->verts, c->verts, (size_t)6 * 4 * sizeof(KEK_model_vertex));
     TEST_ASSERT_EQUAL_STRING("die", c->clips[1].name);
+    TEST_ASSERT_EQUAL_UINT16(1, c->tags_count);
+    TEST_ASSERT_EQUAL_STRING("hand", c->tags[0].name);
+    TEST_ASSERT_TRUE(c->tag_frames != m->tag_frames);
+    TEST_ASSERT_EQUAL_MEMORY(m->tag_frames, c->tag_frames, 6 * sizeof(KEK_model_tag_frame));
+}
+
+static void test_a_model_has_at_most_eight_tags(void) {
+    TEST_ASSERT_EQUAL_UINT32(KEK_MODEL_HANDLE_INVALID,
+                             kek_model_create_animated(&e, 4, 2, 0, 0, 1, 0, 0, KEK_MODEL_TAGS_MAX + 1));
+    TEST_ASSERT_NOT_NULL(kek_model_get(&e, kek_model_create_animated(&e, 4, 2, 0, 0, 1, 0, 0, KEK_MODEL_TAGS_MAX)));
+}
+
+static void assert_mat3_within(float tolerance, KEK_Mat3 want, KEK_Mat3 got) {
+    for (int i = 0; i < 9; ++i) {
+        TEST_ASSERT_FLOAT_WITHIN(tolerance, want.m[i], got.m[i]);
+    }
+}
+
+static void test_euler_angles_round_trip_through_a_matrix(void) {
+    static const KEK_FVec3 angles[] = {
+        {0.f, 0.f, 0.f}, {0.4f, 1.2f, -0.5f}, {-2.9f, -0.3f, 3.0f}, {0.3f, -1.1f, 0.7f},
+        /* Straight up or down: x and z are one turn. */
+        {0.2f, 1.5707964f, 0.3f}, {-1.f, -1.5707964f, 0.5f},
+    };
+    for (size_t i = 0; i < sizeof(angles) / sizeof(angles[0]); ++i) {
+        KEK_Mat3 r = kek_mat3_from_euler(angles[i]);
+        assert_mat3_within(1e-5f, r, kek_mat3_from_euler(kek_mat3_to_euler(r)));
+    }
+}
+
+/* A point p of what hangs, put in the world two ways: through the tag and
+   the parent by hand, and through the transform kek_anim_tag gives. */
+static void assert_tag_carries(uint16_t frame, KEK_Transform3D parent) {
+    static const KEK_FVec3 points[] = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.3f, -0.2f, 0.9f}};
+    const KEK_model_tag_frame* t = &m->tag_frames[frame];
+    KEK_Mat3 rp = kek_mat3_from_euler(parent.rotation);
+    KEK_Transform3D out;
+    KEK_Mat3 ro;
+
+    TEST_ASSERT_TRUE(kek_anim_tag(m, frame, "hand", parent, &out));
+    ro = kek_mat3_from_euler(out.rotation);
+    TEST_ASSERT_EQUAL_FLOAT(parent.scale.x, out.scale.x);
+    for (size_t i = 0; i < sizeof(points) / sizeof(points[0]); ++i) {
+        KEK_FVec3 p = points[i];
+        KEK_FVec3 in_model = kek_mat3_apply(t->rotation, p);
+        KEK_FVec3 want, got;
+        in_model = (KEK_FVec3){(in_model.x + t->position.x) * parent.scale.x,
+                               (in_model.y + t->position.y) * parent.scale.y,
+                               (in_model.z + t->position.z) * parent.scale.z};
+        want = kek_mat3_apply(rp, in_model);
+        want = (KEK_FVec3){want.x + parent.position.x, want.y + parent.position.y, want.z + parent.position.z};
+        got = kek_mat3_apply(ro, (KEK_FVec3){p.x * out.scale.x, p.y * out.scale.y, p.z * out.scale.z});
+        got = (KEK_FVec3){got.x + out.position.x, got.y + out.position.y, got.z + out.position.z};
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, want.x, got.x);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, want.y, got.y);
+        TEST_ASSERT_FLOAT_WITHIN(1e-4f, want.z, got.z);
+    }
+}
+
+static void test_a_tag_composes_with_its_parent(void) {
+    KEK_Transform3D still = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
+    KEK_Transform3D moved = {{1.f, 2.f, 3.f}, {0.4f, 1.2f, -0.5f}, {2.f, 2.f, 2.f}};
+    KEK_Transform3D out;
+
+    /* Unmoved, a tag is where the model has it. */
+    TEST_ASSERT_TRUE(kek_anim_tag(m, 4, "hand", still, &out));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.4f, out.position.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 4.5f, out.position.z);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.f, out.rotation.y);
+    for (uint16_t f = 0; f < 6; ++f) {
+        assert_tag_carries(f, still);
+        assert_tag_carries(f, moved);
+    }
+}
+
+static void test_a_stretched_parent_still_moves_the_tag_exactly(void) {
+    KEK_Transform3D parent = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {3.f, 1.f, 2.f}};
+    KEK_Transform3D out;
+    TEST_ASSERT_TRUE(kek_anim_tag(m, 4, "hand", parent, &out));
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.2f, out.position.x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 9.f, out.position.z);
+}
+
+static void test_a_tag_that_is_not_there_writes_nothing(void) {
+    KEK_Transform3D parent = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
+    KEK_Transform3D out = {{9.f, 9.f, 9.f}, {9.f, 9.f, 9.f}, {9.f, 9.f, 9.f}};
+
+    TEST_ASSERT_EQUAL_INT(0, kek_anim_find_tag(m, "hand"));
+    TEST_ASSERT_EQUAL_INT(-1, kek_anim_find_tag(m, "foot"));
+    TEST_ASSERT_EQUAL_INT(-1, kek_anim_find_tag(m, NULL));
+    TEST_ASSERT_EQUAL_INT(-1, kek_anim_find_tag(NULL, "hand"));
+    TEST_ASSERT_EQUAL_INT(0, kek_anim_tag(m, 0, "foot", parent, &out));
+    TEST_ASSERT_EQUAL_INT(0, kek_anim_tag(m, 6, "hand", parent, &out));
+    TEST_ASSERT_EQUAL_INT(0, kek_anim_tag_at(m, 0, 1, parent, &out));
+    TEST_ASSERT_EQUAL_INT(0, kek_anim_tag(NULL, 0, "hand", parent, &out));
+    TEST_ASSERT_EQUAL_INT(0, kek_anim_tag(m, 0, "hand", parent, NULL));
+    TEST_ASSERT_EQUAL_FLOAT(9.f, out.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(9.f, out.scale.z);
+}
+
+/* ---- The entity pass ---- */
+
+static void draw_entities(KEK_Entity* list, uint16_t count) {
+    KEK_camera camera = KEK_DEFAULT_CAMERA;
+    kek_test_frame_clear(&e);
+    kek_3d_set_light(&e, (KEK_FVec3){0.f, 0.f, 0.f}, 1.f);
+    TEST_ASSERT_TRUE(kek_3d_begin_view(&e, &camera));
+    kek_entity_draw(&e, list, count);
+    kek_test_frame_assert_guards();
+}
+
+static void test_an_entity_draws_its_frame_and_what_it_holds(void) {
+    KEK_Transform3D at = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
+    KEK_ModelHandle quad = held_quad();
+    KEK_Entity ent[2];
+    int alone, holding;
+
+    kek_entity_init(&ent[0], handle, at);
+    kek_entity_init(&ent[1], KEK_MODEL_HANDLE_INVALID, at);   /* a hole in the array */
+    draw_entities(ent, 2);
+    alone = kek_test_frame_count(&e, 12);
+    TEST_ASSERT_GREATER_THAN_INT(1000, alone);
+    TEST_ASSERT_EQUAL_INT(0, kek_test_frame_count(&e, 14));
+
+    TEST_ASSERT_EQUAL_INT(-1, kek_entity_attach(&e, &ent[0], "foot", quad));
+    TEST_ASSERT_EQUAL_INT(0, kek_entity_attach(&e, &ent[0], "hand", quad));
+    draw_entities(ent, 2);
+    holding = kek_test_frame_count(&e, 14);
+    /* In front of the quad, in the middle: it covers some of the 12. */
+    TEST_ASSERT_GREATER_THAN_INT(100, holding);
+    TEST_ASSERT_EQUAL_UINT8(14, kek_test_frame_pixel(&e, KEK_TEST_WIDTH / 2, KEK_TEST_HEIGHT / 2));
+    TEST_ASSERT_EQUAL_INT(alone, kek_test_frame_count(&e, 12) + holding);
+
+    /* Attaching to the same tag again replaces what hangs there. */
+    TEST_ASSERT_EQUAL_INT(0, kek_entity_attach(&e, &ent[0], "hand", quad));
+    TEST_ASSERT_EQUAL_UINT32(KEK_MODEL_HANDLE_INVALID, ent[0].attached[1].model);
+
+    /* On frame 4 the tag has moved right with the quad. */
+    kek_anim_play(&ent[0].anim, 1);
+    kek_anim_step(m, &ent[0].anim, 0.f, NULL, 0);
+    draw_entities(ent, 2);
+    TEST_ASSERT_INT_WITHIN(holding / 5, holding, kek_test_frame_count(&e, 14));
+    TEST_ASSERT_NOT_EQUAL(14, kek_test_frame_pixel(&e, KEK_TEST_WIDTH / 2 - 12, KEK_TEST_HEIGHT / 2));
+
+    kek_entity_detach(&e, &ent[0], "hand");
+    draw_entities(ent, 2);
+    TEST_ASSERT_EQUAL_INT(0, kek_test_frame_count(&e, 14));
+
+    ent[0].flags |= KEK_ENTITY_HIDDEN;
+    draw_entities(ent, 2);
+    TEST_ASSERT_EQUAL_INT(0, kek_test_frame_painted(&e));
+}
+
+static void test_entities_step_and_report_whose_events(void) {
+    KEK_Transform3D at = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
+    KEK_Entity ent[3];
+    KEK_EntityEvent got[4];
+
+    kek_entity_init(&ent[0], handle, at);
+    kek_entity_init(&ent[1], KEK_MODEL_HANDLE_INVALID, at);
+    kek_entity_init(&ent[2], handle, at);
+    TEST_ASSERT_TRUE(kek_entity_play(&e, &ent[0], "walk"));
+    TEST_ASSERT_TRUE(kek_entity_play(&e, &ent[2], "die"));
+    TEST_ASSERT_FALSE(kek_entity_play(&e, &ent[2], "run"));
+    TEST_ASSERT_EQUAL_UINT16(1, ent[2].anim.clip);
+
+    TEST_ASSERT_EQUAL_INT(1, kek_entity_step(&e, ent, 3, 0.f, got, 4));    /* walk's frame 0: a */
+    TEST_ASSERT_EQUAL_UINT16(0, got[0].entity);
+    TEST_ASSERT_EQUAL_STRING("a", got[0].event.name);
+    /* 0.25 s: walk to its frame 2 (b), die to its frame 1 (c). */
+    TEST_ASSERT_EQUAL_INT(2, kek_entity_step(&e, ent, 3, 0.25f, got, 4));
+    TEST_ASSERT_EQUAL_UINT16(0, got[0].entity);
+    TEST_ASSERT_EQUAL_STRING("b", got[0].event.name);
+    TEST_ASSERT_EQUAL_UINT16(2, got[1].entity);
+    TEST_ASSERT_EQUAL_STRING("c", got[1].event.name);
+    TEST_ASSERT_EQUAL_UINT16(5, kek_anim_frame(m, &ent[2].anim));
+
+    /* Without room the clips still move on. */
+    TEST_ASSERT_EQUAL_INT(0, kek_entity_step(&e, ent, 3, 0.2f, NULL, 4));
+    TEST_ASSERT_EQUAL_UINT16(0, kek_anim_frame(m, &ent[0].anim));        /* 0.45 s: wrapped to frame 0 */
+    TEST_ASSERT_EQUAL_INT(0, kek_entity_step(&e, NULL, 3, 0.2f, got, 4));
 }
 
 int main(void) {
@@ -224,5 +431,12 @@ int main(void) {
     RUN_TEST(test_bad_steps_and_clips_do_nothing);
     RUN_TEST(test_drawing_takes_the_frame_asked_for);
     RUN_TEST(test_a_clone_keeps_the_animation);
+    RUN_TEST(test_a_model_has_at_most_eight_tags);
+    RUN_TEST(test_euler_angles_round_trip_through_a_matrix);
+    RUN_TEST(test_a_tag_composes_with_its_parent);
+    RUN_TEST(test_a_stretched_parent_still_moves_the_tag_exactly);
+    RUN_TEST(test_a_tag_that_is_not_there_writes_nothing);
+    RUN_TEST(test_an_entity_draws_its_frame_and_what_it_holds);
+    RUN_TEST(test_entities_step_and_report_whose_events);
     return UNITY_END();
 }

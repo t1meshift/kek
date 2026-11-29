@@ -34,12 +34,76 @@ static int kek_file_model_name_ok_(const char name[16]) {
     return memchr(name, '\0', 16) != 0;
 }
 
-/* Version 2's tail: frames 1 onward, then clips, then events, into a model
+static int kek_file_model_finite_(float v) {
+    return v == v && v - v == 0.f;
+}
+
+/* A tag frame is used as a rotation without being normalised, every frame,
+   so a scale or shear in it would scale or shear what the tag holds. The
+   exporter writes float32 from a normalised double matrix; 1/100 is far
+   above that rounding and far below anything that shows. */
+static int kek_file_model_tag_frame_ok_(const KEK_FileModel_TagFrame* t) {
+    const float* r = t->rotation;
+    const float tolerance = 0.01f;
+    float det;
+
+    for (int i = 0; i < 3; ++i) {
+        if (!kek_file_model_finite_(t->position[i])) {
+            return 0;
+        }
+    }
+    for (int i = 0; i < 9; ++i) {
+        if (!kek_file_model_finite_(r[i]) || r[i] > 1.01f || r[i] < -1.01f) {
+            return 0;
+        }
+    }
+    for (size_t a = 0; a < 3; ++a) {
+        for (size_t b = a; b < 3; ++b) {
+            float dot = r[a * 3] * r[b * 3] + r[a * 3 + 1] * r[b * 3 + 1] + r[a * 3 + 2] * r[b * 3 + 2];
+            float want = a == b ? 1.f : 0.f;
+            if (dot - want > tolerance || want - dot > tolerance) {
+                return 0;
+            }
+        }
+    }
+    det = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6])
+          + r[2] * (r[3] * r[7] - r[4] * r[6]);
+    return det > 0.f;
+}
+
+/* Tags after the events: their names, then where each is on every frame. */
+static int kek_file_model_read_tags_(KEK_AssetStream* stream, KEK_model* m, const KEK_FileModel_AnimHeader* anim) {
+    for (uint16_t i = 0; i < anim->tags_count; ++i) {
+        KEK_FileModel_Tag t;
+        if (!kek_file_model_read_exact(stream, &t, sizeof(t)) || !kek_file_model_name_ok_(t.name)
+            || t.name[0] == '\0') {
+            return 0;
+        }
+        for (uint16_t j = 0; j < i; ++j) {
+            if (strncmp(m->tags[j].name, t.name, sizeof(t.name)) == 0) {
+                return 0;
+            }
+        }
+        memcpy(m->tags[i].name, t.name, sizeof(m->tags[i].name));
+    }
+    for (uint32_t i = 0; i < (uint32_t)anim->tags_count * anim->frames_count; ++i) {
+        KEK_FileModel_TagFrame t;
+        KEK_model_tag_frame* out = &m->tag_frames[i];
+        if (!kek_file_model_read_exact(stream, &t, sizeof(t)) || !kek_file_model_tag_frame_ok_(&t)) {
+            return 0;
+        }
+        out->position = (KEK_FVec3){t.position[0], t.position[1], t.position[2]};
+        memcpy(out->rotation.m, t.rotation, sizeof(out->rotation.m));
+    }
+    return 1;
+}
+
+/* Version 2's tail: frames 1 onward, then clips, then events, then tags, into a model
    made with room for them. vertices is the staging for one frame's floats,
    already used for frame 0. Clips must lie within the frames and their
    events within the events, with every event on a frame of its clip; fps
-   above 0 and at most 1000, finite. A version 1 file has one frame and no
-   clips, and this reads nothing. */
+   above 0 and at most 1000, finite. A version 1 file has one frame, no
+   clips and no tags, and this reads nothing. */
 static int kek_file_model_read_animation_(KEK_AssetStream* stream, KEK_model* m,
                                           const KEK_FileModel_AnimHeader* anim, KEK_FileModel_Vertex* vertices) {
     for (uint16_t f = 1; f < anim->frames_count; ++f) {
@@ -81,7 +145,7 @@ static int kek_file_model_read_animation_(KEK_AssetStream* stream, KEK_model* m,
             }
         }
     }
-    return 1;
+    return kek_file_model_read_tags_(stream, m, anim);
 }
 
 /* The file is staged whole before any of it reaches the model, because it has
@@ -130,7 +194,8 @@ static KEK_ModelHandle kek_file_model_load_(KEK_engine *e, const char *path) {
         return KEK_MODEL_HANDLE_INVALID;
     }
     if (hdr.version == 2 &&
-        (!kek_file_model_read_exact(&stream, &anim, sizeof(anim)) || anim.frames_count == 0)) {
+        (!kek_file_model_read_exact(&stream, &anim, sizeof(anim)) || anim.frames_count == 0
+         || anim.tags_count > KEK_MODEL_TAGS_MAX)) {
         kek_asset_close(&stream);
         return KEK_MODEL_HANDLE_INVALID;
     }
@@ -192,7 +257,8 @@ static KEK_ModelHandle kek_file_model_load_(KEK_engine *e, const char *path) {
         model_flags |= KEK_MODEL_FACE_UVS;
     }
     model_handle = kek_model_create_animated(e, hdr.vertices_count, hdr.faces_count, hdr.uv_count, model_flags,
-                                             anim.frames_count, anim.clips_count, anim.events_count);
+                                             anim.frames_count, anim.clips_count, anim.events_count,
+                                             anim.tags_count);
     out_model = kek_model_get(e, model_handle);
     if (model_handle == KEK_MODEL_HANDLE_INVALID || !out_model) {
         kek_asset_close(&stream);

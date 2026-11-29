@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #include <stdint.h>
+#include "kek_3d.h"
 #include "kek_model.h"
 
 /* Playing a model's clips. The model holds the clips and frames, shared by
@@ -52,6 +53,29 @@ int kek_anim_step(const KEK_model* model, KEK_AnimState* state, float dt,
 /* The model frame to draw for the state: the clip's first frame plus where
    the playhead is. 0 for a clip the model does not have. */
 uint16_t kek_anim_frame(const KEK_model* model, const KEK_AnimState* state);
+
+/* The tag's index, or -1 for none of that name or no model. */
+int kek_anim_find_tag(const KEK_model* model, const char* name);
+
+/* Where to draw what hangs on a tag: the transform that puts a model built
+   in the tag's space onto the tag of `model` on `frame`, with `model` drawn
+   at `parent`. Returns 1 and writes out, or 0, writing nothing, for a model,
+   tag or frame the model does not have.
+
+       KEK_Transform3D club;
+       if (kek_anim_tag(grunt, frame, "hand_r", grunt_transform, &club)) {
+           kek_3d_draw_model(e, club_model, club);
+       }
+
+   out.scale is parent.scale: what hangs scales with what holds it. That is
+   exact for a uniform scale; a parent scaled more along one axis than
+   another moves the tag to the right place but turns what hangs on it as if
+   the scale were uniform, since a KEK_Transform3D cannot hold a shear. */
+int kek_anim_tag(const KEK_model* model, uint16_t frame, const char* name, KEK_Transform3D parent,
+                 KEK_Transform3D* out);
+/* The same by index, for a loop that looked the tag up once. */
+int kek_anim_tag_at(const KEK_model* model, uint16_t frame, uint16_t tag, KEK_Transform3D parent,
+                    KEK_Transform3D* out);
 
 #ifdef __cplusplus
 }

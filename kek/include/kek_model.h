@@ -79,6 +79,29 @@ typedef struct KEK_model_event {
     uint16_t frame;                    /* within its clip, from 0 */
 } KEK_model_event;
 
+/* A tag: a named point that moves with the model, for what it holds — a
+   weapon in a hand, a flash at a muzzle. Up to KEK_MODEL_TAGS_MAX a model. */
+#define KEK_MODEL_TAGS_MAX 8
+typedef struct KEK_model_tag {
+    char name[KEK_MODEL_CLIP_NAME];   /* NUL-terminated */
+} KEK_model_tag;
+
+/* Where a tag is on one frame, in the model's space: a point in the tag's
+   own space goes to position + rotation * point.
+
+   The orientation is a matrix rather than Euler angles because a tag is only
+   ever used composed with an instance's transform, and the draw path turns
+   that transform's Euler angles into a matrix anyway: with the tag already a
+   matrix, combining the two is one 3x3 multiply, then one angle extraction
+   for the KEK_Transform3D handed back — once per held thing per frame. Euler
+   in the file would add six sines and cosines to that and a convention for
+   the exporter to get right; three axes are the same matrix by another name.
+   36 bytes against 12, a few hundred bytes for a whole character. */
+typedef struct KEK_model_tag_frame {
+    KEK_FVec3 position;
+    KEK_Mat3 rotation;   /* a rotation: orthonormal, determinant 1 */
+} KEK_model_tag_frame;
+
 /* No normals: flat shading derives a face's normal from its vertices at draw
    time, so a stored one would be 36 bytes per face that nothing reads.
 
@@ -125,6 +148,11 @@ struct KEK_model {
     uint16_t clips_count;
     KEK_model_event* events;
     uint16_t events_count;
+    /* tags_count tags (at most KEK_MODEL_TAGS_MAX), and where each is on
+       every frame: tag t on frame f is tag_frames[f * tags_count + t]. */
+    KEK_model_tag* tags;
+    KEK_model_tag_frame* tag_frames;
+    uint16_t tags_count;
 };
 
 /* Which per-face arrays a model has beyond vertices and faces. */
@@ -144,14 +172,17 @@ struct KEK_model {
    KEK_MODEL_HANDLE_INVALID when the arena or the handle table is full. */
 KEK_ModelHandle kek_model_create(KEK_engine* e, uint16_t verts_count, uint16_t faces_count, uint16_t uvs_count,
                                  unsigned flags);
-/* The same with room for frames_count poses (at least 1), clips_count clips
-   and events_count events, zeroed, and those counts set; frames is null for
-   a single frame. The vertex array holds frames_count * verts_count
+/* The same with room for frames_count poses (at least 1), clips_count clips,
+   events_count events and tags_count tags (at most KEK_MODEL_TAGS_MAX, each
+   with a place on every frame), zeroed, and those counts set; frames is null
+   for a single frame. The vertex array holds frames_count * verts_count
    vertices, which may pass 65,535: indices are 16 bits within one frame, not
-   across them. kek_model_create is this with one frame and no clips. */
+   across them. kek_model_create is this with one frame, no clips and no
+   tags. Tag frames start zeroed, not as the identity: a model built by hand
+   sets their rotations. */
 KEK_ModelHandle kek_model_create_animated(KEK_engine* e, uint16_t verts_count, uint16_t faces_count,
                                           uint16_t uvs_count, unsigned flags, uint16_t frames_count,
-                                          uint16_t clips_count, uint16_t events_count);
+                                          uint16_t clips_count, uint16_t events_count, uint16_t tags_count);
 /* A model of the source's size with the source's contents. Counts past
    faces_count for colours or face UVs are refused. */
 KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source);

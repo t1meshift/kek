@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stddef.h>
 #include "kek_math.h"
 
 /*
@@ -24,6 +25,35 @@ KEK_FVec3 kek_mat3_apply(KEK_Mat3 mat, KEK_FVec3 v) {
         mat.m[3]*v.x + mat.m[4]*v.y + mat.m[5]*v.z,
         mat.m[6]*v.x + mat.m[7]*v.y + mat.m[8]*v.z
     };
+}
+
+KEK_Mat3 kek_mat3_mul(KEK_Mat3 a, KEK_Mat3 b) {
+    KEK_Mat3 out;
+    for (size_t r = 0; r < 3; ++r) {
+        for (size_t c = 0; c < 3; ++c) {
+            out.m[r * 3 + c] = a.m[r * 3] * b.m[c] + a.m[r * 3 + 1] * b.m[3 + c] + a.m[r * 3 + 2] * b.m[6 + c];
+        }
+    }
+    return out;
+}
+
+/* Read off kek_mat3_from_euler's entries: m[2] = -sin y, m[5] / m[8] =
+   tan x and m[1] / m[0] = tan z, both over cos y. With cos y at 0 those
+   four are 0 and x and z are one turn; taking z = 0 leaves m[4] = cos x and
+   m[7] = -sin x. */
+KEK_FVec3 kek_mat3_to_euler(KEK_Mat3 r) {
+    float sy = -r.m[2];
+    float cy = sqrtf(r.m[0] * r.m[0] + r.m[1] * r.m[1]);
+
+    if (sy > 1.f) {
+        sy = 1.f;
+    } else if (sy < -1.f) {
+        sy = -1.f;
+    }
+    if (cy < 1e-6f) {
+        return (KEK_FVec3){atan2f(-r.m[7], r.m[4]), asinf(sy), 0.f};
+    }
+    return (KEK_FVec3){atan2f(r.m[5], r.m[8]), atan2f(sy, cy), atan2f(r.m[1], r.m[0])};
 }
 
 char kek_point_in_rect(KEK_IRect2 r, KEK_IVec2 p) {

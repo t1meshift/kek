@@ -35,7 +35,7 @@ name it was opened under.
 | Offset | Size | Field | Notes |
 | --- | --- | --- | --- |
 | 0 | 4 | `magic` | `"KMDL"`, not NUL-terminated |
-| 4 | 2 | `version` | 1, or 2 with animation (see [Version 2](#version-2-frames-clips-and-events)). Anything else is refused |
+| 4 | 2 | `version` | 1, or 2 with animation (see [Version 2](#version-2-frames-clips-events-and-tags)). Anything else is refused |
 | 6 | 2 | `flags` | see below |
 | 8 | 2 | `vertices_count` | 1..65535, must be non-zero |
 | 10 | 2 | `faces_count` | 1..65535, must be non-zero |
@@ -110,7 +110,7 @@ vertex has to say `0xFFFF`, because no index is below zero.
   `kek_model_destroy` releases the texture handle with it. A clone shares the
   handle and never the ownership.
 
-### Version 2: frames, clips and events
+### Version 2: frames, clips, events and tags
 
 Version 2 is version 1 with animation ([animation.md](animation.md)). The
 header's `version` is 2, and right after the 20-byte header comes:
@@ -122,7 +122,7 @@ header's `version` is 2, and right after the 20-byte header comes:
 | 0 | 2 | `frames_count` | at least 1 |
 | 2 | 2 | `clips_count` | |
 | 4 | 2 | `events_count` | |
-| 6 | 2 | `reserved` | written as 0 |
+| 6 | 2 | `tags_count` | at most 8; 0 in files written before tags, which load as before |
 
 Then the version 1 body unchanged — its vertices are frame 0 — and after the
 face colours:
@@ -146,11 +146,28 @@ face colours:
 9. **Events** — `events_count` × 20 bytes: `name` (16, NUL-terminated,
    NUL-padded), `frame` (`uint16`, within the clip whose range holds it,
    below that clip's `frames_count`), 2 bytes of 0.
+10. **Tags** — `tags_count` × 16 bytes: `name`, NUL-terminated, NUL-padded,
+    not empty, no two the same.
+11. **Tag frames** — `frames_count` × `tags_count` × 48 bytes, frame by
+    frame, the tags in order within each: where the tag is on that frame,
+    in kek's space.
+
+    | Offset | Size | Field | Notes |
+    | --- | --- | --- | --- |
+    | 0 | 12 | `position` | 3 floats |
+    | 12 | 36 | `rotation` | 9 floats, row-major (`KEK_Mat3`): a point p in the tag's own space is at `position + rotation · p` |
+
+    The rotation is a matrix rather than angles because the engine only
+    ever uses it multiplied into an instance's matrix; why, and what it
+    costs, is in `kek_model.h` at `KEK_model_tag_frame`.
 
 The loader refuses, beyond what version 1 refuses: a `frames_count` of 0,
 a name with no NUL in its 16 bytes, a clip or event range past its table,
 an fps that is not a number in (0, 1000], an event on a frame its clip does
-not have, and a file that ends early. Each frame is quantised into its own
+not have, more than 8 tags, an empty or repeated tag name, a tag position
+or rotation entry that is not finite, a rotation whose rows are not of
+length 1 and at right angles within 1/100 or whose determinant is not
+positive (a scale, a shear or a mirror), and a file that ends early. Each frame is quantised into its own
 box, as frame 0 is (`KEK_model.frames`).
 
 ---

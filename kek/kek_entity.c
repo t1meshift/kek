@@ -1,0 +1,139 @@
+#include "kek_entity.h"
+
+#include <string.h>
+
+void kek_entity_init(KEK_Entity* entity, KEK_ModelHandle model, KEK_Transform3D transform) {
+    if (!entity) {
+        return;
+    }
+    memset(entity, 0, sizeof(*entity));
+    entity->model = model;
+    entity->transform = transform;
+    kek_anim_play(&entity->anim, 0);
+    for (int i = 0; i < KEK_ENTITY_ATTACHMENTS; ++i) {
+        entity->attached[i].model = KEK_MODEL_HANDLE_INVALID;
+    }
+}
+
+int kek_entity_attach(KEK_engine* e, KEK_Entity* entity, const char* tag, KEK_ModelHandle model) {
+    int index, slot = -1;
+
+    if (!entity) {
+        return -1;
+    }
+    index = kek_anim_find_tag(kek_model_get(e, entity->model), tag);
+    if (index < 0) {
+        return -1;
+    }
+    /* The one already on the tag if there is one, else the first free. */
+    for (int i = 0; i < KEK_ENTITY_ATTACHMENTS; ++i) {
+        const KEK_EntityAttachment* a = &entity->attached[i];
+        if (a->model != KEK_MODEL_HANDLE_INVALID && a->tag == index) {
+            slot = i;
+            break;
+        }
+        if (slot < 0 && a->model == KEK_MODEL_HANDLE_INVALID) {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        return -1;
+    }
+    entity->attached[slot].model = model;
+    entity->attached[slot].tag = (uint8_t)index;
+    return slot;
+}
+
+void kek_entity_detach(KEK_engine* e, KEK_Entity* entity, const char* tag) {
+    int index;
+
+    if (!entity) {
+        return;
+    }
+    index = kek_anim_find_tag(kek_model_get(e, entity->model), tag);
+    for (int i = 0; index >= 0 && i < KEK_ENTITY_ATTACHMENTS; ++i) {
+        if (entity->attached[i].tag == index) {
+            entity->attached[i].model = KEK_MODEL_HANDLE_INVALID;
+        }
+    }
+}
+
+int kek_entity_play(KEK_engine* e, KEK_Entity* entity, const char* clip) {
+    int index;
+
+    if (!entity) {
+        return 0;
+    }
+    index = kek_anim_find_clip(kek_model_get(e, entity->model), clip);
+    if (index < 0) {
+        return 0;
+    }
+    kek_anim_play(&entity->anim, (uint16_t)index);
+    return 1;
+}
+
+int kek_entity_step(KEK_engine* e, KEK_Entity* entities, uint16_t count, float dt, KEK_EntityEvent* events,
+                    int max_events) {
+    /* Room for one frame's events of one entity: a step longer than a clip
+       reports each of its events once, and a clip has few. What does not fit
+       here is dropped like what does not fit in the caller's array. */
+    KEK_AnimEvent passed[8];
+    int n = 0;
+
+    if (!entities) {
+        return 0;
+    }
+    if (!events || max_events < 0) {
+        max_events = 0;
+    }
+    for (uint16_t i = 0; i < count; ++i) {
+        const KEK_model* m;
+        int room = max_events - n;
+        int got;
+
+        if (entities[i].model == KEK_MODEL_HANDLE_INVALID) {
+            continue;
+        }
+        m = kek_model_get(e, entities[i].model);
+        got = kek_anim_step(m, &entities[i].anim, dt, passed, room < 8 ? room : 8);
+        for (int j = 0; events && j < got; ++j) {
+            events[n].entity = i;
+            events[n].event = passed[j];
+            ++n;
+        }
+    }
+    return n;
+}
+
+void kek_entity_draw(KEK_engine* e, const KEK_Entity* entities, uint16_t count) {
+    if (!entities) {
+        return;
+    }
+    for (uint16_t i = 0; i < count; ++i) {
+        const KEK_Entity* ent = &entities[i];
+        KEK_model* m;
+        uint16_t frame;
+
+        if (ent->model == KEK_MODEL_HANDLE_INVALID || (ent->flags & KEK_ENTITY_HIDDEN) != 0) {
+            continue;
+        }
+        m = kek_model_get(e, ent->model);
+        if (!m) {
+            continue;
+        }
+        frame = kek_anim_frame(m, &ent->anim);
+        kek_3d_draw_model_frame(e, m, frame, ent->transform);
+        for (int a = 0; a < KEK_ENTITY_ATTACHMENTS; ++a) {
+            KEK_Transform3D at;
+            KEK_model* held;
+
+            if (ent->attached[a].model == KEK_MODEL_HANDLE_INVALID) {
+                continue;
+            }
+            held = kek_model_get(e, ent->attached[a].model);
+            if (held && kek_anim_tag_at(m, frame, ent->attached[a].tag, ent->transform, &at)) {
+                kek_3d_draw_model(e, held, at);
+            }
+        }
+    }
+}

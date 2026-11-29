@@ -37,6 +37,8 @@ typedef struct KEK_ModelLayout_ {
     size_t frames;
     size_t clips;
     size_t events;
+    size_t tags;
+    size_t tag_frames;
     size_t total;
 } KEK_ModelLayout_;
 
@@ -48,7 +50,7 @@ static size_t kek_pool_array_size_(size_t count, size_t element) {
    vertices, under 2^32, so nothing here wraps a size_t of 32 bits. */
 static void kek_pool_model_layout_(uint16_t verts_count, uint16_t faces_count, uint16_t uvs_count, unsigned flags,
                                    uint16_t frames_count, uint16_t clips_count, uint16_t events_count,
-                                   KEK_ModelLayout_* out) {
+                                   uint16_t tags_count, KEK_ModelLayout_* out) {
     int has_uvs = (flags & KEK_MODEL_FACE_UVS) != 0;
     size_t vertex = (flags & KEK_MODEL_WIDE_VERTS) ? sizeof(KEK_model_vertex_wide) : sizeof(KEK_model_vertex);
 
@@ -59,7 +61,10 @@ static void kek_pool_model_layout_(uint16_t verts_count, uint16_t faces_count, u
     out->frames = out->face_uvs + (has_uvs ? kek_pool_array_size_(faces_count, sizeof(KEK_model_face_uv)) : 0);
     out->clips = out->frames + (frames_count > 1 ? kek_pool_array_size_(frames_count, sizeof(KEK_model_frame)) : 0);
     out->events = out->clips + kek_pool_array_size_(clips_count, sizeof(KEK_model_clip));
-    out->total = out->events + kek_pool_array_size_(events_count, sizeof(KEK_model_event));
+    out->tags = out->events + kek_pool_array_size_(events_count, sizeof(KEK_model_event));
+    out->tag_frames = out->tags + kek_pool_array_size_(tags_count, sizeof(KEK_model_tag));
+    out->total = out->tag_frames
+                 + kek_pool_array_size_((size_t)tags_count * frames_count, sizeof(KEK_model_tag_frame));
 }
 
 static int kek_pool_free_model_slot_(const KEK_engine* e, uint16_t* out_index) {
@@ -240,12 +245,12 @@ void kek_texture_destroy(KEK_engine* e, KEK_TextureHandle handle) {
 
 KEK_ModelHandle kek_model_create(KEK_engine* e, uint16_t verts_count, uint16_t faces_count, uint16_t uvs_count,
                                  unsigned flags) {
-    return kek_model_create_animated(e, verts_count, faces_count, uvs_count, flags, 1, 0, 0);
+    return kek_model_create_animated(e, verts_count, faces_count, uvs_count, flags, 1, 0, 0, 0);
 }
 
 KEK_ModelHandle kek_model_create_animated(KEK_engine* e, uint16_t verts_count, uint16_t faces_count,
                                           uint16_t uvs_count, unsigned flags, uint16_t frames_count,
-                                          uint16_t clips_count, uint16_t events_count) {
+                                          uint16_t clips_count, uint16_t events_count, uint16_t tags_count) {
     KEK_ModelPoolSlot* slot;
     KEK_ModelLayout_ layout;
     KEK_model* mdl;
@@ -254,11 +259,11 @@ KEK_ModelHandle kek_model_create_animated(KEK_engine* e, uint16_t verts_count, u
     unsigned char* data;
     int has_uvs = (flags & KEK_MODEL_FACE_UVS) != 0;
 
-    if (!e || frames_count == 0 || !kek_pool_free_model_slot_(e, &index)) {
+    if (!e || frames_count == 0 || tags_count > KEK_MODEL_TAGS_MAX || !kek_pool_free_model_slot_(e, &index)) {
         return KEK_MODEL_HANDLE_INVALID;
     }
     kek_pool_model_layout_(verts_count, faces_count, uvs_count, flags, frames_count, clips_count, events_count,
-                           &layout);
+                           tags_count, &layout);
     data = (unsigned char*)kek_arena_alloc(&e->arena, layout.total, &block);
     if (!data) {
         return KEK_MODEL_HANDLE_INVALID;
@@ -295,6 +300,9 @@ KEK_ModelHandle kek_model_create_animated(KEK_engine* e, uint16_t verts_count, u
     mdl->clips_count = clips_count;
     mdl->events = events_count ? (KEK_model_event*)(data + layout.events) : 0;
     mdl->events_count = events_count;
+    mdl->tags = tags_count ? (KEK_model_tag*)(data + layout.tags) : 0;
+    mdl->tag_frames = tags_count ? (KEK_model_tag_frame*)(data + layout.tag_frames) : 0;
+    mdl->tags_count = tags_count;
     slot->block = block;
     slot->used = 1;
     return kek_pool_make_model_handle(index, slot->generation);
@@ -304,7 +312,7 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
     KEK_ModelHandle handle;
     KEK_model* mdl;
     unsigned flags = 0;
-    uint16_t colors_count, face_uvs_count, uvs_count, frames_count, clips_count, events_count;
+    uint16_t colors_count, face_uvs_count, uvs_count, frames_count, clips_count, events_count, tags_count;
 
     if (!source || (!source->verts && !source->verts_wide) || !source->faces) {
         return KEK_MODEL_HANDLE_INVALID;
@@ -331,8 +339,10 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
     frames_count = source->frames_count && source->frames ? source->frames_count : 1;
     clips_count = source->clips ? source->clips_count : 0;
     events_count = source->events ? source->events_count : 0;
+    /* Tags need both arrays; a count past the limit is refused by the create. */
+    tags_count = source->tags && source->tag_frames ? source->tags_count : 0;
     handle = kek_model_create_animated(e, source->verts_count, source->faces_count, uvs_count, flags,
-                                       frames_count, clips_count, events_count);
+                                       frames_count, clips_count, events_count, tags_count);
     mdl = kek_model_get(e, handle);
     if (!mdl) {
         return KEK_MODEL_HANDLE_INVALID;
@@ -352,6 +362,10 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
     }
     if (events_count) {
         memcpy(mdl->events, source->events, sizeof(mdl->events[0]) * events_count);
+    }
+    if (tags_count) {
+        memcpy(mdl->tags, source->tags, sizeof(mdl->tags[0]) * tags_count);
+        memcpy(mdl->tag_frames, source->tag_frames, sizeof(mdl->tag_frames[0]) * tags_count * frames_count);
     }
     memcpy(mdl->faces, source->faces, sizeof(mdl->faces[0]) * source->faces_count);
     mdl->scale = source->scale;

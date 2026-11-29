@@ -51,6 +51,34 @@ typedef struct KEK_model_face_uv {
 /* A corner without a UV. A face with one is drawn untextured, in its colour. */
 #define KEK_MODEL_UV_NONE 0xFFFFu
 
+/* A frame's box: vertex i of frame f is at offset + scale * its stored steps.
+   Every frame has its own (MD2 did the same), so a crouch or a fall does not
+   spend the 256 steps of a box sized for every pose at once. */
+typedef struct KEK_model_frame {
+    KEK_FVec3 scale;
+    KEK_FVec3 offset;
+} KEK_model_frame;
+
+/* A named run of frames. What follows a clip that does not loop — idle,
+   walk — is the game's business: the clip only says it has finished. */
+#define KEK_MODEL_CLIP_NAME 16
+#define KEK_MODEL_CLIP_LOOP 1u
+typedef struct KEK_model_clip {
+    char name[KEK_MODEL_CLIP_NAME];   /* NUL-terminated */
+    uint16_t first_frame;              /* into the model's frames */
+    uint16_t frames_count;             /* at least 1 */
+    float fps;                         /* above 0 */
+    uint8_t flags;                     /* KEK_MODEL_CLIP_* */
+    uint16_t first_event;              /* into the model's events */
+    uint16_t events_count;
+} KEK_model_clip;
+
+/* A marked frame of a clip: a foot down, a blow landing, a shot. */
+typedef struct KEK_model_event {
+    char name[KEK_MODEL_CLIP_NAME];   /* NUL-terminated */
+    uint16_t frame;                    /* within its clip, from 0 */
+} KEK_model_event;
+
 /* No normals: flat shading derives a face's normal from its vertices at draw
    time, so a stored one would be 36 bytes per face that nothing reads.
 
@@ -85,6 +113,18 @@ struct KEK_model {
     uint16_t colors_count;
     uint16_t uvs_count;
     uint16_t face_uvs_count;
+    /* Animation. A model has frames_count poses of its vertices, 1 when it
+       is not animated (0 in a model built by hand means the same). verts or
+       verts_wide holds them all, frame f from index f * verts_count; frame
+       0's box is scale and offset, and with more than one frame, frames has
+       every frame's box, frame 0's included. Faces, UVs and colours are
+       shared by every frame. */
+    uint16_t frames_count;
+    KEK_model_frame* frames;
+    KEK_model_clip* clips;
+    uint16_t clips_count;
+    KEK_model_event* events;
+    uint16_t events_count;
 };
 
 /* Which per-face arrays a model has beyond vertices and faces. */
@@ -104,6 +144,14 @@ struct KEK_model {
    KEK_MODEL_HANDLE_INVALID when the arena or the handle table is full. */
 KEK_ModelHandle kek_model_create(KEK_engine* e, uint16_t verts_count, uint16_t faces_count, uint16_t uvs_count,
                                  unsigned flags);
+/* The same with room for frames_count poses (at least 1), clips_count clips
+   and events_count events, zeroed, and those counts set; frames is null for
+   a single frame. The vertex array holds frames_count * verts_count
+   vertices, which may pass 65,535: indices are 16 bits within one frame, not
+   across them. kek_model_create is this with one frame and no clips. */
+KEK_ModelHandle kek_model_create_animated(KEK_engine* e, uint16_t verts_count, uint16_t faces_count,
+                                          uint16_t uvs_count, unsigned flags, uint16_t frames_count,
+                                          uint16_t clips_count, uint16_t events_count);
 /* A model of the source's size with the source's contents. Counts past
    faces_count for colours or face UVs are refused. */
 KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source);
@@ -113,6 +161,12 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source);
    verts_count entries. A box with no depth along an axis gets a scale of 0
    there, and a position that is not a number comes out at the box's corner. */
 void kek_model_quantise(KEK_model* model, const KEK_FVec3* positions);
+/* The same for one frame: its box from positions, its vertices quantised into
+   it. Frame 0 also sets scale and offset. Does nothing for a frame the model
+   does not have. */
+void kek_model_quantise_frame(KEK_model* model, uint16_t frame, const KEK_FVec3* positions);
+/* The box of frame f; frame 0's for a model with one frame. */
+KEK_model_frame kek_model_frame_box(const KEK_model* model, uint16_t frame);
 /* Vertex index where the model puts it, back in float. */
 KEK_FVec3 kek_model_position(const KEK_model* model, uint16_t index);
 KEK_model* kek_model_get(KEK_engine* e, KEK_ModelHandle handle);

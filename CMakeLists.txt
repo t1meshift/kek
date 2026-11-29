@@ -116,6 +116,7 @@ endfunction()
 
 ######## KEK engine ########
 set(KEK_ENGINE_SOURCES
+  kek/include/kek_anim.h
   kek/include/kek_arena.h
   kek/include/kek_asset.h
   kek/include/kek_asset_memory.h
@@ -137,6 +138,7 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_file_image.h
   kek/include/kek_file_model.h
   kek/kek_internal.h
+  kek/kek_anim.c
   kek/kek_arena.c
   kek/kek_brush.c
   kek/kek_collide.c

@@ -214,8 +214,10 @@ hit. For example, from the spawn to the top of the stairs:
 
 - **Entities.** Keep an array of structs with a model handle and a
   `KEK_Transform3D` and draw them in a loop, as the pickups do.
-- **Animation.** No vertex animation yet. Move rigid parts as separate
-  models.
+- **Tags.** An animated model plays clips (`kek_anim.h`: `kek_anim_play`,
+  `kek_anim_step` with its events, `kek_3d_draw_model_frame`; making one is
+  in the `kek-models` skill), but cannot hold anything yet: draw a weapon as
+  a separate model placed by hand.
 - **A level file format.** Levels are C in `level.c` for now.
 - **Audio, mouse, gamepad.** None. They will come as engine interfaces that
   each platform implements, SDL and DOS alike, so do not wire them to SDL in

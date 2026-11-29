@@ -83,6 +83,10 @@ int kek_3d_begin_view(KEK_engine* e, const KEK_camera* camera);
    transformed vertices draw nothing. Far-plane rejection drops only faces
    wholly beyond far. */
 void kek_3d_draw_model(KEK_engine* e, KEK_model* model, KEK_Transform3D transform);
+/* One frame of an animated model, 0 to frames_count - 1; kek_3d_draw_model
+   is frame 0. A frame the model does not have draws nothing.
+   kek_anim_frame (kek_anim.h) says which frame a playing clip is on. */
+void kek_3d_draw_model_frame(KEK_engine* e, KEK_model* model, uint16_t frame, KEK_Transform3D transform);
 
 #ifdef __cplusplus
 }

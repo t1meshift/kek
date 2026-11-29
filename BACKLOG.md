@@ -311,13 +311,12 @@ rendering is a single hardcoded `kek_3d_draw_model` call.
 
 - An entity/instance concept in the engine: a pooled array of `{model handle, texture handle, transform,
   flags}` and a draw pass over it, following the existing `KEK_ModelPool` pattern.
-- **No model animation.** The most important of what is left here. Designed, not built:
-  [docs/animation.md](docs/animation.md) has the decisions — vertex frames with a box each,
-  characters as rigid parts baked into those frames (no rigging), stepped playback, clips with
-  events, up to 8 tags, KMF version 2, and one exporter running inside Blender for static and
-  animated models — and the plan, which starts with a prototype character made in Blender
-  through MCP before the format is fixed. All frames of a loaded model stay in the application's
-  arena, shared by its instances; an evicting model cache only if real level assets need one.
+- **Animation: tags and the entity pass.** Frames, clips, events, KMF version 2, playback and
+  the Blender exporter are built ([docs/animation.md](docs/animation.md), Done below). Left:
+  tags — up to 8 named points per model with a transform per frame, for held weapons — and the
+  entity pass (model, transform, `KEK_AnimState`, what hangs on which tag), with an enemy in the
+  template using it. All frames of a loaded model stay in the application's arena, shared by its
+  instances; an evicting model cache only if real level assets need one.
 - The `.klf` format, magic `KLVL`: header, model table (paths), instance table (transform plus model
   index), camera spawn, and the light: per-vertex shade for level geometry, a light per zone, fog. Same
   discipline as KMF — fixed-size records, bounds-checked, no allocation. Level geometry is brushes
@@ -391,6 +390,13 @@ and camera coordinates ([demo_scene_entry.c](demo/demo_scene_entry.c)).
   The cheap 320×200 answer is Doom's: a panorama scrolled by yaw and shifted by pitch, blitted before
   the 3D with no depth. A real cube of six textures, drawn first around the camera, costs twelve
   large perspective triangles a frame but turns and tilts correctly.
+- **A game's own palette, as a workflow.** The engine takes any palette (`kek_set_palette`) and
+  derives its shading table from it, but the converters (`bmp_to_kif.py`, `obj_to_kmf.py`) and the
+  `kek-models` skill assume VGA's default, which has no ramps for skin or warm materials: the
+  textured test head (`demo/art/head.blend`) shades its skin to grey-blue on the dark side. Wanted: a
+  palette described as ramps per material (a small text or PNG source), a script that builds the 256
+  entries from it, `--palette` on the converters, the palette loaded by the template, and
+  `game_model_view` showing models under it.
 - **Scripts**: no `requirements.txt` (Pillow is needed), no round-trip tests for `obj_to_kmf` or
   `bmp_to_kif`. The default palette has three copies: the engine's table in
   [kek_palette.c](kek/kek_palette.c), a string in [palette_to_bmp.py](scripts/palette_to_bmp.py) parsed

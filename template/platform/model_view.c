@@ -7,7 +7,7 @@ which says nothing about how the model looks at 320x200 in 256 colours, flat
 shaded, quantised to a byte an axis.
 
     game_model_view MODEL.kmf [--out PATH] [--views N] [--pitch DEG] [--scale N]
-                              [--light X,Y,Z] [--ambient A] [--bg INDEX]
+                              [--light X,Y,Z] [--ambient A] [--bg INDEX] [--clip NAME]
 
   MODEL.kmf      a path; its texture is looked up in the same directory
   --out PATH     the contact sheet, default model.png
@@ -19,10 +19,14 @@ shaded, quantised to a byte an axis.
   --light X,Y,Z  where the light travels, default 0.4,-1,0.6 (the template's)
   --ambient A    0..1, default 0.45 (the template's)
   --bg INDEX     palette index behind the model, default 24 (a mid grey)
+  --clip NAME    a clip as a filmstrip instead: every frame left to right,
+                 seen from the front-right on the first row and from the
+                 right on the second, framed once for the whole clip so
+                 nothing jumps. Frames carrying events are labelled with them
 
 The camera frames the model's box whatever its size; the box's dimensions
 are printed, so scale is read from the numbers, not the picture. Each view is
-labelled with where the camera is.
+labelled with where the camera is. Frames, clips and events are listed.
 */
 #include <math.h>
 #include <stdio.h>
@@ -31,6 +35,7 @@ labelled with where the camera is.
 #include <kek.h>
 #include <kek_2d.h>
 #include <kek_3d.h>
+#include <kek_anim.h>
 #include <kek_file_model.h>
 #include <kek_model.h>
 #include <kek_texture.h>
@@ -43,13 +48,42 @@ labelled with where the camera is.
 #define MV_COLUMNS 4
 #define MV_PATH_MAX 1024
 #define MV_PI 3.14159265f
+/* A clip's filmstrip: tiles the middle half of a frame wide, up to this many. */
+#define MV_TILE_W (MV_W / 2)
+#define MV_MAX_TILES 24
 
 /* Room for a large model and a 1024x1024 texture with the loader's staging. */
 static unsigned char MV_MEMORY[KEK_MEMORY_SIZE(MV_W, MV_H) + (size_t)4u * 1024u * 1024u];
 static KEK_engine MV_ENGINE;
 static FS_AssetProvider MV_ASSETS;
-static uint8_t MV_SHEET[(size_t)MV_W * MV_COLUMNS * MV_H * 2];
+static uint8_t MV_SHEET[(size_t)MV_TILE_W * MV_MAX_TILES * MV_H * 2];
 static char MV_ROOT[MV_PATH_MAX];
+
+/* Vertex i of frame f where the engine puts it. */
+static KEK_FVec3 mv_frame_position_(const KEK_model* m, uint16_t f, uint16_t i) {
+    KEK_model_frame box = kek_model_frame_box(m, f);
+    size_t at = (size_t)f * m->verts_count + i;
+    float x, y, z;
+    if (m->verts_wide) {
+        x = m->verts_wide[at].x; y = m->verts_wide[at].y; z = m->verts_wide[at].z;
+    } else {
+        x = m->verts[at].x; y = m->verts[at].y; z = m->verts[at].z;
+    }
+    return (KEK_FVec3){box.offset.x + box.scale.x * x, box.offset.y + box.scale.y * y,
+                       box.offset.z + box.scale.z * z};
+}
+
+/* The box around frames [first, first + count). */
+static void mv_box_(const KEK_model* m, uint16_t first, uint16_t count, KEK_FVec3* lo, KEK_FVec3* hi) {
+    *lo = *hi = mv_frame_position_(m, first, 0);
+    for (uint16_t f = first; f < first + count; ++f) {
+        for (uint16_t i = 0; i < m->verts_count; ++i) {
+            KEK_FVec3 p = mv_frame_position_(m, f, i);
+            lo->x = p.x < lo->x ? p.x : lo->x; lo->y = p.y < lo->y ? p.y : lo->y; lo->z = p.z < lo->z ? p.z : lo->z;
+            hi->x = p.x > hi->x ? p.x : hi->x; hi->y = p.y > hi->y ? p.y : hi->y; hi->z = p.z > hi->z ? p.z : hi->z;
+        }
+    }
+}
 
 static int mv_parse_vec3_(const char* s, KEK_FVec3* out) {
     char* end;
@@ -64,7 +98,7 @@ static int mv_parse_vec3_(const char* s, KEK_FVec3* out) {
 static void mv_usage_(const char* argv0) {
     (void)fprintf(stderr,
                   "usage: %s MODEL.kmf [--out PATH] [--views N] [--pitch DEG] [--scale N]\n"
-                  "          [--light X,Y,Z] [--ambient A] [--bg INDEX]\n"
+                  "          [--light X,Y,Z] [--ambient A] [--bg INDEX] [--clip NAME]\n"
                   "See the comment at the top of model_view.c.\n",
                   argv0);
 }
@@ -91,6 +125,40 @@ static const char* mv_side_name_(float angle_deg) {
     return names[sector];
 }
 
+/* Draws one frame of the model into the engine's frame, the camera at
+   angle_deg round it and pitch_deg up, far enough for a sphere of radius
+   about centre to fit. */
+static void mv_render_(KEK_engine* e, KEK_model* m, uint16_t frame, KEK_FVec3 center, float radius,
+                       float angle_deg, float pitch_deg, uint8_t bg) {
+    float angle = angle_deg * MV_PI / 180.f;
+    /* The camera sits along (sin a, cos a) from the centre and looks back
+       along (-sin a, -cos a): the engine's yaw for that is pi - a. */
+    float yaw = MV_PI - angle;
+    float pitch = pitch_deg * MV_PI / 180.f;
+    KEK_camera camera = KEK_DEFAULT_CAMERA;
+    float half_fov = camera.fov * 0.5f * MV_PI / 180.f;
+    /* Far enough back that the sphere fits the view's height: the camera's
+       fov is vertical, and at 320x200 the narrower one. */
+    float distance = radius / sinf(half_fov) * 1.05f;
+
+    camera.position = (KEK_FVec3){
+        center.x + sinf(angle) * cosf(pitch) * distance,
+        center.y + sinf(pitch) * distance,
+        center.z + cosf(angle) * cosf(pitch) * distance
+    };
+    /* Looking back at the centre: down by the elevation. */
+    camera.rotation = mv_rotation_(yaw, -pitch);
+    camera.near_plane = distance * 0.01f;
+    camera.far_plane = distance * 4.f;
+
+    kek_flush_buffers(e);
+    kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){e->w, e->h}, bg);
+    if (kek_3d_begin_view(e, &camera)) {
+        kek_texture_set_warp_mode(e, KEK_TEXTURE_WARP_REPEAT);
+        kek_3d_draw_model_frame(e, m, frame, (KEK_Transform3D){{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}});
+    }
+}
+
 int main(int argc, char** argv) {
     KEK_engine* e = &MV_ENGINE;
     const char* model_path = NULL;
@@ -102,11 +170,12 @@ int main(int argc, char** argv) {
     KEK_FVec3 light = {0.4f, -1.f, 0.6f};
     float ambient = 0.45f;
     long bg = 24;
+    const char* clip_name = NULL;
     KEK_ModelHandle handle;
     KEK_model* m;
     KEK_texture* tex;
     KEK_FVec3 lo, hi, size, center;
-    float radius, distance;
+    float radius;
     int rows;
     size_t sheet_w, sheet_h;
     uint8_t rgb[768];
@@ -145,6 +214,8 @@ int main(int argc, char** argv) {
             ambient = strtof(value, NULL);
         } else if (!strcmp(arg, "--bg")) {
             bg = strtol(value, NULL, 10);
+        } else if (!strcmp(arg, "--clip")) {
+            clip_name = value;
         } else {
             mv_usage_(argv[0]);
             return 2;
@@ -191,18 +262,8 @@ int main(int argc, char** argv) {
     }
     tex = kek_texture_get(e, m->texture);
 
-    /* The box, from the stored steps, as the engine has it. */
-    lo = kek_model_position(m, 0);
-    hi = lo;
-    for (uint16_t i = 1; i < m->verts_count; ++i) {
-        KEK_FVec3 p = kek_model_position(m, i);
-        lo.x = p.x < lo.x ? p.x : lo.x;
-        lo.y = p.y < lo.y ? p.y : lo.y;
-        lo.z = p.z < lo.z ? p.z : lo.z;
-        hi.x = p.x > hi.x ? p.x : hi.x;
-        hi.y = p.y > hi.y ? p.y : hi.y;
-        hi.z = p.z > hi.z ? p.z : hi.z;
-    }
+    /* The box of frame 0, from the stored steps, as the engine has it. */
+    mv_box_(m, 0, 1, &lo, &hi);
     size = (KEK_FVec3){hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
     center = (KEK_FVec3){(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
     radius = 0.5f * sqrtf(size.x * size.x + size.y * size.y + size.z * size.z);
@@ -229,48 +290,85 @@ int main(int argc, char** argv) {
     }
     (void)printf("box       x %.3f..%.3f  y %.3f..%.3f  z %.3f..%.3f\n", lo.x, hi.x, lo.y, hi.y, lo.z, hi.z);
     (void)printf("size      %.3f x %.3f x %.3f (x, y, z)\n", size.x, size.y, size.z);
-    (void)printf("step      %.4f x %.4f x %.4f (a byte an axis)\n", m->scale.x, m->scale.y, m->scale.z);
+    (void)printf("step      %.4f x %.4f x %.4f (%s an axis)\n", m->scale.x, m->scale.y, m->scale.z,
+                 m->verts_wide ? "two bytes" : "a byte");
+    (void)printf("frames    %u (%lu bytes of vertices)\n", (unsigned)(m->frames_count ? m->frames_count : 1u),
+                 (unsigned long)((size_t)(m->frames_count ? m->frames_count : 1u) * m->verts_count
+                                 * (m->verts_wide ? 6u : 3u)));
+    for (uint16_t c = 0; c < m->clips_count; ++c) {
+        const KEK_model_clip* k = &m->clips[c];
+        (void)printf("clip      %-15s frames %u..%u, %g fps%s", k->name, (unsigned)k->first_frame,
+                     (unsigned)(k->first_frame + k->frames_count - 1u), (double)k->fps,
+                     (k->flags & KEK_MODEL_CLIP_LOOP) ? ", loops" : ", once");
+        for (uint16_t j = 0; j < k->events_count; ++j) {
+            const KEK_model_event* ev = &m->events[k->first_event + j];
+            (void)printf("%s%s@%u", j ? " " : "; events ", ev->name, (unsigned)ev->frame);
+        }
+        (void)printf("\n");
+    }
 
     kek_3d_set_light(e, light, ambient);
     kek_3d_set_fog(e, 0.f, 0.f);
 
-    rows = (int)((views + MV_COLUMNS - 1) / MV_COLUMNS);
-    sheet_w = (size_t)MV_W * (size_t)(views < MV_COLUMNS ? views : MV_COLUMNS);
-    sheet_h = (size_t)MV_H * (size_t)rows;
-    memset(MV_SHEET, (int)bg, sizeof MV_SHEET);
+    if (clip_name) {
+        /* Filmstrip: every frame of the clip, two rows of half-width tiles,
+           framed once for the whole clip. */
+        int ci = kek_anim_find_clip(m, clip_name);
+        const KEK_model_clip* k;
+        if (ci < 0) {
+            (void)fprintf(stderr, "no clip %s in %s\n", clip_name, model_path);
+            return 1;
+        }
+        k = &m->clips[ci];
+        if (k->frames_count > MV_MAX_TILES) {
+            (void)fprintf(stderr, "clip %s has %u frames; the filmstrip shows at most %d\n", clip_name,
+                          (unsigned)k->frames_count, MV_MAX_TILES);
+            return 1;
+        }
+        mv_box_(m, k->first_frame, k->frames_count, &lo, &hi);
+        size = (KEK_FVec3){hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
+        center = (KEK_FVec3){(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
+        radius = 0.5f * sqrtf(size.x * size.x + size.y * size.y + size.z * size.z);
+        if (!(radius > 0.f)) {
+            radius = 1.f;
+        }
+        sheet_w = (size_t)MV_TILE_W * k->frames_count;
+        sheet_h = (size_t)MV_H * 2;
+        memset(MV_SHEET, (int)bg, sizeof MV_SHEET);
+        for (int r = 0; r < 2; ++r) {
+            for (uint16_t f = 0; f < k->frames_count; ++f) {
+                char label[40];
+                int n = snprintf(label, sizeof label, "%u", (unsigned)f);
+                for (uint16_t j = 0; j < k->events_count; ++j) {
+                    const KEK_model_event* ev = &m->events[k->first_event + j];
+                    if (ev->frame == f && n > 0 && (size_t)n < sizeof label) {
+                        n += snprintf(label + n, sizeof label - (size_t)n, " %s", ev->name);
+                    }
+                }
+                mv_render_(e, m, (uint16_t)(k->first_frame + f), center, radius, r ? 90.f : 35.f, pitch_deg,
+                           (uint8_t)bg);
+                kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){MV_W / 4 + 3, 4}, label, 15);
+                for (int y = 0; y < MV_H; ++y) {
+                    memcpy(MV_SHEET + ((size_t)r * MV_H + (size_t)y) * sheet_w + (size_t)f * MV_TILE_W,
+                           e->fb + (size_t)y * MV_W + MV_W / 4, MV_TILE_W);
+                }
+            }
+        }
+        views = 0;
+    } else {
+        rows = (int)((views + MV_COLUMNS - 1) / MV_COLUMNS);
+        sheet_w = (size_t)MV_W * (size_t)(views < MV_COLUMNS ? views : MV_COLUMNS);
+        sheet_h = (size_t)MV_H * (size_t)rows;
+        memset(MV_SHEET, (int)bg, sizeof MV_SHEET);
+    }
 
     for (long v = 0; v < views; ++v) {
         float angle_deg = 360.f * (float)v / (float)views;
-        float angle = angle_deg * MV_PI / 180.f;
-        /* The camera sits along (sin a, cos a) from the centre and looks back
-           along (-sin a, -cos a): the engine's yaw for that is pi - a. */
-        float yaw = MV_PI - angle;
-        float pitch = pitch_deg * MV_PI / 180.f;
-        KEK_camera camera = KEK_DEFAULT_CAMERA;
-        float half_fov = camera.fov * 0.5f * MV_PI / 180.f;
         char label[32];
         size_t ox = (size_t)(v % MV_COLUMNS) * MV_W;
         size_t oy = (size_t)(v / MV_COLUMNS) * MV_H;
 
-        /* Far enough back that the box's sphere fits the view's height:
-           the camera's fov is vertical, and at 320x200 the narrower one. */
-        distance = radius / sinf(half_fov) * 1.05f;
-        camera.position = (KEK_FVec3){
-            center.x + sinf(angle) * cosf(pitch) * distance,
-            center.y + sinf(pitch) * distance,
-            center.z + cosf(angle) * cosf(pitch) * distance
-        };
-        /* Looking back at the centre: down by the elevation. */
-        camera.rotation = mv_rotation_(yaw, -pitch);
-        camera.near_plane = distance * 0.01f;
-        camera.far_plane = distance * 4.f;
-
-        kek_flush_buffers(e);
-        kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){e->w, e->h}, (uint8_t)bg);
-        if (kek_3d_begin_view(e, &camera)) {
-            kek_texture_set_warp_mode(e, KEK_TEXTURE_WARP_REPEAT);
-            kek_3d_draw_model(e, m, (KEK_Transform3D){{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}});
-        }
+        mv_render_(e, m, 0, center, radius, angle_deg, pitch_deg, (uint8_t)bg);
         (void)snprintf(label, sizeof label, "%s", mv_side_name_(angle_deg));
         kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, label, 15);
 

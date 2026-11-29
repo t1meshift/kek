@@ -18,7 +18,7 @@ values — see [`kek_palette.h`](../kek/include/kek_palette.h)).
 
 | Format | Extension | Magic | Version | Reader | Writer |
 | --- | --- | --- | --- | --- | --- |
-| Model | `.kmf` | `KMDL` | 1 | [`kek_file_model.c`](../kek/kek_file_model.c) | [`obj_to_kmf.py`](../scripts/obj_to_kmf.py) |
+| Model | `.kmf` | `KMDL` | 1, 2 | [`kek_file_model.c`](../kek/kek_file_model.c) | [`obj_to_kmf.py`](../scripts/obj_to_kmf.py) (1), [`blender_to_kmf.py`](../scripts/blender_to_kmf.py) (2) |
 | Image | `.kif` | `KIMG` | 1 | [`kek_file_image.c`](../kek/kek_file_image.c) | [`bmp_to_kif.py`](../scripts/bmp_to_kif.py) |
 | Level | `.klf` | `KLVL` | — | not written yet | not written yet |
 
@@ -35,7 +35,7 @@ name it was opened under.
 | Offset | Size | Field | Notes |
 | --- | --- | --- | --- |
 | 0 | 4 | `magic` | `"KMDL"`, not NUL-terminated |
-| 4 | 2 | `version` | 1. Anything else is refused |
+| 4 | 2 | `version` | 1, or 2 with animation (see [Version 2](#version-2-frames-clips-and-events)). Anything else is refused |
 | 6 | 2 | `flags` | see below |
 | 8 | 2 | `vertices_count` | 1..65535, must be non-zero |
 | 10 | 2 | `faces_count` | 1..65535, must be non-zero |
@@ -109,6 +109,49 @@ vertex has to say `0xFFFF`, because no index is below zero.
 - **The model owns the texture it loaded.** `KEK_model.owns_texture` is set, and
   `kek_model_destroy` releases the texture handle with it. A clone shares the
   handle and never the ownership.
+
+### Version 2: frames, clips and events
+
+Version 2 is version 1 with animation ([animation.md](animation.md)). The
+header's `version` is 2, and right after the 20-byte header comes:
+
+**Animation header, 8 bytes**
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 2 | `frames_count` | at least 1 |
+| 2 | 2 | `clips_count` | |
+| 4 | 2 | `events_count` | |
+| 6 | 2 | `reserved` | written as 0 |
+
+Then the version 1 body unchanged — its vertices are frame 0 — and after the
+face colours:
+
+7. **Frames 1 onward** — `frames_count - 1` times `vertices_count` × 12 bytes,
+   the same vertices in the next pose. Faces, UVs and colours are shared.
+8. **Clips** — `clips_count` × 32 bytes:
+
+   | Offset | Size | Field | Notes |
+   | --- | --- | --- | --- |
+   | 0 | 16 | `name` | NUL-terminated, NUL-padded |
+   | 16 | 2 | `first_frame` | |
+   | 18 | 2 | `frames_count` | at least 1; `first_frame + frames_count` ≤ the model's frames |
+   | 20 | 4 | `fps` | float, above 0, at most 1000 |
+   | 24 | 1 | `flags` | bit 0: loops |
+   | 25 | 1 | — | 0 |
+   | 26 | 2 | `first_event` | |
+   | 28 | 2 | `events_count` | `first_event + events_count` ≤ the model's events |
+   | 30 | 2 | — | 0 |
+
+9. **Events** — `events_count` × 20 bytes: `name` (16, NUL-terminated,
+   NUL-padded), `frame` (`uint16`, within the clip whose range holds it,
+   below that clip's `frames_count`), 2 bytes of 0.
+
+The loader refuses, beyond what version 1 refuses: a `frames_count` of 0,
+a name with no NUL in its 16 bytes, a clip or event range past its table,
+an fps that is not a number in (0, 1000], an event on a frame its clip does
+not have, and a file that ends early. Each frame is quantised into its own
+box, as frame 0 is (`KEK_model.frames`).
 
 ---
 

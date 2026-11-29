@@ -87,7 +87,10 @@ without asking. The MCP runs any Python you send, with no real sandbox.
 5. **Export** the model only, from Blender, with these settings (tested):
 
    ```python
-   bpy.ops.object.select_all(action="DESELECT")
+   # Deselect through the view layer: context.selected_objects and
+   # select_all skip hidden objects, which the export would still take.
+   for x in bpy.context.view_layer.objects:
+       x.select_set(False)
    o.select_set(True)
    bpy.context.view_layer.objects.active = o
    bpy.ops.wm.obj_export(
@@ -126,11 +129,106 @@ without asking. The MCP runs any Python you send, with no real sandbox.
    `--pitch 0` or `--pitch 60` and `--scale 2` help. Then in the game:
    `kek_file_model_load(e, "crate.kmf")` and a headless shot.
 
-## 5. Not yet
+## 5. Texturing a shaped model
 
-- **Animation.** KMF stores one pose; there is no animated model format yet.
-  Move rigid parts as separate models until there is. An OBJ carries the mesh
-  as it is shown at export, so an armature or shape keys are baked into
-  whatever pose they are in: export in the rest pose.
-- **Several textures on one model.** The converter keeps the first and gives
-  the other faces their face colours, with a warning.
+Boxes can take a texture per side. Anything shaped — a head, a hand, a
+creature — needs an unwrap, and the painting is done on pictures of the model,
+not on the unwrap. Tested on `demo/art/head.blend` (72 triangles, 64×64) and
+a whole character, `demo/art/grunt.blend` (248 triangles).
+
+0. **Texture only where there is a drawing.** A face, a logo, buttons and a
+   belt need texels; a sleeve, trousers, boots do not: give those faces a
+   `pal_<N>` material, per face where one part has both (a forearm and its
+   hand). Flat faces cost no atlas and draw faster, and the parts that are
+   textured get more of the 64×64. Only the textured parts are unwrapped and
+   packed together.
+
+1. **Unwrap.** Mark seams where nobody looks: down the back of the head,
+   round the crown, under the chin, the inside of arms and legs. Then
+   `bpy.ops.uv.unwrap(method="ANGLE_BASED", margin=0.03)` and
+   `bpy.ops.uv.pack_islands(margin=0.04, rotate=False)`; name the layer
+   `atlas`. Several parts sharing the atlas: select them all, one edit mode,
+   `average_islands_scale`, then pack. A margin under 0.04 of a 64-pixel
+   atlas lets the engine catch a neighbouring island's pixel at the edges.
+   Give the head more of the atlas than its size says (scale its islands
+   ~1.6× before packing): the grunt's head gets about 36×36 texels.
+
+2. **Check the unwrap with a checker.** Make a 64×64 image of 8-pixel cells in
+   palette colours with a light mark in each cell's corner, put it on the
+   model, export, convert, and look at it in `game_model_view`. Cells that
+   stretch, shear or flip show where to move a seam. Fix it before painting:
+   paint follows the unwrap.
+
+3. **Paint by projection.** `scripts/blender_turnaround.py` (run it with
+   `runpy` through MCP, see its docstring):
+   - `make_template(obj, png, ...)` draws the model's front, side and back
+     silhouettes on one sheet at a fixed scale, with guide lines;
+   - the sheet is painted over the silhouettes: by the author in any pixel
+     editor, or from a generated turnaround laid on top and reduced to the
+     palette; only palette colours, flat fills, the light comes from the
+     engine;
+   - `project(obj, sheet, atlas_png, ...)` bakes the sheet into the atlas
+     along the unwrap, nearest pixel, colours exact.
+
+   Both sides take the one side view, so asymmetric details (a scar on one
+   cheek) go in by touch-up. A view has one colour where two surfaces overlap
+   in it — the neck and the shoulders' edge, an arm and the torso, in the
+   side view — so paint those places so both can take it, or keep them apart
+   by height. Pass the list of textured parts to both functions; the template
+   is drawn in the rest pose.
+
+4. **Touch up** the atlas: in Blender's Texture Paint, painting on the model
+   itself, or in a pixel editor on the 64×64 image. Keep to the palette.
+
+5. **Look with and without light.** `game_model_view --ambient 1` shows the
+   texture as painted; the default shows it lit. If the shadowed side turns
+   grey or blue, that is the palette, not the texture: shading darkens a
+   colour to the nearest darker palette entry, and VGA's default palette has
+   no dark skin or warm browns. A game with characters needs its own
+   palette with ramps for its materials (see ART_DIRECTION.md).
+
+## 6. Animating
+
+Characters are rigid parts, PS1 style: separate mesh objects, each parented
+to a bone of one armature, nothing weight-painted. The exporter bakes every
+frame into the model, so the engine draws a character in one call. Reference:
+`demo/art/grunt.blend` (kek's tree), 248 triangles, three clips.
+
+- **Conventions** (what `scripts/blender_to_kmf.py` reads):
+  - the model is a collection `kek_<name>`: its meshes are the parts, its
+    armature the rig;
+  - one **Action per clip**, named as the clip (15 characters at most), its
+    frame range the clip's frames; custom properties `kek_fps` (e.g. 10) and
+    `kek_loop` (true for walk and idle, false for attack and death);
+  - **pose markers** in an Action are events (`step`, `hit`, `fire`), at
+    their frame within the clip;
+  - the rest pose is frame 0, what a model drawn without a clip shows.
+- **Rotating bones**: for bones pointing down (arms, legs) with roll 0, a
+  positive rotation about X swings the tip backwards, so a stride or a raised
+  arm is negative and a knee bends positive; for bones pointing up, positive
+  X tilts forward. Probe a new rig once before keying it.
+- **Keep it on the floor**: after keying, check every frame's lowest point
+  (the evaluated parts' world z) and move the root bone by the difference;
+  the exporter warns past 5 mm. Stepped clips at 8–12 fps read well at
+  320×200.
+- **Export**, headless on the saved file (clean PATH: a pyenv or uv python3
+  first on PATH can hijack Blender's Python):
+
+  ```sh
+  PATH=/usr/bin:/bin blender --background art/grunt.blend \
+      --python <kek>/scripts/blender_to_kmf.py -- assets/grunt.kmf --collection kek_grunt
+  ```
+
+  or through MCP: `runpy.run_path("<kek>/scripts/blender_to_kmf.py")["export"](path, collection=...)`.
+  It does the axes, winding, `pal_<N>` colours and the atlas's KIF itself;
+  static models go through it too (a collection without a rig).
+- **Check every clip**: `game_model_view assets/grunt.kmf --clip walk` draws
+  the clip as a filmstrip, framed once so nothing jumps, events labelled.
+- **In the game**: `kek_anim_play`, `kek_anim_step` each update (events
+  come back from it), `kek_3d_draw_model_frame(e, m, kek_anim_frame(m, &s), t)`.
+
+## 7. Not yet
+
+- **Tags** (things held in a hand, docs/animation.md): designed, not built.
+- **Several textures on one model.** One image per model; the exporter
+  refuses a second.

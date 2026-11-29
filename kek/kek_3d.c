@@ -1807,10 +1807,21 @@ static void kek_3d_clip_sides_(KEK_engine* e, const KEK_3D_Lens_* lens, float ne
 }
 
 void kek_3d_draw_model(KEK_engine *e, KEK_model *mdl, KEK_Transform3D transform) {
+    kek_3d_draw_model_frame(e, mdl, 0, transform);
+}
+
+void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_Transform3D transform) {
     /* The view-space vertices and their projections are temporaries off the
        top of the arena, as many as this model has, gone again at the end of
        the call. */
     size_t mark;
+    /* The frame drawn: its slice of the vertex array and its box. Everything
+       below reads these, never the model's own, so every frame is drawn the
+       same way as frame 0 always was. */
+    const KEK_model_vertex* fverts = 0;
+    const KEK_model_vertex_wide* fverts_wide = 0;
+    KEK_model_frame box;
+    size_t frame_base;
     KEK_FVec3* view_verts;
     KEK_3D_Projected_* projected;
     char use_colors;
@@ -1826,9 +1837,17 @@ void kek_3d_draw_model(KEK_engine *e, KEK_model *mdl, KEK_Transform3D transform)
     int row;
 
     if (!e || !e->view_valid || !mdl || (!mdl->verts && !mdl->verts_wide)
-        || !kek_3d_finite_(transform.position)
+        || frame >= (mdl->frames_count ? mdl->frames_count : 1u) || (frame > 0 && !mdl->frames)) return;
+    box = kek_model_frame_box(mdl, frame);
+    frame_base = (size_t)frame * mdl->verts_count;
+    if (mdl->verts_wide) {
+        fverts_wide = mdl->verts_wide + frame_base;
+    } else {
+        fverts = mdl->verts + frame_base;
+    }
+    if (!kek_3d_finite_(transform.position)
         || !kek_3d_finite_(transform.rotation) || !kek_3d_finite_(transform.scale)
-        || !kek_3d_finite_(mdl->scale) || !kek_3d_finite_(mdl->offset)) return;
+        || !kek_3d_finite_(box.scale) || !kek_3d_finite_(box.offset)) return;
     mark = kek_arena_temp_mark(&e->arena);
     use_colors = mdl->face_colors != 0 && mdl->colors_count > 0;
     texture = kek_texture_get(e, mdl->texture);
@@ -1847,14 +1866,14 @@ void kek_3d_draw_model(KEK_engine *e, KEK_model *mdl, KEK_Transform3D transform)
        nothing beyond the conversion. */
     to_view = kek_3d_mat3_mul(camera_rot, model_rot);
     for (row = 0; row < 3; ++row) {
-        to_view.m[row * 3 + 0] *= mdl->scale.x * transform.scale.x;
-        to_view.m[row * 3 + 1] *= mdl->scale.y * transform.scale.y;
-        to_view.m[row * 3 + 2] *= mdl->scale.z * transform.scale.z;
+        to_view.m[row * 3 + 0] *= box.scale.x * transform.scale.x;
+        to_view.m[row * 3 + 1] *= box.scale.y * transform.scale.y;
+        to_view.m[row * 3 + 2] *= box.scale.z * transform.scale.z;
     }
     origin = kek_3d_translate(kek_mat3_apply(model_rot, (KEK_FVec3){
-        mdl->offset.x * transform.scale.x,
-        mdl->offset.y * transform.scale.y,
-        mdl->offset.z * transform.scale.z}), transform.position);
+        box.offset.x * transform.scale.x,
+        box.offset.y * transform.scale.y,
+        box.offset.z * transform.scale.z}), transform.position);
     origin = kek_mat3_apply(camera_rot, (KEK_FVec3){
         origin.x - camera->position.x,
         origin.y - camera->position.y,
@@ -1865,7 +1884,7 @@ void kek_3d_draw_model(KEK_engine *e, KEK_model *mdl, KEK_Transform3D transform)
 #if KEK_3D_MODEL_FRUSTUM_CULL
     if (mdl->verts_count >= 16
         && kek_3d_model_outside_frustum_(&lens, camera, &to_view, origin, e,
-                                         mdl->verts_wide ? 32767.5f : 127.5f)) {
+                                         fverts_wide ? 32767.5f : 127.5f)) {
         kek_arena_temp_release(&e->arena, mark);
         return;
     }
@@ -1882,13 +1901,13 @@ void kek_3d_draw_model(KEK_engine *e, KEK_model *mdl, KEK_Transform3D transform)
     for (i = 0; i < mdl->verts_count; ++i) {
         float x, y, z;
         /* The same branch every time round, so a predicted one. */
-        if (mdl->verts_wide) {
-            KEK_model_vertex_wide q = mdl->verts_wide[i];
+        if (fverts_wide) {
+            KEK_model_vertex_wide q = fverts_wide[i];
             x = (float)q.x;
             y = (float)q.y;
             z = (float)q.z;
         } else {
-            KEK_model_vertex q = mdl->verts[i];
+            KEK_model_vertex q = fverts[i];
             x = (float)q.x;
             y = (float)q.y;
             z = (float)q.z;

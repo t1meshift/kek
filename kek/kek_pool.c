@@ -34,23 +34,32 @@ typedef struct KEK_ModelLayout_ {
     size_t colors;
     size_t uvs;
     size_t face_uvs;
+    size_t frames;
+    size_t clips;
+    size_t events;
     size_t total;
 } KEK_ModelLayout_;
 
-static size_t kek_pool_array_size_(uint16_t count, size_t element) {
-    return KEK_MEMORY_ROUND_((size_t)count * element);
+static size_t kek_pool_array_size_(size_t count, size_t element) {
+    return KEK_MEMORY_ROUND_(count * element);
 }
 
+/* Counts are 16 bits; the vertex array of an animated model is frames times
+   vertices, under 2^32, so nothing here wraps a size_t of 32 bits. */
 static void kek_pool_model_layout_(uint16_t verts_count, uint16_t faces_count, uint16_t uvs_count, unsigned flags,
+                                   uint16_t frames_count, uint16_t clips_count, uint16_t events_count,
                                    KEK_ModelLayout_* out) {
     int has_uvs = (flags & KEK_MODEL_FACE_UVS) != 0;
     size_t vertex = (flags & KEK_MODEL_WIDE_VERTS) ? sizeof(KEK_model_vertex_wide) : sizeof(KEK_model_vertex);
 
-    out->faces = kek_pool_array_size_(verts_count, vertex);
+    out->faces = kek_pool_array_size_((size_t)verts_count * frames_count, vertex);
     out->colors = out->faces + kek_pool_array_size_(faces_count, sizeof(KEK_model_face));
     out->uvs = out->colors + ((flags & KEK_MODEL_FACE_COLORS) ? kek_pool_array_size_(faces_count, 1u) : 0);
     out->face_uvs = out->uvs + (has_uvs ? kek_pool_array_size_(uvs_count, sizeof(KEK_FVec2)) : 0);
-    out->total = out->face_uvs + (has_uvs ? kek_pool_array_size_(faces_count, sizeof(KEK_model_face_uv)) : 0);
+    out->frames = out->face_uvs + (has_uvs ? kek_pool_array_size_(faces_count, sizeof(KEK_model_face_uv)) : 0);
+    out->clips = out->frames + (frames_count > 1 ? kek_pool_array_size_(frames_count, sizeof(KEK_model_frame)) : 0);
+    out->events = out->clips + kek_pool_array_size_(clips_count, sizeof(KEK_model_clip));
+    out->total = out->events + kek_pool_array_size_(events_count, sizeof(KEK_model_event));
 }
 
 static int kek_pool_free_model_slot_(const KEK_engine* e, uint16_t* out_index) {
@@ -231,6 +240,12 @@ void kek_texture_destroy(KEK_engine* e, KEK_TextureHandle handle) {
 
 KEK_ModelHandle kek_model_create(KEK_engine* e, uint16_t verts_count, uint16_t faces_count, uint16_t uvs_count,
                                  unsigned flags) {
+    return kek_model_create_animated(e, verts_count, faces_count, uvs_count, flags, 1, 0, 0);
+}
+
+KEK_ModelHandle kek_model_create_animated(KEK_engine* e, uint16_t verts_count, uint16_t faces_count,
+                                          uint16_t uvs_count, unsigned flags, uint16_t frames_count,
+                                          uint16_t clips_count, uint16_t events_count) {
     KEK_ModelPoolSlot* slot;
     KEK_ModelLayout_ layout;
     KEK_model* mdl;
@@ -239,10 +254,11 @@ KEK_ModelHandle kek_model_create(KEK_engine* e, uint16_t verts_count, uint16_t f
     unsigned char* data;
     int has_uvs = (flags & KEK_MODEL_FACE_UVS) != 0;
 
-    if (!e || !kek_pool_free_model_slot_(e, &index)) {
+    if (!e || frames_count == 0 || !kek_pool_free_model_slot_(e, &index)) {
         return KEK_MODEL_HANDLE_INVALID;
     }
-    kek_pool_model_layout_(verts_count, faces_count, uvs_count, flags, &layout);
+    kek_pool_model_layout_(verts_count, faces_count, uvs_count, flags, frames_count, clips_count, events_count,
+                           &layout);
     data = (unsigned char*)kek_arena_alloc(&e->arena, layout.total, &block);
     if (!data) {
         return KEK_MODEL_HANDLE_INVALID;
@@ -273,6 +289,12 @@ KEK_ModelHandle kek_model_create(KEK_engine* e, uint16_t verts_count, uint16_t f
     mdl->colors_count = (flags & KEK_MODEL_FACE_COLORS) ? faces_count : 0;
     mdl->uvs_count = has_uvs ? uvs_count : 0;
     mdl->face_uvs_count = has_uvs ? faces_count : 0;
+    mdl->frames_count = frames_count;
+    mdl->frames = frames_count > 1 ? (KEK_model_frame*)(data + layout.frames) : 0;
+    mdl->clips = clips_count ? (KEK_model_clip*)(data + layout.clips) : 0;
+    mdl->clips_count = clips_count;
+    mdl->events = events_count ? (KEK_model_event*)(data + layout.events) : 0;
+    mdl->events_count = events_count;
     slot->block = block;
     slot->used = 1;
     return kek_pool_make_model_handle(index, slot->generation);
@@ -282,7 +304,7 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
     KEK_ModelHandle handle;
     KEK_model* mdl;
     unsigned flags = 0;
-    uint16_t colors_count, face_uvs_count, uvs_count;
+    uint16_t colors_count, face_uvs_count, uvs_count, frames_count, clips_count, events_count;
 
     if (!source || (!source->verts && !source->verts_wide) || !source->faces) {
         return KEK_MODEL_HANDLE_INVALID;
@@ -304,16 +326,32 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
         flags |= KEK_MODEL_FACE_UVS;
     }
 
-    handle = kek_model_create(e, source->verts_count, source->faces_count, uvs_count, flags);
+    /* A clone has the source's frames, clips and events; a hand-built source
+       without frames has the one. */
+    frames_count = source->frames_count && source->frames ? source->frames_count : 1;
+    clips_count = source->clips ? source->clips_count : 0;
+    events_count = source->events ? source->events_count : 0;
+    handle = kek_model_create_animated(e, source->verts_count, source->faces_count, uvs_count, flags,
+                                       frames_count, clips_count, events_count);
     mdl = kek_model_get(e, handle);
     if (!mdl) {
         return KEK_MODEL_HANDLE_INVALID;
     }
 
     if (source->verts_wide) {
-        memcpy(mdl->verts_wide, source->verts_wide, sizeof(mdl->verts_wide[0]) * source->verts_count);
+        memcpy(mdl->verts_wide, source->verts_wide,
+               sizeof(mdl->verts_wide[0]) * source->verts_count * frames_count);
     } else {
-        memcpy(mdl->verts, source->verts, sizeof(mdl->verts[0]) * source->verts_count);
+        memcpy(mdl->verts, source->verts, sizeof(mdl->verts[0]) * source->verts_count * frames_count);
+    }
+    if (frames_count > 1) {
+        memcpy(mdl->frames, source->frames, sizeof(mdl->frames[0]) * frames_count);
+    }
+    if (clips_count) {
+        memcpy(mdl->clips, source->clips, sizeof(mdl->clips[0]) * clips_count);
+    }
+    if (events_count) {
+        memcpy(mdl->events, source->events, sizeof(mdl->events[0]) * events_count);
     }
     memcpy(mdl->faces, source->faces, sizeof(mdl->faces[0]) * source->faces_count);
     mdl->scale = source->scale;

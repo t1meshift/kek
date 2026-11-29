@@ -23,7 +23,7 @@ typedef enum KEK_FileModel_Flags {
 
 typedef struct KEK_FileModel_Header {
     char magic[4];             // "KMDL"
-    uint16_t version;          // 1
+    uint16_t version;          // 1, or 2 followed by KEK_FileModel_AnimHeader
     uint16_t flags;
     uint16_t vertices_count;
     uint16_t faces_count;
@@ -76,8 +76,52 @@ KEK_STATIC_ASSERT_DECL(kmf_facevertex_normal, offsetof(KEK_FileModel_FaceVertex,
 KEK_STATIC_ASSERT_DECL(kmf_facevertex_uv, offsetof(KEK_FileModel_FaceVertex, uv) == 4);
 KEK_STATIC_ASSERT_DECL(kmf_face_size, sizeof(KEK_FileModel_Face) == 18);
 
+/* Version 2 adds animation: this header right after the version 1 header,
+   then the version 1 body (frame 0), then frames 1 onward (vertices_count
+   KEK_FileModel_Vertex each), clips_count clips and events_count events.
+   Written by scripts/blender_to_kmf.py; see docs/formats.md. */
+typedef struct KEK_FileModel_AnimHeader {
+    uint16_t frames_count;   /* at least 1 */
+    uint16_t clips_count;
+    uint16_t events_count;
+    uint16_t reserved;
+} KEK_FileModel_AnimHeader;
+
+#define KEK_FILEMODEL_CLIP_LOOP 1u
+
+typedef struct KEK_FileModel_Clip {
+    char name[16];           /* NUL-terminated, NUL-padded */
+    uint16_t first_frame;
+    uint16_t frames_count;
+    float fps;
+    uint8_t flags;           /* KEK_FILEMODEL_CLIP_* */
+    uint8_t reserved0;
+    uint16_t first_event;
+    uint16_t events_count;
+    uint16_t reserved1;
+} KEK_FileModel_Clip;
+
+typedef struct KEK_FileModel_Event {
+    char name[16];           /* NUL-terminated, NUL-padded */
+    uint16_t frame;          /* within the clip whose range holds this event */
+    uint16_t reserved;
+} KEK_FileModel_Event;
+
+KEK_STATIC_ASSERT_DECL(kmf_anim_header_size, sizeof(KEK_FileModel_AnimHeader) == 8);
+KEK_STATIC_ASSERT_DECL(kmf_clip_size, sizeof(KEK_FileModel_Clip) == 32);
+KEK_STATIC_ASSERT_DECL(kmf_clip_first_frame, offsetof(KEK_FileModel_Clip, first_frame) == 16);
+KEK_STATIC_ASSERT_DECL(kmf_clip_frames, offsetof(KEK_FileModel_Clip, frames_count) == 18);
+KEK_STATIC_ASSERT_DECL(kmf_clip_fps, offsetof(KEK_FileModel_Clip, fps) == 20);
+KEK_STATIC_ASSERT_DECL(kmf_clip_flags, offsetof(KEK_FileModel_Clip, flags) == 24);
+KEK_STATIC_ASSERT_DECL(kmf_clip_first_event, offsetof(KEK_FileModel_Clip, first_event) == 26);
+KEK_STATIC_ASSERT_DECL(kmf_clip_events, offsetof(KEK_FileModel_Clip, events_count) == 28);
+KEK_STATIC_ASSERT_DECL(kmf_event_size, sizeof(KEK_FileModel_Event) == 20);
+KEK_STATIC_ASSERT_DECL(kmf_event_frame, offsetof(KEK_FileModel_Event, frame) == 16);
+KEK_STATIC_ASSERT_DECL(kmf_clip_name_fits, sizeof(((KEK_FileModel_Clip*)0)->name) == KEK_MODEL_CLIP_NAME);
+
 /*
-Loads a model into the engine model pool and returns a handle.
+Loads a model into the engine model pool and returns a handle. KMF version 1
+is one pose; version 2 adds frames, clips and events.
 */
 KEK_ModelHandle kek_file_model_load(KEK_engine* e, const char* path);
 

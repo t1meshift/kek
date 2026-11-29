@@ -15,13 +15,13 @@ the engine from the user's side.
 
 | Path | What |
 | --- | --- |
-| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h`. Rendering in `kek_2d`/`kek_3d`, models and textures in `kek_model`/`kek_texture`/`kek_pool`, level geometry and collision in `kek_brush`/`kek_collide` |
+| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h`. Rendering in `kek_2d`/`kek_3d`, models and textures in `kek_model`/`kek_texture`/`kek_pool`, clip playback in `kek_anim`, level geometry and collision in `kek_brush`/`kek_collide` |
 | `demo/` | The demo scene and its platform layers: SDL3 (desktop, browser), DOS, headless |
 | `template/` | The starter game a new game is copied from. A project of its own over `kek::kek` |
 | `tests/` | Unity suites, one executable each, run by CTest |
 | `bench/` | `kek_bench_raster`: rasteriser timings and per-scene frame checksums |
 | `tools/kek_editor/` | Dear ImGui editor, C++20. Scene and model tools are stubs |
-| `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C. Models from Blender go through `obj_to_kmf.py --right-handed`; the template's `kek-models` skill is the pipeline |
+| `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C. Models from Blender go through `blender_to_kmf.py` (KMF v2, animated or static; run headless Blender with a clean `PATH`); textures from turnaround sheets through `blender_turnaround.py`; the template's `kek-models` skill is the pipeline |
 
 ## Build, test, look
 
@@ -40,8 +40,11 @@ headless runner: fixed steps, scripted keys, PNG out, a CRC-32 per frame.
 ```sh
 cd build/Debug
 ./kek_demo_headless --frames 60 --hold w:0-59 --shot 0:a.png --shot b.png --scale 2
-./game_headless --frames 30 --shot t.png --scale 2
+../template/Debug/game_headless --assets ../template/Debug/assets --frames 30 --shot t.png --scale 2
 ```
+
+The template's binaries are in `build/template/Debug/` in this tree, apart
+from the demo's, so the two `assets/` directories never meet.
 
 Keys and options are documented at the top of
 `demo/platform/headless/main_headless.c`. A rendering change gets a shot

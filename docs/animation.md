@@ -190,14 +190,54 @@ forearm.
   holds the collection. The exporter links the collection into a scene
   itself rather than expecting one.
 
+## The grunt: a whole character
+
+[demo/art/grunt.blend](../demo/art/grunt.blend), built the same way on
+2026-11-29, Tomb Raider 1 as the reference: 12 shaped rigid parts
+(hexagonal torso and pelvis tapering to the waist, tapered limbs, hands,
+feet, the textured test head) on a copy of the prototype's rig, playing its
+three clips. 248 triangles, 175 vertices.
+
+- **Texture where there is a drawing, flat colour elsewhere**: the head,
+  torso and pelvis share a 64×64 atlas (face, hair, collar, buttons,
+  pockets, belt and buckle); neck, sleeves, gloves, jeans and boots are
+  `pal_<N>` faces, set per face where one part has two (a forearm and its
+  hand, a shin and its foot). The head then gets a third of the atlas, about
+  36×36 texels, three times what it had with every part textured.
+- **Memory**: 22 frames × 175 vertices × 3 bytes is 11.5 KB, plus the boxes,
+  plus 4 KB of atlas — about 16 KB for the character and all its clips.
+- **Clips carried over** from the prototype; the new proportions put feet up
+  to 1.6 cm through or above the floor, fixed by moving the root per frame.
+- **Seen in kek**: every frame of every clip exported as OBJ, converted and
+  drawn by `game_model_view`, laid out as a filmstrip — the walk, the
+  overhead swing and the fall all read at 320×200. That is the check the
+  exporter and `game_model_view --clip` will automate.
+- **What projection got wrong first**: specks where a sample rounded to the
+  sheet's background just outside a silhouette (the script now takes the
+  nearest painted pixel), and the shoulders' edge taking the neck's skin in
+  the side view, where the two overlap (painted apart by height).
+
+## Textures on animated models
+
+Nothing special: UVs are shared by every frame, so a texture moves with the
+part it is on. A character is one atlas (one texture per model), with flat
+`pal_<N>` faces where a texture is not worth it. Shaped parts are unwrapped
+and painted by projection from a turnaround sheet, tested on a 72-triangle
+head ([demo/art/head.blend](../demo/art/head.blend)); the `kek-models` skill
+has the steps.
+
 ## Plan
 
 1. ~~A prototype asset~~ — done, above.
-2. `blender_to_kmf.py` writing KMF version 2 (static models first, then
-   frames, clips, events, tags) and the loader reading it, tested on
-   hand-written files the way version 1 is.
-3. `kek_3d_draw_model_frame`, `KEK_AnimState`, clips and events.
-4. `game_model_view --clip`, and the skill's animation section.
+2. ~~`blender_to_kmf.py` writing KMF version 2 and the loader reading it~~ —
+   frames, clips and events (tags not yet), specified in
+   [formats.md](formats.md), tested in `test_file_model` on hand-written
+   files: a round trip, every truncation, every rejection.
+3. ~~`kek_3d_draw_model_frame`, `KEK_AnimState`, clips and events~~ —
+   `kek_anim.h`, tested in `test_anim`. Drawing frame 0 is unchanged: the
+   bench's 16 frame checksums match the previous commit.
+4. ~~`game_model_view --clip`, and the skill's animation section~~ — and the
+   grunt in the demo (`demo/assets/grunt.kmf`): 1 walk, 2 attack, 3 death.
 5. Tags and attached models; the entity pass; an enemy in the template.
 
 ## Still open

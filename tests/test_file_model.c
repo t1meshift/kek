@@ -55,6 +55,22 @@ static struct {
     KEK_FVec2 uvs[BIG];
     Face faces[BIG];
     uint8_t colors[BIG];
+    /* Version 2. Frames 1 onward have the first four vertices' worth each. */
+    uint16_t frames_count;
+    uint16_t clips_count;
+    uint16_t events_count;
+    KEK_FVec3 frames[4][4];
+    struct {
+        char name[16];
+        uint16_t first, count;
+        float fps;
+        uint8_t flags;
+        uint16_t first_event, events_count;
+    } clips[4];
+    struct {
+        char name[16];
+        uint16_t frame;
+    } events[4];
 } kmf;
 
 static KEK_engine e;
@@ -84,6 +100,12 @@ static void write_kmf(void) {
     kek_test_file_u8(&model_file, kmf.name_size);
     kek_test_file_u8(&model_file, 0);
     TEST_ASSERT_EQUAL_size_t(KMF_HEADER_SIZE, model_file.size);
+    if (kmf.version == 2) {
+        kek_test_file_u16(&model_file, kmf.frames_count);
+        kek_test_file_u16(&model_file, kmf.clips_count);
+        kek_test_file_u16(&model_file, kmf.events_count);
+        kek_test_file_u16(&model_file, 0);
+    }
 
     kek_test_file_bytes(&model_file, kmf.name, kmf.name_size);
     for (i = 0; i < kmf.vertices_count; ++i) {
@@ -109,6 +131,33 @@ static void write_kmf(void) {
     }
     if (kmf.flags & HAS_COLORS) {
         kek_test_file_bytes(&model_file, kmf.colors, kmf.faces_count);
+    }
+    if (kmf.version == 2) {
+        for (i = 1; i < kmf.frames_count; ++i) {
+            uint16_t v;
+            for (v = 0; v < kmf.vertices_count; ++v) {
+                KEK_FVec3 p = kmf.frames[i][v % 4];
+                kek_test_file_f32(&model_file, p.x);
+                kek_test_file_f32(&model_file, p.y);
+                kek_test_file_f32(&model_file, p.z);
+            }
+        }
+        for (i = 0; i < kmf.clips_count; ++i) {
+            kek_test_file_bytes(&model_file, kmf.clips[i].name, 16);
+            kek_test_file_u16(&model_file, kmf.clips[i].first);
+            kek_test_file_u16(&model_file, kmf.clips[i].count);
+            kek_test_file_f32(&model_file, kmf.clips[i].fps);
+            kek_test_file_u8(&model_file, kmf.clips[i].flags);
+            kek_test_file_u8(&model_file, 0);
+            kek_test_file_u16(&model_file, kmf.clips[i].first_event);
+            kek_test_file_u16(&model_file, kmf.clips[i].events_count);
+            kek_test_file_u16(&model_file, 0);
+        }
+        for (i = 0; i < kmf.events_count; ++i) {
+            kek_test_file_bytes(&model_file, kmf.events[i].name, 16);
+            kek_test_file_u16(&model_file, kmf.events[i].frame);
+            kek_test_file_u16(&model_file, 0);
+        }
     }
 
     assets[0].size = model_file.size;
@@ -187,6 +236,50 @@ static void bare_model(void) {
             kmf.faces[i].c[j].uv = NONE;
         }
     }
+}
+
+/* The bare quad as version 2: three frames — as it is, moved 2 along x, and
+   stretched to 4 tall — and two clips: "walk" over frames 0..2, looping at
+   10 fps with "step" on its frame 1, and "die" on frame 2 alone, once at
+   5 fps with "thud" on its frame 0. */
+static void animated_model(void) {
+    int f, v;
+
+    bare_model();
+    kmf.version = 2;
+    kmf.frames_count = 3;
+    kmf.clips_count = 2;
+    kmf.events_count = 2;
+    for (f = 0; f < 3; ++f) {
+        for (v = 0; v < 4; ++v) {
+            KEK_FVec3 p = kmf.vertices[v];
+            if (f == 1) {
+                p.x += 2.f;
+            } else if (f == 2) {
+                p.y *= 4.f;
+            }
+            kmf.frames[f][v] = p;
+        }
+    }
+    memset(kmf.clips, 0, sizeof(kmf.clips));
+    memset(kmf.events, 0, sizeof(kmf.events));
+    strcpy(kmf.clips[0].name, "walk");
+    kmf.clips[0].first = 0;
+    kmf.clips[0].count = 3;
+    kmf.clips[0].fps = 10.f;
+    kmf.clips[0].flags = KEK_FILEMODEL_CLIP_LOOP;
+    kmf.clips[0].first_event = 0;
+    kmf.clips[0].events_count = 1;
+    strcpy(kmf.clips[1].name, "die");
+    kmf.clips[1].first = 2;
+    kmf.clips[1].count = 1;
+    kmf.clips[1].fps = 5.f;
+    kmf.clips[1].first_event = 1;
+    kmf.clips[1].events_count = 1;
+    strcpy(kmf.events[0].name, "step");
+    kmf.events[0].frame = 1;
+    strcpy(kmf.events[1].name, "thud");
+    kmf.events[1].frame = 0;
 }
 
 /* `vertices` vertices and `faces` faces, all over the first three, for the
@@ -502,8 +595,8 @@ void test_a_bad_magic_is_rejected(void) {
     write_and_reject();
 }
 
-void test_a_version_other_than_one_is_rejected(void) {
-    const uint16_t versions[] = { 0, 2, 0x0100, 0xFFFF };
+void test_a_version_other_than_one_or_two_is_rejected(void) {
+    const uint16_t versions[] = { 0, 3, 0x0100, 0x0200, 0xFFFF };
     size_t i;
 
     for (i = 0; i < sizeof(versions) / sizeof(versions[0]); ++i) {
@@ -512,6 +605,112 @@ void test_a_version_other_than_one_is_rejected(void) {
         kek_test_file_patch_u16(&model_file, KMF_OFFSET_VERSION, versions[i]);
         assert_rejected_cleanly(load());
     }
+}
+
+/* ---- Version 2 ---- */
+
+void test_a_version_one_file_has_one_frame_and_no_clips(void) {
+    KEK_model* m;
+    bare_model();
+    write_kmf();
+    m = kek_model_get(&e, load());
+    TEST_ASSERT_NOT_NULL(m);
+    TEST_ASSERT_EQUAL_UINT16(1, m->frames_count);
+    TEST_ASSERT_NULL(m->frames);
+    TEST_ASSERT_EQUAL_UINT16(0, m->clips_count);
+    TEST_ASSERT_EQUAL_UINT16(0, m->events_count);
+}
+
+/* Where frame f puts vertex v, back in float. */
+static KEK_FVec3 frame_position(const KEK_model* m, uint16_t f, uint16_t v) {
+    KEK_model_frame box = kek_model_frame_box(m, f);
+    KEK_model_vertex q = m->verts[(size_t)f * m->verts_count + v];
+    return (KEK_FVec3){box.offset.x + box.scale.x * q.x, box.offset.y + box.scale.y * q.y,
+                       box.offset.z + box.scale.z * q.z};
+}
+
+void test_an_animated_model_round_trips(void) {
+    KEK_ModelHandle h;
+    KEK_model* m;
+    int f, v;
+
+    animated_model();
+    write_kmf();
+    h = load();
+    m = kek_model_get(&e, h);
+    TEST_ASSERT_NOT_NULL(m);
+    TEST_ASSERT_EQUAL_UINT16(3, m->frames_count);
+    TEST_ASSERT_NOT_NULL(m->frames);
+    /* Every corner of the quad is at a corner of its frame's box, so it comes
+       back exactly. */
+    for (f = 0; f < 3; ++f) {
+        for (v = 0; v < 4; ++v) {
+            KEK_FVec3 want = kmf.frames[f][v];
+            assert_vec3(want.x, want.y, want.z, frame_position(m, (uint16_t)f, (uint16_t)v));
+        }
+    }
+    /* Frame 0's box is also the model's. */
+    assert_vec3(m->offset.x, m->offset.y, m->offset.z, m->frames[0].offset);
+
+    TEST_ASSERT_EQUAL_UINT16(2, m->clips_count);
+    TEST_ASSERT_EQUAL_STRING("walk", m->clips[0].name);
+    TEST_ASSERT_EQUAL_UINT16(0, m->clips[0].first_frame);
+    TEST_ASSERT_EQUAL_UINT16(3, m->clips[0].frames_count);
+    TEST_ASSERT_EQUAL_FLOAT(10.f, m->clips[0].fps);
+    TEST_ASSERT_EQUAL_UINT8(KEK_MODEL_CLIP_LOOP, m->clips[0].flags);
+    TEST_ASSERT_EQUAL_STRING("die", m->clips[1].name);
+    TEST_ASSERT_EQUAL_UINT8(0, m->clips[1].flags);
+    TEST_ASSERT_EQUAL_UINT16(1, m->clips[1].first_event);
+    TEST_ASSERT_EQUAL_UINT16(2, m->events_count);
+    TEST_ASSERT_EQUAL_STRING("step", m->events[0].name);
+    TEST_ASSERT_EQUAL_UINT16(1, m->events[0].frame);
+    TEST_ASSERT_EQUAL_STRING("thud", m->events[1].name);
+
+    /* Frames, clips and events are in the model's block: destroying it gives
+       all of it back. */
+    kek_model_destroy(&e, h);
+    TEST_ASSERT_EQUAL_size_t(free_bytes, kek_arena_available(&e));
+    TEST_ASSERT_EQUAL_INT(free_models, kek_test_free_models(&e));
+}
+
+void test_every_truncation_of_an_animated_model_is_rejected(void) {
+    size_t full, size;
+
+    animated_model();
+    write_kmf();
+    full = model_file.size;
+    for (size = 0; size < full; ++size) {
+        assets[0].size = size;
+        assert_rejected_cleanly(load());
+    }
+}
+
+void test_animation_rejections(void) {
+    /* No frames. */
+    animated_model(); kmf.frames_count = 0; kmf.clips_count = 0; kmf.events_count = 0; write_and_reject();
+    /* A clip past the frames, or empty. */
+    animated_model(); kmf.clips[0].count = 4; write_and_reject();
+    animated_model(); kmf.clips[1].first = 3; write_and_reject();
+    animated_model(); kmf.clips[0].count = 0; write_and_reject();
+    /* Rates that are not a number in (0, 1000]. */
+    animated_model(); kmf.clips[0].fps = 0.f; write_and_reject();
+    animated_model(); kmf.clips[0].fps = -5.f; write_and_reject();
+    animated_model(); kmf.clips[0].fps = NAN; write_and_reject();
+    animated_model(); kmf.clips[0].fps = 1001.f; write_and_reject();
+    /* Names with no terminator in their 16 bytes. */
+    animated_model(); memset(kmf.clips[0].name, 'a', 16); write_and_reject();
+    animated_model(); memset(kmf.events[1].name, 'b', 16); write_and_reject();
+    /* Event ranges past the events, and events past their clip's frames. */
+    animated_model(); kmf.clips[1].events_count = 2; write_and_reject();
+    animated_model(); kmf.events[0].frame = 3; write_and_reject();
+    animated_model(); kmf.events[1].frame = 1; write_and_reject();
+}
+
+void test_a_version_one_body_called_version_two_is_rejected(void) {
+    good_model();
+    write_kmf();
+    kek_test_file_patch_u16(&model_file, KMF_OFFSET_VERSION, 2);
+    assert_rejected_cleanly(load());
 }
 
 void test_zero_vertices_or_faces_are_rejected(void) {
@@ -652,7 +851,12 @@ int main(void) {
     RUN_TEST(test_every_truncation_of_a_bare_model_is_rejected);
     RUN_TEST(test_every_truncation_of_its_texture_is_rejected);
     RUN_TEST(test_a_bad_magic_is_rejected);
-    RUN_TEST(test_a_version_other_than_one_is_rejected);
+    RUN_TEST(test_a_version_other_than_one_or_two_is_rejected);
+    RUN_TEST(test_a_version_one_file_has_one_frame_and_no_clips);
+    RUN_TEST(test_an_animated_model_round_trips);
+    RUN_TEST(test_every_truncation_of_an_animated_model_is_rejected);
+    RUN_TEST(test_animation_rejections);
+    RUN_TEST(test_a_version_one_body_called_version_two_is_rejected);
     RUN_TEST(test_zero_vertices_or_faces_are_rejected);
     RUN_TEST(test_a_vertex_index_out_of_range_is_rejected);
     RUN_TEST(test_a_normal_index_out_of_range_is_rejected);

@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include "kek_model.h"
 #include "kek_math.h"
 #include "kek_texture.h"
@@ -125,36 +126,66 @@ static void kek_model_extend_(float value, int* found, float* least, float* grea
     }
 }
 
-void kek_model_quantise(KEK_model* model, const KEK_FVec3* positions) {
+/* 0 in a model built by hand means one frame. */
+static uint16_t kek_model_frames_(const KEK_model* model) {
+    return model->frames_count ? model->frames_count : 1u;
+}
+
+void kek_model_quantise_frame(KEK_model* model, uint16_t frame, const KEK_FVec3* positions) {
     KEK_FVec3 least = {0.f, 0.f, 0.f}, greatest = {0.f, 0.f, 0.f};
+    KEK_model_frame box;
     int found_x = 0, found_y = 0, found_z = 0;
     float most;
+    size_t base;
     uint16_t i;
 
-    if (!model || !positions || (!model->verts && !model->verts_wide)) {
+    if (!model || !positions || (!model->verts && !model->verts_wide) || frame >= kek_model_frames_(model)
+        || (frame > 0 && !model->frames)) {
         return;
     }
     most = model->verts_wide ? 65535.f : 255.f;
+    base = (size_t)frame * model->verts_count;
 
     for (i = 0; i < model->verts_count; ++i) {
         kek_model_extend_(positions[i].x, &found_x, &least.x, &greatest.x);
         kek_model_extend_(positions[i].y, &found_y, &least.y, &greatest.y);
         kek_model_extend_(positions[i].z, &found_z, &least.z, &greatest.z);
     }
-    kek_model_axis_(least.x, greatest.x, most, &model->scale.x, &model->offset.x);
-    kek_model_axis_(least.y, greatest.y, most, &model->scale.y, &model->offset.y);
-    kek_model_axis_(least.z, greatest.z, most, &model->scale.z, &model->offset.z);
+    kek_model_axis_(least.x, greatest.x, most, &box.scale.x, &box.offset.x);
+    kek_model_axis_(least.y, greatest.y, most, &box.scale.y, &box.offset.y);
+    kek_model_axis_(least.z, greatest.z, most, &box.scale.z, &box.offset.z);
+    if (frame == 0) {
+        model->scale = box.scale;
+        model->offset = box.offset;
+    }
+    if (model->frames) {
+        model->frames[frame] = box;
+    }
 
     for (i = 0; i < model->verts_count; ++i) {
-        uint16_t x = kek_model_step_(positions[i].x, model->offset.x, model->scale.x, most);
-        uint16_t y = kek_model_step_(positions[i].y, model->offset.y, model->scale.y, most);
-        uint16_t z = kek_model_step_(positions[i].z, model->offset.z, model->scale.z, most);
+        uint16_t x = kek_model_step_(positions[i].x, box.offset.x, box.scale.x, most);
+        uint16_t y = kek_model_step_(positions[i].y, box.offset.y, box.scale.y, most);
+        uint16_t z = kek_model_step_(positions[i].z, box.offset.z, box.scale.z, most);
         if (model->verts_wide) {
-            model->verts_wide[i] = (KEK_model_vertex_wide){x, y, z};
+            model->verts_wide[base + i] = (KEK_model_vertex_wide){x, y, z};
         } else {
-            model->verts[i] = (KEK_model_vertex){(uint8_t)x, (uint8_t)y, (uint8_t)z};
+            model->verts[base + i] = (KEK_model_vertex){(uint8_t)x, (uint8_t)y, (uint8_t)z};
         }
     }
+}
+
+void kek_model_quantise(KEK_model* model, const KEK_FVec3* positions) {
+    kek_model_quantise_frame(model, 0, positions);
+}
+
+KEK_model_frame kek_model_frame_box(const KEK_model* model, uint16_t frame) {
+    KEK_model_frame box;
+    if (model->frames && frame < kek_model_frames_(model)) {
+        return model->frames[frame];
+    }
+    box.scale = model->scale;
+    box.offset = model->offset;
+    return box;
 }
 
 KEK_FVec3 kek_model_position(const KEK_model* model, uint16_t index) {

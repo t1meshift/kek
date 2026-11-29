@@ -29,6 +29,61 @@ static int kek_file_model_skip_normals(KEK_AssetStream* stream, uint16_t count) 
     return 1;
 }
 
+/* A name field: NUL-terminated within its 16 bytes. */
+static int kek_file_model_name_ok_(const char name[16]) {
+    return memchr(name, '\0', 16) != 0;
+}
+
+/* Version 2's tail: frames 1 onward, then clips, then events, into a model
+   made with room for them. vertices is the staging for one frame's floats,
+   already used for frame 0. Clips must lie within the frames and their
+   events within the events, with every event on a frame of its clip; fps
+   above 0 and at most 1000, finite. A version 1 file has one frame and no
+   clips, and this reads nothing. */
+static int kek_file_model_read_animation_(KEK_AssetStream* stream, KEK_model* m,
+                                          const KEK_FileModel_AnimHeader* anim, KEK_FileModel_Vertex* vertices) {
+    for (uint16_t f = 1; f < anim->frames_count; ++f) {
+        if (!kek_file_model_read_exact(stream, vertices, sizeof(vertices[0]) * m->verts_count)) {
+            return 0;
+        }
+        kek_model_quantise_frame(m, f, vertices);
+    }
+    for (uint16_t i = 0; i < anim->clips_count; ++i) {
+        KEK_FileModel_Clip c;
+        KEK_model_clip* out = &m->clips[i];
+        if (!kek_file_model_read_exact(stream, &c, sizeof(c)) || !kek_file_model_name_ok_(c.name)
+            || c.frames_count == 0 || (uint32_t)c.first_frame + c.frames_count > anim->frames_count
+            || !(c.fps > 0.f && c.fps <= 1000.f)
+            || (uint32_t)c.first_event + c.events_count > anim->events_count) {
+            return 0;
+        }
+        memcpy(out->name, c.name, sizeof(out->name));
+        out->first_frame = c.first_frame;
+        out->frames_count = c.frames_count;
+        out->fps = c.fps;
+        out->flags = (uint8_t)(c.flags & KEK_FILEMODEL_CLIP_LOOP ? KEK_MODEL_CLIP_LOOP : 0u);
+        out->first_event = c.first_event;
+        out->events_count = c.events_count;
+    }
+    for (uint16_t i = 0; i < anim->events_count; ++i) {
+        KEK_FileModel_Event ev;
+        if (!kek_file_model_read_exact(stream, &ev, sizeof(ev)) || !kek_file_model_name_ok_(ev.name)) {
+            return 0;
+        }
+        memcpy(m->events[i].name, ev.name, sizeof(m->events[i].name));
+        m->events[i].frame = ev.frame;
+    }
+    for (uint16_t i = 0; i < anim->clips_count; ++i) {
+        const KEK_model_clip* c = &m->clips[i];
+        for (uint16_t j = 0; j < c->events_count; ++j) {
+            if (m->events[c->first_event + j].frame >= c->frames_count) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 /* The file is staged whole before any of it reaches the model, because it has
    to be validated — face indices against the vertex count, UV indices against
    the UV count — first. The staging is temporaries off the top of the arena,
@@ -39,6 +94,7 @@ static KEK_ModelHandle kek_file_model_load_(KEK_engine *e, const char *path) {
     KEK_AssetInfo info;
     KEK_AssetStream stream;
     KEK_FileModel_Header hdr;
+    KEK_FileModel_AnimHeader anim = {1, 0, 0, 0};
     KEK_ModelHandle model_handle;
     KEK_model* out_model;
     KEK_FileModel_Vertex* vertices;
@@ -68,8 +124,13 @@ static KEK_ModelHandle kek_file_model_load_(KEK_engine *e, const char *path) {
     /* No upper limits: every count is a uint16_t, and what the arena cannot
        hold is refused where the staging or the model is taken. */
     if (hdr.magic[0] != 'K' || hdr.magic[1] != 'M' || hdr.magic[2] != 'D' || hdr.magic[3] != 'L' ||
-        hdr.version != 1 ||
+        (hdr.version != 1 && hdr.version != 2) ||
         hdr.vertices_count == 0 || hdr.faces_count == 0) {
+        kek_asset_close(&stream);
+        return KEK_MODEL_HANDLE_INVALID;
+    }
+    if (hdr.version == 2 &&
+        (!kek_file_model_read_exact(&stream, &anim, sizeof(anim)) || anim.frames_count == 0)) {
         kek_asset_close(&stream);
         return KEK_MODEL_HANDLE_INVALID;
     }
@@ -130,7 +191,8 @@ static KEK_ModelHandle kek_file_model_load_(KEK_engine *e, const char *path) {
     if ((hdr.flags & KEK_FILEMODEL_HAS_TEXTURE) != 0) {
         model_flags |= KEK_MODEL_FACE_UVS;
     }
-    model_handle = kek_model_create(e, hdr.vertices_count, hdr.faces_count, hdr.uv_count, model_flags);
+    model_handle = kek_model_create_animated(e, hdr.vertices_count, hdr.faces_count, hdr.uv_count, model_flags,
+                                             anim.frames_count, anim.clips_count, anim.events_count);
     out_model = kek_model_get(e, model_handle);
     if (model_handle == KEK_MODEL_HANDLE_INVALID || !out_model) {
         kek_asset_close(&stream);
@@ -179,6 +241,12 @@ static KEK_ModelHandle kek_file_model_load_(KEK_engine *e, const char *path) {
             return KEK_MODEL_HANDLE_INVALID;
         }
         out_model->colors_count = hdr.faces_count;
+    }
+
+    if (!kek_file_model_read_animation_(&stream, out_model, &anim, vertices)) {
+        kek_asset_close(&stream);
+        kek_model_destroy(e, model_handle);
+        return KEK_MODEL_HANDLE_INVALID;
     }
 
     if ((hdr.flags & KEK_FILEMODEL_HAS_TEXTURE) != 0) {

@@ -163,13 +163,36 @@ Not built now, but nothing above may rule it out:
 - **A visible body** for the player, much later, would add a fixed cost to
   every frame.
 
+## The prototype
+
+[demo/art/proto.blend](../demo/art/proto.blend), built by an agent through
+the Blender MCP on 2026-11-29 following the conventions above: a person of
+12 box parts on an 11-bone armature, parts parented to bones, nothing
+weighted. 144 triangles, 96 vertices (parts share none). Clips at 10 fps:
+`walk` 8 frames looped with `step` on 1 and 5, `attack` 6 frames once with
+`hit` on 4, `death` 8 frames once. A `tag_hand_r` empty on the right
+forearm.
+
+- **Memory**: 22 frames × 96 vertices × 3 bytes = 6.3 KB, plus 22 boxes,
+  about 6.9 KB for every clip of the character: a tenth of the estimate
+  above, because parts this simple have few vertices.
+- **What the agent got wrong first**, and the exporter should therefore
+  check: two clips put parts through the floor (shins on a crouch, the head
+  thrown back on the fall), by up to 14 cm. The fix was to lift the root
+  bone by the overshoot on each frame. The exporter warns when a frame goes
+  below the model's origin.
+- **Bone axes**: for bones pointing down (arms, legs) with roll 0, a positive
+  rotation about the bone's X swings its tip backwards (+Y), so a stride or a
+  raised arm is negative and a knee bends positive; for bones pointing up, a
+  positive X tilts forward. The skill should say so: it was found by probing.
+- **The file**: written with `bpy.data.libraries.write` (the collection,
+  its objects and the Actions, compressed, 80 KB), so it has no scene that
+  holds the collection. The exporter links the collection into a scene
+  itself rather than expecting one.
+
 ## Plan
 
-1. **A prototype asset**: an agent builds a low-poly person from rigid parts
-   in Blender (~150 triangles), with walk, attack and death clips, a `hit`
-   event and a `hand_r` tag, following `kek-models` and the conventions
-   above. Its numbers check the frame budget and the conventions on
-   something real before any format is fixed.
+1. ~~A prototype asset~~ — done, above.
 2. `blender_to_kmf.py` writing KMF version 2 (static models first, then
    frames, clips, events, tags) and the loader reading it, tested on
    hand-written files the way version 1 is.

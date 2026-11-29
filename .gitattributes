@@ -5,6 +5,7 @@
 *.bmp  binary
 *.kif  binary
 *.kmf  binary
+*.blend binary
 *.png  binary
 *.dll  binary
 *.lib  binary

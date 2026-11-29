@@ -311,7 +311,11 @@ rendering is a single hardcoded `kek_3d_draw_model` call.
 
 - An entity/instance concept in the engine: a pooled array of `{model handle, texture handle, transform,
   flags}` and a draw pass over it, following the existing `KEK_ModelPool` pattern.
-- **No model animation.** `KEK_model` has one vertex array and KMF v1 stores one pose;
+- **No model animation.** The most important of what is left here, and it wants thinking through
+  before code. Models will be made by vibecoding too, in Blender driven through its MCP server, so
+  the pipeline is part of the design: the export has to be a script an agent can run from a
+  `.blend` (or a glTF out of it) to frames and clips, with errors it can read, and a model's frames
+  should be checkable headless the way levels are now. `KEK_model` has one vertex array and KMF v1 stores one pose;
   `kek_3d_draw_model` only rotates and places that static mesh. Characters need multiple named
   clips over a shared set of MDL-style vertex frames and one set of faces and UVs: at least a
   looping walk and one-shot death, with attacks and idle as needed. A clip needs its frame range,
@@ -329,9 +333,11 @@ rendering is a single hardcoded `kek_3d_draw_model` call.
   model cache only if real level assets show that it is needed.
 - The `.klf` format, magic `KLVL`: header, model table (paths), instance table (transform plus model
   index), camera spawn, and the light: per-vertex shade for level geometry, a light per zone, fog. Same
-  discipline as KMF — fixed-size records, bounds-checked, no allocation. Level geometry wants more
-  than a model's byte an axis (`fb92a44`): across a room 64 units wide a step is a quarter of a unit,
-  and seams between pieces would open. Float, or 16 bits over the level's box.
+  discipline as KMF — fixed-size records, bounds-checked, no allocation. Level geometry is brushes
+  now (`kek_brush.h`): rooms of solid boxes, built into models with two bytes an axis
+  (`KEK_MODEL_WIDE_VERTS`) and collided with as the same boxes. The template's
+  [level.c](template/src/level.c) is a level in C; `.klf` would carry those brush lists per room, the
+  instances and the spawn, so the format can start as little more than that.
   Specified in [docs/formats.md](docs/formats.md), which has a stub section waiting for it.
 - **Lighting a level.** The light from `424f69e` is one sun plus ambient, which suits models and
   outdoor scenes, not rooms. Indoors:
@@ -349,9 +355,6 @@ rendering is a single hardcoded `kek_3d_draw_model` call.
     colour is a separate question: overbright rows in the shading table, as Quake's colormap had.
 - `kek_file_level_load()`, tested through the in-memory provider from Tier 0.
 - An exporter in `scripts/`, from a level source or from the editor.
-- Collision and spatial queries — nothing makes a level walkable. AABBs and a ray cast against model
-  bounds are enough to start.
-- Split the camera/player controller out of the scene; `DEMO_EntryScene_update` currently does both.
 
 ## Tier 5 — Editor
 
@@ -374,6 +377,9 @@ and camera coordinates ([demo_scene_entry.c](demo/demo_scene_entry.c)).
 
 - **Cleanup once entities exist**: the dead `if (!e->assets)` at
   [demo_scene_entry.c#L69](demo/demo_scene_entry.c#L69) and the commented-out multi-model draw.
+- **Camera and scene in one function.** `DEMO_EntryScene_update` still moves the camera and runs the
+  scene together. The template's player is split out (`05e875b`); the demo's free camera could be
+  the same, if the demo is kept as more than a rendering showcase.
 
 ## Tier 7 — Later
 
@@ -387,7 +393,17 @@ and camera coordinates ([demo_scene_entry.c](demo/demo_scene_entry.c)).
 
 - **No audio at all**; `SDL_AUDIO` is explicitly disabled in the web build
   ([CMakeLists.txt](CMakeLists.txt)). Own format by analogy with KMF/KIF, most likely sound banks — a set
-  of short samples in one file behind a shared table, to save space.
+  of short samples in one file behind a shared table, to save space. Portable from the start: the
+  mixer belongs to the engine and fills a buffer the platform asks for, and SDL3's audio callback is
+  one frontend for it, a Sound Blaster's DMA on DOS another. Not a mixer in an SDL platform layer.
+- **Mouse, gamepad, joystick.** Only the keyboard exists. Their state goes into `KEK_engine` beside
+  `KEK_KeyboardState`, fed by each platform the way keys are: SDL3 on the desktop, the INT 33h mouse
+  driver and the game port on DOS. The headless runners get options to script them, as `--hold`
+  scripts keys. Mouse-look in the template waits for this.
+- **Skyboxes** — order not decided. Today the frame is cleared to a colour and fog fades into it.
+  The cheap 320×200 answer is Doom's: a panorama scrolled by yaw and shifted by pitch, blitted before
+  the 3D with no depth. A real cube of six textures, drawn first around the camera, costs twelve
+  large perspective triangles a frame but turns and tilts correctly.
 - **Scripts**: no `requirements.txt` (Pillow is needed), no round-trip tests for `obj_to_kmf` or
   `bmp_to_kif`. The default palette has three copies: the engine's table in
   [kek_palette.c](kek/kek_palette.c), a string in [palette_to_bmp.py](scripts/palette_to_bmp.py) parsed
@@ -479,6 +495,14 @@ on the hash has the reasoning, the measurements and what was verified.
 | Depth buffer the largest allocation | A `float` per pixel, 256,000 of a 320×200 block's 329,487 bytes. 1/z in a `uint16_t`, scaled so 65535 is the default near plane, saturating at both ends; the block is 201,487 | `6da6808` |
 | The sampler per textured pixel | `kek_texture_sample` was a call per pixel with a branch on the warp mode, `floorf` twice under `REPEAT` and two conversions. The span loop steps u and v in 16.16 and masks for wrap; only textures whose sides are not powers of two still go through it | `035fd37` |
 | Stepped floats through memory on x87 | Strict C99 stored and reloaded every `float` the pixel loops stepped. Nothing in the span loops is float now | `035fd37` |
+
+### Tier 4
+
+| | Was | Commit |
+| --- | --- | --- |
+| No collision | Nothing made a level walkable. `kek_collide.h`: axis-aligned boxes the caller owns; `kek_move_aabb` moves a box y, x, z with a skin, slides, does not tunnel and climbs steps; `kek_ray_aabbs` gives the nearest hit and its normal; `kek_aabb_overlap` for triggers. Against boxes, not model bounds: the level's brushes are the boxes | `05e875b` |
+| Level geometry a byte an axis | Across 64 units a step was a quarter of a unit, and seams opened between pieces. `KEK_MODEL_WIDE_VERTS` stores two bytes an axis; `kek_brush_model` builds a room of solid boxes into one such model with world-space UVs, culled whole when out of view | `05e875b` |
+| Player controller in the scene | A game's camera and movement lived in its scene's update. The template's player is its own module over `kek_move_aabb`; the demo's camera is still in its scene (Tier 6) | `05e875b` |
 
 ### Tier 7
 

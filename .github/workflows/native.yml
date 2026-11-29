@@ -109,6 +109,17 @@ jobs:
           cmake -S demo -B build-demo ${{ matrix.generator }} -DCMAKE_BUILD_TYPE=Release -DKEK_WERROR=${{ matrix.werror }} -DCMAKE_PREFIX_PATH="${{ github.workspace }}/install" -DSDL3_DIR="${{ github.workspace }}/build/_deps/sdl3-build"
           cmake --build build-demo --config Release --parallel
 
+      # The game template the same way, as a game copied out of this tree
+      # would build it, and its headless smoke test run there.
+      - name: Build the template against the installed package
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: |
+          cmake -S template -B build-template ${{ matrix.generator }} -DCMAKE_BUILD_TYPE=Release -DKEK_WERROR=${{ matrix.werror }} -DCMAKE_PREFIX_PATH="${{ github.workspace }}/install" -DSDL3_DIR="${{ github.workspace }}/build/_deps/sdl3-build"
+          cmake --build build-template --config Release --parallel
+          ctest --test-dir build-template --build-config Release --output-on-failure --no-tests=error
+
   sanitizers:
     name: Core sanitizers
     runs-on: ubuntu-24.04
@@ -177,7 +188,7 @@ jobs:
         run: |
           status=0
           run-clang-tidy-${CLANG_TIDY_VERSION} -p build -quiet \
-            '^${{ github.workspace }}/(kek|demo|tools|tests|bench)/' \
+            '^${{ github.workspace }}/(kek|demo|template|tools|tests|bench)/' \
             > tidy.log 2>&1 || status=$?
           cat tidy.log
           echo "### clang-tidy ${CLANG_TIDY_VERSION}: $(grep -cE ': (warning|error): ' tidy.log) findings" >> "$GITHUB_STEP_SUMMARY"

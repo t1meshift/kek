@@ -1,0 +1,113 @@
+# Working on kek
+
+kek is a software renderer and engine in C99: a 320×200 frame of palette
+indices, no dynamic allocation, aimed at a Pentium and able to run on a 486DX.
+The library in `kek/` is the product; the demo, the game template, the editor,
+the tests and the benchmark consume it. [README.md](README.md) has the
+overview, [BACKLOG.md](BACKLOG.md) what is missing and the decisions already
+made, [docs/formats.md](docs/formats.md) the file formats.
+
+Making a game rather than changing the engine? Start from
+[template/](template/) and its [AGENTS.md](template/AGENTS.md), which explains
+the engine from the user's side.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h` |
+| `demo/` | The demo scene and its platform layers: SDL3 (desktop, browser), DOS, headless |
+| `template/` | The starter game a new game is copied from. A project of its own over `kek::kek` |
+| `tests/` | Unity suites, one executable each, run by CTest |
+| `bench/` | `kek_bench_raster`: rasteriser timings and per-scene frame checksums |
+| `tools/kek_editor/` | Dear ImGui editor, C++20. Scene and model tools are stubs |
+| `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C |
+
+## Build, test, look
+
+```sh
+cmake -B build -DKEK_WERROR=ON
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+That builds the library, tests, bench, demo, template and editor. The first
+configure fetches SDL3, Dear ImGui and Unity unless they are installed.
+
+To see a frame without a window, the demo and the template each have a
+headless runner: fixed steps, scripted keys, PNG out, a CRC-32 per frame.
+
+```sh
+cd build/Debug
+./kek_demo_headless --frames 60 --hold w:0-59 --shot 0:a.png --shot b.png --scale 2
+./game_headless --frames 30 --shot t.png --scale 2
+```
+
+Keys and options are documented at the top of
+`demo/platform/headless/main_headless.c`. A rendering change gets a shot
+before and after; an intended no-op shows the same CRC. The bench's
+checksums (`kek_bench_raster --assets demo/assets`) cover more scenes.
+
+Sanitizers, as CI runs them:
+
+```sh
+cmake -B build-san -DCMAKE_BUILD_TYPE=Debug -DKEK_BUILD_DEMO=OFF -DKEK_BUILD_EDITOR=OFF \
+  -DKEK_BUILD_BENCH=OFF -DKEK_BUILD_TEMPLATE=OFF -DKEK_WERROR=ON \
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer"
+cmake --build build-san -j && ctest --test-dir build-san --output-on-failure
+```
+
+clang-tidy: `run-clang-tidy -p build '^<repo>/(kek|demo|template|tools|tests|bench)/'`.
+CI pins clang-tidy 22 and fails on any finding. A newer local clang-tidy
+reports checks 22 does not have (23 flags `bugprone-signed-bitwise` in
+existing code); 22 is the bar. CI's compilers are older than a rolling-release desktop's, so
+local green is not CI green.
+
+## Rules of the library
+
+- **C99, no OS.** Nothing in `kek/` includes a platform header or does I/O;
+  files come through `KEK_AssetProvider`. Platform layers belong to consumers.
+- **No allocation.** All memory is the block the application hands `kek_init`:
+  frame, depth, tables, and the arena for models and textures. No `malloc`, no
+  static buffers that two engines would share.
+- **Float for geometry, integers in the span loop.** Settled, with
+  measurements, in BACKLOG's Settled decisions. Read those before proposing
+  fixed point, custom transcendentals or golden-image tests.
+- **On-disk formats are C structs.** Their layout is asserted next to each
+  struct and has to match the Python writer in `scripts/`; change both, and
+  `docs/formats.md`.
+- **Warnings are errors in CI** on GCC and Clang (`-Wall -Wextra -Wpedantic`).
+- **Names.** Public API `kek_*` functions, `KEK_*` types and macros. File-local
+  helpers are `static` with a trailing underscore (`kek_apply_scene_switch_`);
+  a leading underscore is reserved by the standard and clang-tidy rejects it.
+- **Comments say why**: the constraint, the measurement, the trap. Header
+  comments are the API documentation, so a contract change updates them.
+- A change to how the engine is used also updates `template/` and
+  `template/AGENTS.md`, and CI builds the template against the installed
+  package to keep them honest.
+
+## Copies that have to agree
+
+`template/platform/` is a copy of the demo's platform layer, so that a game
+needs nothing from this tree. `png_write.*` and `platform_assets_fs.*` are
+identical copies; `main_headless.c` differs only in its header comment and the
+block that names the scene and memory; `main_sdl.c` also takes its sizes from
+`game.h` and rebuilds the palette every frame. Fix a bug in one, fix it in the
+other.
+
+## Performance
+
+Speed is judged on the target, not the desktop: DJGPP builds under 86Box
+(Pentium 100 and 486DX2-66), with a setup that lives outside this repository.
+Emulated Pentium `fdiv` is far cheaper than the real one, so divide-heavy
+changes are checked on the 486. BACKLOG's Tier 2 has the numbers so far and
+what has already been tried. Compare whole frames, not microbenchmarks: libm
+replacements won in isolation and changed nothing in the scene.
+
+## Backlog and commits
+
+BACKLOG.md is ordered by what unblocks what. A finished item leaves its tier
+and becomes one row in Done with the commit hash; the reasoning and
+measurements go in the commit message, not twice. Work is committed straight
+to `master`, one change per commit, with a message whose body says what was
+wrong, what changed and how it was verified.

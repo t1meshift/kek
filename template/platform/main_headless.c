@@ -1,0 +1,362 @@
+/*
+The game without a window. It runs the game for a fixed number of frames at a
+fixed step, feeds it scripted key presses and writes chosen frames as PNG, so
+whoever cannot look at a window, an agent or a CI job, can still see what the
+game draws. The same arguments give the same pictures every time.
+
+The frame, the memory and the first scene come from src/game.h, the same as
+for main_sdl.c, so a frame here is a frame there.
+
+    game_headless [--assets DIR] [--frames N] [--dt MS] [--scale N]
+                      [--hold KEY[:FROM[-TO]]]... [--shot [FRAME:]PATH]...
+
+  --assets DIR   where assets are looked up, default ./assets/
+  --frames N     frames to run, default 1
+  --dt MS        the step handed to kek_update, default 1000 / KEK_TARGET_FPS
+  --scale N      every pixel as an N x N square in the PNGs, 1..16, default 1
+  --hold KEY:A-B KEY is held through updates A..B, both counted from 0.
+                 KEY:A holds it for update A only, a tap; KEY alone, for all of
+                 them. KEY is a letter, a digit, space, enter, escape, tab,
+                 backspace, up, down, left, right, lshift, rshift, lctrl, rctrl,
+                 lalt, ralt, f1..f12, or a scancode number (kek_keyboard.h)
+  --shot N:PATH  writes frame N, counted from 0, to PATH. Without N, the last
+                 frame. Without any --shot, the last frame goes to shot.png
+
+Every frame shot, and the last one either way, is reported on stdout with a
+CRC-32 of its palette indices: two runs that print the same CRC drew the same
+picture, which is quicker to compare than two PNGs.
+
+    game_headless --frames 60 --hold w:0-59 --shot 0:start.png --shot end.png
+*/
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <kek.h>
+#include "game.h"
+#include "platform_assets_fs.h"
+#include "png_write.h"
+
+#define APP_FRAME_WIDTH GAME_FRAME_WIDTH
+#define APP_FRAME_HEIGHT GAME_FRAME_HEIGHT
+#define APP_ASSET_BUDGET GAME_ASSET_BUDGET
+#define APP_INIT_SCENE() game_init()
+
+#define HL_MAX_HOLDS 64
+#define HL_MAX_SHOTS 64
+#define HL_PATH_MAX 1024
+
+typedef struct HL_Hold {
+    uint16_t key;
+    long from;
+    long to; /* inclusive */
+} HL_Hold;
+
+typedef struct HL_Shot {
+    long frame; /* -1: the last one */
+    const char* path;
+} HL_Shot;
+
+static unsigned char APP_ENGINE_MEMORY[KEK_MEMORY_SIZE(APP_FRAME_WIDTH, APP_FRAME_HEIGHT) + APP_ASSET_BUDGET];
+static KEK_engine APP_ENGINE;
+static FS_AssetProvider APP_ASSETS;
+static HL_Hold HL_HOLDS[HL_MAX_HOLDS];
+static HL_Shot HL_SHOTS[HL_MAX_SHOTS];
+static char HL_ASSET_ROOT[HL_PATH_MAX];
+
+typedef struct HL_KeyName {
+    const char* name;
+    uint16_t code;
+} HL_KeyName;
+
+static const HL_KeyName HL_KEY_NAMES[] = {
+    {"space", KEK_SCANCODE_SPACE}, {"enter", KEK_SCANCODE_RETURN}, {"return", KEK_SCANCODE_RETURN},
+    {"escape", KEK_SCANCODE_ESCAPE}, {"esc", KEK_SCANCODE_ESCAPE}, {"tab", KEK_SCANCODE_TAB},
+    {"backspace", KEK_SCANCODE_BACKSPACE},
+    {"up", KEK_SCANCODE_UP}, {"down", KEK_SCANCODE_DOWN},
+    {"left", KEK_SCANCODE_LEFT}, {"right", KEK_SCANCODE_RIGHT},
+    {"lshift", KEK_SCANCODE_LSHIFT}, {"shift", KEK_SCANCODE_LSHIFT}, {"rshift", KEK_SCANCODE_RSHIFT},
+    {"lctrl", KEK_SCANCODE_LCTRL}, {"ctrl", KEK_SCANCODE_LCTRL}, {"rctrl", KEK_SCANCODE_RCTRL},
+    {"lalt", KEK_SCANCODE_LALT}, {"alt", KEK_SCANCODE_LALT}, {"ralt", KEK_SCANCODE_RALT},
+};
+
+/* ASCII, without <ctype.h>: key names are ASCII, and its table lookups
+   indexed by bytes from argv are what the static analyser objects to. */
+static int hl_is_digit_(char c) {
+    return c >= '0' && c <= '9';
+}
+
+static char hl_lower_(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+}
+
+static int hl_equal_nocase_(const char* a, const char* b, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        if (hl_lower_(a[i]) != hl_lower_(b[i])) {
+            return 0;
+        }
+    }
+    return b[n] == '\0';
+}
+
+/* 0 for a name that is not a key. */
+static uint16_t hl_parse_key_(const char* s, size_t n) {
+    char* end;
+    long v;
+    char c = hl_lower_(s[0]);
+
+    if (n == 1 && c >= 'a' && c <= 'z') {
+        return (uint16_t)(KEK_SCANCODE_A + (c - 'a'));
+    }
+    if (n == 1 && c == '0') {
+        return KEK_SCANCODE_0;
+    }
+    if (n == 1 && c >= '1' && c <= '9') {
+        return (uint16_t)(KEK_SCANCODE_1 + (c - '1'));
+    }
+    if ((n == 2 || n == 3) && c == 'f' && hl_is_digit_(s[1])) {
+        v = strtol(s + 1, &end, 10);
+        if (end == s + n && v >= 1 && v <= 12) {
+            return (uint16_t)(KEK_SCANCODE_F1 + (v - 1));
+        }
+    }
+    for (size_t i = 0; i < sizeof HL_KEY_NAMES / sizeof HL_KEY_NAMES[0]; ++i) {
+        if (hl_equal_nocase_(s, HL_KEY_NAMES[i].name, n)) {
+            return HL_KEY_NAMES[i].code;
+        }
+    }
+    if (hl_is_digit_(s[0])) {
+        v = strtol(s, &end, 10);
+        if (end == s + n && v > 0 && v < KEK_SCANCODE_SIZE) {
+            return (uint16_t)v;
+        }
+    }
+    return 0;
+}
+
+/* A whole non-negative number, or -1. */
+static long hl_parse_count_(const char* s, const char** end_out) {
+    char* end;
+    long v;
+
+    if (!hl_is_digit_(s[0])) {
+        return -1;
+    }
+    v = strtol(s, &end, 10);
+    if (v < 0) {
+        return -1;
+    }
+    *end_out = end;
+    return v;
+}
+
+static int hl_parse_hold_(const char* spec, HL_Hold* out) {
+    const char* colon = strchr(spec, ':');
+    size_t name_len = colon ? (size_t)(colon - spec) : strlen(spec);
+    const char* p;
+
+    out->key = hl_parse_key_(spec, name_len);
+    if (!out->key) {
+        return 0;
+    }
+    if (!colon) {
+        out->from = 0;
+        out->to = -1; /* to the end; fixed up once --frames is known */
+        return 1;
+    }
+    out->from = hl_parse_count_(colon + 1, &p);
+    if (out->from < 0) {
+        return 0;
+    }
+    if (*p == '\0') {
+        out->to = out->from;
+        return 1;
+    }
+    if (*p != '-') {
+        return 0;
+    }
+    out->to = hl_parse_count_(p + 1, &p);
+    return out->to >= out->from && *p == '\0';
+}
+
+static int hl_parse_shot_(const char* spec, HL_Shot* out) {
+    const char* p;
+    long frame = hl_parse_count_(spec, &p);
+
+    if (frame >= 0 && *p == ':' && p[1] != '\0') {
+        out->frame = frame;
+        out->path = p + 1;
+    } else {
+        out->frame = -1;
+        out->path = spec;
+    }
+    return out->path[0] != '\0';
+}
+
+static void hl_usage_(const char* argv0) {
+    (void)fprintf(stderr,
+            "usage: %s [--assets DIR] [--frames N] [--dt MS] [--scale N]\n"
+            "          [--hold KEY[:FROM[-TO]]]... [--shot [FRAME:]PATH]...\n"
+            "See the comment at the top of main_headless.c.\n",
+            argv0);
+}
+
+static void hl_palette_rgb_(const KEK_engine* e, uint8_t rgb[768]) {
+    for (int i = 0; i < 256; ++i) {
+        KEK_palette_item c = e->palette[i];
+        /* 0..63 to 0..255, the top bits repeated into the bottom. */
+        rgb[i * 3 + 0] = (uint8_t)((unsigned)c.r << 2 | (unsigned)c.r >> 4);
+        rgb[i * 3 + 1] = (uint8_t)((unsigned)c.g << 2 | (unsigned)c.g >> 4);
+        rgb[i * 3 + 2] = (uint8_t)((unsigned)c.b << 2 | (unsigned)c.b >> 4);
+    }
+}
+
+int main(int argc, char** argv) {
+    KEK_engine* e = &APP_ENGINE;
+    const char* assets = "./assets/";
+    long frames = 1;
+    float dt = 0.f;
+    long scale = 1;
+    int holds = 0;
+    int shots = 0;
+    int failed = 0;
+    size_t len;
+    uint8_t rgb[768];
+
+    for (int i = 1; i < argc; ++i) {
+        const char* arg = argv[i];
+        const char* value = i + 1 < argc ? argv[i + 1] : NULL;
+        const char* end;
+
+        if (!strcmp(arg, "--help") || !strcmp(arg, "-h")) {
+            hl_usage_(argv[0]);
+            return 0;
+        }
+        if (!value) {
+            hl_usage_(argv[0]);
+            return 2;
+        }
+        ++i;
+        if (!strcmp(arg, "--assets")) {
+            assets = value;
+        } else if (!strcmp(arg, "--frames")) {
+            frames = hl_parse_count_(value, &end);
+            if (frames < 1 || *end != '\0') {
+                (void)fprintf(stderr, "--frames wants a number from 1: %s\n", value);
+                return 2;
+            }
+        } else if (!strcmp(arg, "--dt")) {
+            dt = strtof(value, NULL);
+            if (!(dt > 0.f)) {
+                (void)fprintf(stderr, "--dt wants milliseconds above 0: %s\n", value);
+                return 2;
+            }
+        } else if (!strcmp(arg, "--scale")) {
+            scale = hl_parse_count_(value, &end);
+            if (scale < 1 || scale > 16 || *end != '\0') {
+                (void)fprintf(stderr, "--scale wants 1..16: %s\n", value);
+                return 2;
+            }
+        } else if (!strcmp(arg, "--hold")) {
+            if (holds == HL_MAX_HOLDS || !hl_parse_hold_(value, &HL_HOLDS[holds])) {
+                (void)fprintf(stderr, "bad --hold, or more than %d: %s\n", HL_MAX_HOLDS, value);
+                return 2;
+            }
+            ++holds;
+        } else if (!strcmp(arg, "--shot")) {
+            if (shots == HL_MAX_SHOTS || !hl_parse_shot_(value, &HL_SHOTS[shots])) {
+                (void)fprintf(stderr, "bad --shot, or more than %d: %s\n", HL_MAX_SHOTS, value);
+                return 2;
+            }
+            ++shots;
+        } else {
+            hl_usage_(argv[0]);
+            return 2;
+        }
+    }
+
+    if (!shots) {
+        HL_SHOTS[0].frame = -1;
+        HL_SHOTS[0].path = "shot.png";
+        shots = 1;
+    }
+    for (int s = 0; s < shots; ++s) {
+        if (HL_SHOTS[s].frame < 0) {
+            HL_SHOTS[s].frame = frames - 1;
+        } else if (HL_SHOTS[s].frame >= frames) {
+            (void)fprintf(stderr, "--shot %ld is past the last frame, %ld\n", HL_SHOTS[s].frame, frames - 1);
+            return 2;
+        }
+    }
+    for (int h = 0; h < holds; ++h) {
+        if (HL_HOLDS[h].to < 0) {
+            HL_HOLDS[h].to = frames - 1;
+        }
+    }
+
+    /* The file provider glues root and path together as they are. */
+    len = strlen(assets);
+    if (len + 2 > sizeof HL_ASSET_ROOT) {
+        (void)fprintf(stderr, "--assets is too long\n");
+        return 2;
+    }
+    memcpy(HL_ASSET_ROOT, assets, len + 1);
+    if (len && HL_ASSET_ROOT[len - 1] != '/' && HL_ASSET_ROOT[len - 1] != '\\') {
+        HL_ASSET_ROOT[len] = '/';
+        HL_ASSET_ROOT[len + 1] = '\0';
+    }
+
+    if (!kek_init(e, &(KEK_desc){ .width = APP_FRAME_WIDTH, .height = APP_FRAME_HEIGHT },
+                  APP_ENGINE_MEMORY, sizeof APP_ENGINE_MEMORY)) {
+        (void)fprintf(stderr, "kek_init failed\n");
+        return 1;
+    }
+    if (!(dt > 0.f)) {
+        dt = 1000.f / (float)e->target_fps;
+    }
+    fs_asset_provider_init(&APP_ASSETS, HL_ASSET_ROOT);
+    e->assets = &APP_ASSETS.base;
+    kek_set_scene(e, APP_INIT_SCENE());
+
+    for (long f = 0; f < frames; ++f) {
+        uint32_t crc;
+        int reported = 0;
+
+        /* Releases first, so a key held to frame f - 1 and pressed again at
+           f is a fresh press. */
+        for (int h = 0; h < holds; ++h) {
+            if (HL_HOLDS[h].to + 1 == f) {
+                kek_key_up(e, HL_HOLDS[h].key);
+            }
+        }
+        for (int h = 0; h < holds; ++h) {
+            if (HL_HOLDS[h].from == f) {
+                kek_key_down(e, HL_HOLDS[h].key);
+            }
+        }
+
+        kek_update(e, dt);
+        kek_render(e);
+
+        crc = png_crc32(e->fb, (uint32_t)e->w * e->h);
+        for (int s = 0; s < shots; ++s) {
+            if (HL_SHOTS[s].frame != f) {
+                continue;
+            }
+            /* The palette is read per shot: a scene may change it. */
+            hl_palette_rgb_(e, rgb);
+            if (png_write_indexed(HL_SHOTS[s].path, e->fb, e->w, e->h, (uint32_t)scale, rgb)) {
+                (void)printf("frame %ld crc %08lx %s\n", f, (unsigned long)crc, HL_SHOTS[s].path);
+            } else {
+                (void)fprintf(stderr, "frame %ld: could not write %s\n", f, HL_SHOTS[s].path);
+                failed = 1;
+            }
+            reported = 1;
+        }
+        if (f == frames - 1 && !reported) {
+            (void)printf("frame %ld crc %08lx\n", f, (unsigned long)crc);
+        }
+    }
+
+    kek_set_scene(e, NULL);
+    return failed;
+}

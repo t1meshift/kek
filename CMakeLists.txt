@@ -38,6 +38,10 @@ option(KEK_BUILD_TESTS "Build the engine's unit tests (tests/) and register them
 option(KEK_BUILD_BENCH "Build the benchmarks (bench/)" ${KEK_DESKTOP_DEFAULT})
 option(KEK_BUILD_DEMO "Build the demo (demo/) against this tree's kek" ${KEK_IS_TOP_LEVEL})
 option(KEK_BUILD_EDITOR "Build the editor (tools/kek_editor/) against this tree's kek" ${KEK_DESKTOP_DEFAULT})
+# The starter game a new one is copied from. Built here so that it keeps
+# compiling against the engine it is copied with; off in the browser, where its
+# page would land on the demo's index.html.
+option(KEK_BUILD_TEMPLATE "Build the game template (template/) against this tree's kek" ${KEK_DESKTOP_DEFAULT})
 option(KEK_INSTALL "Generate install rules for kek and its CMake package" ${KEK_IS_TOP_LEVEL})
 
 if(KEK_BUILD_TESTS)
@@ -231,4 +235,7 @@ if(KEK_BUILD_DEMO)
 endif()
 if(KEK_BUILD_EDITOR)
   add_subdirectory(tools/kek_editor)
+endif()
+if(KEK_BUILD_TEMPLATE)
+  add_subdirectory(template)
 endif()

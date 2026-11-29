@@ -8,7 +8,8 @@ KEK is a 2D/3D software renderer/engine written in pure C99 with no dynamic allo
 ## Structure
 The library is the product; everything else consumes it.
 - `kek/` — the library: rasterization (2D and 3D), math, an arena for assets, model/image/palette/font handling. No platform code and no dependencies
-- `demo/` — a demo scene, its assets and the SDL3 platform layer that runs it on Windows, Linux and, through Emscripten, the browser. None of it is part of the library: a game starts from a copy of `demo/platform/`. The game itself lives in a separate repository
+- `demo/` — a demo scene, its assets and the platform layers that run it: SDL3 on Windows, Linux and, through Emscripten, the browser; DOS; and a headless runner that writes frames as PNG. None of it is part of the library
+- `template/` — the starting point for a game: one scene, the SDL3 and headless platform layers, and a CMake project that builds against kek's source tree or its installed package. A game starts as a copy of it, in a repository of its own; [template/AGENTS.md](template/AGENTS.md) explains the engine from the game's side
 - `tools/kek_editor/` — an editor built on Dear ImGui (C++20) that links against the library. The shell and the tool-plugin architecture work; the scene and model tools are still stubs.
 
 `scripts/` holds the asset converters: `obj_to_kmf.py` (models), `bmp_to_kif.py` (images), `bdf_to_c.py` (fonts), `palette_to_bmp.py`.
@@ -28,7 +29,9 @@ cmake -B build
 cmake --build build
 ```
 
-Targets: `kek` (engine), `kek_demo` (the demo scene), `kek_editor` (editor), and `kek_demo_sdl` (the runnable demo).
+Targets: `kek` (engine), `kek_demo` (the demo scene), `kek_editor` (editor), `kek_demo_sdl` (the runnable demo), `kek_demo_headless` (the demo without a window), and `game_sdl`/`game_headless` (the template). `-DKEK_BUILD_TEMPLATE=OFF` leaves the template out.
+
+[AGENTS.md](AGENTS.md) is the short version of how to work on this tree, for coding agents and people alike.
 
 `-Wall -Wextra -Wpedantic` (`/W4` on MSVC) are on for everything but the vendored Dear ImGui. `-DKEK_WERROR=ON` turns them into errors; `.github/workflows/native.yml` builds that way on Linux GCC, Linux Clang and Windows MSVC, and runs `clang-tidy` as a separate job, pinned to one LLVM release, where any finding fails the build.
 
@@ -48,6 +51,12 @@ The demo resolves assets against the working directory, so run it from its outpu
 
 ```sh
 cd build/Debug && ./kek_demo_sdl
+```
+
+`kek_demo_headless` runs the same scene with no window, for a fixed number of steps with scripted keys, and writes the frames it is asked for as PNG with a CRC-32 of each. Same arguments, same pictures; the options are at the top of `demo/platform/headless/main_headless.c`:
+
+```sh
+cd build/Debug && ./kek_demo_headless --frames 60 --hold w:0-59 --shot end.png --scale 2
 ```
 
 ### Using kek from another project

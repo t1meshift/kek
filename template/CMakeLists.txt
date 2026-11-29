@@ -1,0 +1,166 @@
+# A game on kek, as a project of its own. Copy this directory out of kek's tree
+# to start one; nothing in it refers back except through KEK_DIR below.
+#
+#   cmake -B build -DKEK_DIR=/path/to/kek        # build kek from its source tree
+#   cmake -B build -DCMAKE_PREFIX_PATH=<prefix>  # or use an installed kek
+#   cmake --build build
+#
+# Targets:
+#   game_sdl       the game in a window (SDL3), or as a page under Emscripten
+#   game_headless  the game with no window: scripted keys in, PNG frames out
+#   game_core      the game itself, linked into both
+cmake_minimum_required(VERSION 3.20)
+
+project(game VERSION 0.1.0 LANGUAGES C)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+######## kek ########
+set(KEK_DIR "" CACHE PATH "kek source tree to build the engine from; empty means find_package(kek)")
+if(NOT TARGET kek::kek)
+  if(KEK_DIR)
+    # As a subdirectory kek builds its library and nothing else.
+    add_subdirectory("${KEK_DIR}" "${CMAKE_BINARY_DIR}/kek")
+  else()
+    find_package(kek REQUIRED)
+  endif()
+endif()
+
+# Binaries in one place, next to the assets they load, whatever the generator.
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  get_property(GAME_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  if(NOT GAME_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Build type" FORCE)
+  endif()
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>")
+endif()
+
+######## SDL3 ########
+# A system SDL3 if there is one, fetched and built from source otherwise.
+option(KEK_FETCH_DEPS "Resolve dependencies automatically (system package or FetchContent)" ON)
+set(KEK_SDL3_TAG "release-3.4.2" CACHE STRING "SDL3 git tag to fetch")
+if(NOT DJGPP AND NOT TARGET SDL3::SDL3)
+  if(KEK_FETCH_DEPS)
+    if(NOT EMSCRIPTEN)
+      find_package(SDL3 QUIET)
+    endif()
+    if(NOT SDL3_FOUND)
+      if(EMSCRIPTEN)
+        set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
+        set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
+        set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)
+        set(SDL_POWER OFF CACHE BOOL "" FORCE)
+        set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
+      endif()
+      include(FetchContent)
+      FetchContent_Declare(SDL3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+        GIT_TAG        ${KEK_SDL3_TAG}
+        GIT_SHALLOW    TRUE
+      )
+      FetchContent_MakeAvailable(SDL3)
+    endif()
+  else()
+    find_package(SDL3 REQUIRED)
+  endif()
+endif()
+
+######## Warnings ########
+option(KEK_WERROR "Treat compiler warnings as errors" OFF)
+
+function(game_warnings target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    if(KEK_WERROR)
+      target_compile_options(${target} PRIVATE -Werror)
+    endif()
+  endif()
+endfunction()
+
+######## The game ########
+# Add new .c files here. Everything platform-free goes in game_core, so the
+# window and the headless runner always run the same game.
+add_library(game_core STATIC
+  src/game.h
+  src/game.c
+)
+set_target_properties(game_core PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+game_warnings(game_core)
+target_include_directories(game_core PUBLIC src)
+target_link_libraries(game_core PUBLIC kek::kek)
+
+######## Headless ########
+if(NOT EMSCRIPTEN)
+  add_executable(game_headless
+    platform/main_headless.c
+    platform/png_write.h
+    platform/png_write.c
+    platform/platform_assets_fs.h
+    platform/platform_assets_fs.c
+  )
+  set_target_properties(game_headless PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  game_warnings(game_headless)
+  target_include_directories(game_headless PRIVATE platform)
+  target_link_libraries(game_headless PRIVATE game_core)
+
+  # Both executables read "./assets/", so the assets go next to them. One
+  # target copies them for both; two post-build steps would race.
+  add_custom_target(game_assets
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:game_headless>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:game_headless>/assets"
+    COMMENT "Replacing assets directory next to the game executables"
+  )
+  add_dependencies(game_headless game_assets)
+
+  # ctest runs the game for a second with W held: it has to get through
+  # its scene's enter, update and render and write a frame.
+  enable_testing()
+  add_test(NAME game_headless_smoke
+    COMMAND game_headless --frames 30 --hold w:0-29
+            --shot "${CMAKE_CURRENT_BINARY_DIR}/game_headless_smoke.png"
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:game_headless>"
+  )
+endif()
+
+######## Window ########
+if(TARGET SDL3::SDL3)
+  add_executable(game_sdl
+    platform/main_sdl.c
+    platform/platform_assets_fs.h
+    platform/platform_assets_fs.c
+  )
+  set_target_properties(game_sdl PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  game_warnings(game_sdl)
+  target_include_directories(game_sdl PRIVATE platform)
+  target_link_libraries(game_sdl PRIVATE game_core SDL3::SDL3)
+
+  if(WIN32)
+    add_custom_command(TARGET game_sdl POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:SDL3::SDL3>" "$<TARGET_FILE_DIR:game_sdl>"
+      VERBATIM
+    )
+  endif()
+
+  if(EMSCRIPTEN)
+    # One self-contained page: index.html + .js + .wasm, assets embedded and
+    # mounted at /assets, so "./assets/" keeps working.
+    set(GAME_WEB_SHELL "${CMAKE_CURRENT_SOURCE_DIR}/platform/web/shell.html")
+    file(GLOB_RECURSE GAME_WEB_ASSET_FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/*")
+    set_target_properties(game_sdl PROPERTIES
+      OUTPUT_NAME "index"
+      SUFFIX ".html"
+      LINK_DEPENDS "${GAME_WEB_SHELL};${GAME_WEB_ASSET_FILES}"
+    )
+    target_link_options(game_sdl PRIVATE
+      "--embed-file" "${CMAKE_CURRENT_SOURCE_DIR}/assets@/assets"
+      "--shell-file" "${GAME_WEB_SHELL}"
+      "-sINITIAL_MEMORY=33554432"
+      "-sALLOW_MEMORY_GROWTH=0"
+      "-sEXIT_RUNTIME=0"
+    )
+  else()
+    add_dependencies(game_sdl game_assets)
+  endif()
+endif()

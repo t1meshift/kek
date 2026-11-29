@@ -150,17 +150,49 @@ if(EMSCRIPTEN)
     "-sEXIT_RUNTIME=0"
   )
 else()
-  # The demo resolves assets against the working directory (see "./assets/" in
-  # platform/main_sdl.c), so they have to sit next to the executable.
-  add_custom_command(
-    TARGET kek_demo_sdl POST_BUILD
+  ######## Headless platform layer ########
+  # The scene with no window: fixed steps, scripted keys, frames written as
+  # PNG (platform/headless/main_headless.c). Plain C99 and stdio, so it runs
+  # anywhere, CI included, and lets whoever cannot watch a window see a frame.
+  add_executable(kek_demo_headless
+    platform/headless/main_headless.c
+    platform/headless/png_write.h
+    platform/headless/png_write.c
+    platform/platform_assets_fs.h
+    platform/platform_assets_fs.c
+  )
+  set_target_properties(kek_demo_headless PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+  )
+  kek_demo_warnings(kek_demo_headless)
+  target_link_libraries(kek_demo_headless PRIVATE kek::kek kek_demo)
+
+  # Both resolve assets against the working directory ("./assets/" in
+  # platform/main_sdl.c and the headless default), so they have to sit next to
+  # the executables, which share a directory. One target does the copy for
+  # both: two post-build steps would race to delete each other's copy.
+  add_custom_target(kek_demo_assets
     COMMAND ${CMAKE_COMMAND} -E remove_directory
-            "$<TARGET_FILE_DIR:kek_demo_sdl>/assets"
+            "$<TARGET_FILE_DIR:kek_demo_headless>/assets"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/assets"
-            "$<TARGET_FILE_DIR:kek_demo_sdl>/assets"
-    COMMENT "Replacing assets directory next to kek_demo_sdl"
+            "$<TARGET_FILE_DIR:kek_demo_headless>/assets"
+    COMMENT "Replacing assets directory next to the demo executables"
   )
+  add_dependencies(kek_demo_sdl kek_demo_assets)
+  add_dependencies(kek_demo_headless kek_demo_assets)
+
+  # A smoke test when built in kek's tree, where CTest is on: a few seconds of
+  # the scene, walking, must render and write its PNG.
+  if(TARGET kek)
+    add_test(NAME demo_headless
+      COMMAND kek_demo_headless --frames 30 --hold w:0-29
+              --shot "${CMAKE_CURRENT_BINARY_DIR}/demo_headless.png"
+      WORKING_DIRECTORY "$<TARGET_FILE_DIR:kek_demo_headless>"
+    )
+  endif()
 endif()
 
 else() # DJGPP

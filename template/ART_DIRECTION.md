@@ -30,7 +30,12 @@ Every colour is an index into the 256-entry palette (kek's default is VGA's;
 | 248–255 | Black |
 
 Shading darkens a face along the palette (`KEK_PALETTE_SHADING_LEVELS`
-steps), so a colour that is already dark has less room to shade.
+steps) by picking the nearest darker entry, so a colour that is already dark
+has less room to shade, and a colour with no darker relatives in the palette
+shades into something else: in VGA's default, skin in shadow turns grey-blue.
+A game with characters wants its own palette, built as ramps — a few shades of
+each material from lit to dark — the way Tomb Raider's per-level palettes
+were.
 
 _Decide:_ the indices this game uses, by role. For example: walls, floors,
 skin, the player's colour, enemies' colour, pickups, danger. A short list of

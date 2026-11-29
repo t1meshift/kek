@@ -358,8 +358,15 @@ rendering is a single hardcoded `kek_3d_draw_model` call.
 
 ## Tier 6 — Demo
 
-The game's own backlog lives with the game. The demo is one scene: a rotating cat, debug palette bars
-and camera coordinates ([demo_scene_entry.c](demo/demo_scene_entry.c)).
+The game's own backlog lives with the game. The demo is one scene: a rotating cat, a tiled floor, a
+mirror, the animated grunt, debug palette bars and camera coordinates
+([demo_scene_entry.c](demo/demo_scene_entry.c)).
+
+- **The demo is far under its frame rate on the Pentium 100.** `KEKDEMO.EXE --frames 300` (`f099512`):
+  73.0 ms a frame with the grunt, 63.4 without, 70.6 and 60.9 of it rendering. The bench's ~40 fps
+  were before the full-screen textured floor and the mirror, which draws the floor and the 608-triangle
+  cat a second time; the grunt is ~5 ms a draw, twice. Levers to measure, not guess: the mirror every
+  other frame or smaller, a cheaper floor, a lighter cat. None touches the engine.
 
 - **Cleanup once entities exist**: the dead `if (!e->assets)` at
   [demo_scene_entry.c#L69](demo/demo_scene_entry.c#L69) and the commented-out multi-model draw.
@@ -496,6 +503,9 @@ on the hash has the reasoning, the measurements and what was verified.
 | No collision | Nothing made a level walkable. `kek_collide.h`: axis-aligned boxes the caller owns; `kek_move_aabb` moves a box y, x, z with a skin, slides, does not tunnel and climbs steps; `kek_ray_aabbs` gives the nearest hit and its normal; `kek_aabb_overlap` for triggers. Against boxes, not model bounds: the level's brushes are the boxes | `05e875b` |
 | Level geometry a byte an axis | Across 64 units a step was a quarter of a unit, and seams opened between pieces. `KEK_MODEL_WIDE_VERTS` stores two bytes an axis; `kek_brush_model` builds a room of solid boxes into one such model with world-space UVs, culled whole when out of view | `05e875b` |
 | Player controller in the scene | A game's camera and movement lived in its scene's update. The template's player is its own module over `kek_move_aabb`; the demo's camera is still in its scene (Tier 6) | `05e875b` |
+| No model animation | `KEK_model` had one pose and KMF v1 stored one. Frames with a box each, clips and events in the model; `kek_anim.h` plays them stepped, with events; `kek_3d_draw_model_frame`; KMF version 2; `blender_to_kmf.py` exports from a `.blend`; `game_model_view --clip`. Tags and the entity pass are still open, above | `4c6d5e2` |
+| No way to texture shaped models | Painting an unwrap needs an artist. `blender_turnaround.py` draws a model's silhouettes as a sheet to paint over and projects the painted sheet into its atlas; the head and the grunt were made with it | `b5b0e63` |
+| Nothing animated in the demo | The grunt, keys 1–3 for its clips, events on the HUD; DOS keys 1–3 did nothing, since the DOS layer mapped only the old demo's keys; `KEKDEMO.EXE --frames N` measures the whole demo on the target | `f099512` |
 
 ### Tier 7
 

@@ -307,16 +307,11 @@ separates them, at ~8 seconds a frame in float, and it is not a target (see Sett
 There is no world as a concept. Scenes are compiled-in C structs, `DEMO_init_scene()`
 ([demo_scene_loader.c](demo/demo_scene_loader.c)) is a switch with one case, `DEMO_SCENETAG_MENU` and
 `DEMO_SCENETAG_SETTINGS` are declared in [demo_tag.h](demo/include/demo_tag.h) and never implemented, and
-rendering is a single hardcoded `kek_3d_draw_model` call.
+rendering is a single hardcoded `kek_3d_draw_model` call. The nearest thing to a world is
+`kek_entity.h`, an array the game owns of models at transforms playing clips; a `.klf` instance table
+would fill one. All frames of a loaded model stay in the application's arena, shared by its
+instances; an evicting model cache only if real level assets need one.
 
-- An entity/instance concept in the engine: a pooled array of `{model handle, texture handle, transform,
-  flags}` and a draw pass over it, following the existing `KEK_ModelPool` pattern.
-- **Animation: tags and the entity pass.** Frames, clips, events, KMF version 2, playback and
-  the Blender exporter are built ([docs/animation.md](docs/animation.md), Done below). Left:
-  tags — up to 8 named points per model with a transform per frame, for held weapons — and the
-  entity pass (model, transform, `KEK_AnimState`, what hangs on which tag), with an enemy in the
-  template using it. All frames of a loaded model stay in the application's arena, shared by its
-  instances; an evicting model cache only if real level assets need one.
 - The `.klf` format, magic `KLVL`: header, model table (paths), instance table (transform plus model
   index), camera spawn, and the light: per-vertex shade for level geometry, a light per zone, fog. Same
   discipline as KMF — fixed-size records, bounds-checked, no allocation. Level geometry is brushes
@@ -359,7 +354,7 @@ rendering is a single hardcoded `kek_3d_draw_model` call.
 ## Tier 6 — Demo
 
 The game's own backlog lives with the game. The demo is one scene: a rotating cat, a tiled floor, a
-mirror, the animated grunt, debug palette bars and camera coordinates
+mirror, the animated grunt with its club, debug palette bars and camera coordinates
 ([demo_scene_entry.c](demo/demo_scene_entry.c)).
 
 - **The demo is far under its frame rate on the Pentium 100.** `KEKDEMO.EXE --frames 300` (`f099512`):
@@ -503,9 +498,12 @@ on the hash has the reasoning, the measurements and what was verified.
 | No collision | Nothing made a level walkable. `kek_collide.h`: axis-aligned boxes the caller owns; `kek_move_aabb` moves a box y, x, z with a skin, slides, does not tunnel and climbs steps; `kek_ray_aabbs` gives the nearest hit and its normal; `kek_aabb_overlap` for triggers. Against boxes, not model bounds: the level's brushes are the boxes | `05e875b` |
 | Level geometry a byte an axis | Across 64 units a step was a quarter of a unit, and seams opened between pieces. `KEK_MODEL_WIDE_VERTS` stores two bytes an axis; `kek_brush_model` builds a room of solid boxes into one such model with world-space UVs, culled whole when out of view | `05e875b` |
 | Player controller in the scene | A game's camera and movement lived in its scene's update. The template's player is its own module over `kek_move_aabb`; the demo's camera is still in its scene (Tier 6) | `05e875b` |
-| No model animation | `KEK_model` had one pose and KMF v1 stored one. Frames with a box each, clips and events in the model; `kek_anim.h` plays them stepped, with events; `kek_3d_draw_model_frame`; KMF version 2; `blender_to_kmf.py` exports from a `.blend`; `game_model_view --clip`. Tags and the entity pass are still open, above | `4c6d5e2` |
+| No model animation | `KEK_model` had one pose and KMF v1 stored one. Frames with a box each, clips and events in the model; `kek_anim.h` plays them stepped, with events; `kek_3d_draw_model_frame`; KMF version 2; `blender_to_kmf.py` exports from a `.blend`; `game_model_view --clip`. Tags and the entity pass came after, below | `4c6d5e2` |
 | No way to texture shaped models | Painting an unwrap needs an artist. `blender_turnaround.py` draws a model's silhouettes as a sheet to paint over and projects the painted sheet into its atlas; the head and the grunt were made with it | `b5b0e63` |
 | Nothing animated in the demo | The grunt, keys 1–3 for its clips, events on the HUD; DOS keys 1–3 did nothing, since the DOS layer mapped only the old demo's keys; `KEKDEMO.EXE --frames N` measures the whole demo on the target | `f099512` |
+| Nothing to hold, no entities | An animated model could not hold anything and every game would write its own step-and-draw loop. Tags (up to 8, a position and a rotation matrix a frame) in `KEK_model` and KMF version 2, `kek_anim_tag`; `kek_entity.h`, the entity pass over an array the game owns: model, transform, clip, two models on tags, events with whose they are | `c596530` |
+| Empty-handed grunt | `blender_to_kmf.py` exports `tag_<name>` empties; `tag_hand_r` on the grunt and a 48-triangle club on it in the demo; `game_model_view --attach` | `7ac0352` |
+| No enemy in the template | Two grunts through the entity pass in `src/enemy.c`: patrol, chase, swing (`hit` lands the blow, `step` kicks up dust), die to F | `71446ad` |
 
 ### Tier 7
 

@@ -1,8 +1,8 @@
 # Animation
 
-Status: **decided, not built.** The choices below were made on 2026-11-29;
-the implementation goes in the order of [Plan](#plan). What is still open is
-marked as such.
+Status: **built.** The choices below were made on 2026-11-29 and
+implemented in the order of [Plan](#plan); crowds are for later. What is
+still open is marked as such.
 
 ## Decisions
 
@@ -82,6 +82,19 @@ so a held weapon is drawn with one call. Tags are for things that hang and
 change: weapons, held items, effects at a muzzle. The parts of a character
 are not tags; they are baked into its frames.
 
+**As built**: a tag's orientation is stored as a 3×3 rotation matrix, not
+Euler angles or three axes. A tag is only ever used combined with an
+instance's `KEK_Transform3D`, whose Euler angles the draw path turns into a
+matrix anyway, so with the tag already a matrix the combination is one
+matrix product and one angle extraction (`kek_mat3_to_euler`) for the
+transform handed back — once per held thing per frame, nothing per vertex.
+Euler in the file would add six sines and cosines to that and a second
+convention for the exporter to match; three axes are the same nine floats.
+A tag frame is 48 bytes, 1 KB for the grunt's one tag over 23 frames. The
+held model takes the instance's scale, which is exact for a uniform scale:
+a `KEK_Transform3D` cannot carry the shear a stretched parent would put on
+what it holds.
+
 ## Run-time API, sketched
 
 ```c
@@ -110,17 +123,24 @@ int  kek_anim_tag(const KEK_model* m, uint16_t frame, const char* tag,
                   KEK_Transform3D parent, KEK_Transform3D* out);
 ```
 
-`kek_3d_draw_model` keeps working and draws frame 0. The entity pass from
-Tier 4 — a model, a transform, a `KEK_AnimState`, what hangs on which tag —
-comes with this or right after.
+`kek_3d_draw_model` keeps working and draws frame 0. The sketch held up;
+the headers (`kek_anim.h`, `kek_entity.h`) are the reference for what was
+built. The entity pass from Tier 4 — a model, a transform, a
+`KEK_AnimState`, what hangs on which tag — is `kek_entity.h`: in the
+library rather than each game, because every game with characters writes
+the same loop of step, draw, tag and draw again, and it needs nothing a game
+owns. The array is the game's, so the engine still holds no state of its
+own; what an entity means to the game (health, behaviour) stays in the
+game's struct beside it.
 
 ## File format
 
 **KMF version 2**: the version 1 header and body (texture name, the first
 frame's vertices, faces, UVs, colours), then frames 1 onward (a box and the
 vertices each), clips, events and tags, each a counted table of fixed-size
-records like the rest of KMF. Specified in [formats.md](formats.md) when
-step 2 of the plan lands. Version 1 files load as one frame and no clips.
+records like the rest of KMF. Specified in [formats.md](formats.md).
+Version 1 files load as one frame and no clips; version 2 files from before
+tags have a tag count of 0 where the count now is, and load unchanged.
 
 ## The Blender side
 
@@ -230,7 +250,7 @@ has the steps.
 
 1. ~~A prototype asset~~ — done, above.
 2. ~~`blender_to_kmf.py` writing KMF version 2 and the loader reading it~~ —
-   frames, clips and events (tags not yet), specified in
+   frames, clips and events (tags in step 5), specified in
    [formats.md](formats.md), tested in `test_file_model` on hand-written
    files: a round trip, every truncation, every rejection.
 3. ~~`kek_3d_draw_model_frame`, `KEK_AnimState`, clips and events~~ —
@@ -238,7 +258,13 @@ has the steps.
    bench's 16 frame checksums match the previous commit.
 4. ~~`game_model_view --clip`, and the skill's animation section~~ — and the
    grunt in the demo (`demo/assets/grunt.kmf`): 1 walk, 2 attack, 3 death.
-5. Tags and attached models; the entity pass; an enemy in the template.
+5. ~~Tags and attached models; the entity pass; an enemy in the
+   template~~ — tags in KMF version 2 and `kek_anim_tag`, `tag_<name>`
+   empties in the exporter, `kek_entity.h`; `tag_hand_r` on the grunt and a
+   club (`demo/art/club.blend`, 48 triangles) on it in the demo and in
+   `game_model_view --attach`; two grunts in the template (`src/enemy.c`)
+   that patrol, chase, swing — `hit` lands the blow, `step` kicks up dust —
+   and die.
 
 ## Still open
 

@@ -35,6 +35,22 @@ static void DEMO_EntryScene_grunt_play_(DEMO_EntryScene* s, KEK_engine* e, const
     }
 }
 
+/* The grunt on its frame and the club on its hand. One entity, drawn in two
+   views, so the tag is used directly rather than through kek_entity.h, which
+   the template's enemies show. */
+static void DEMO_EntryScene_draw_grunt_(const DEMO_EntryScene* s, KEK_engine* e, KEK_model* grunt, uint16_t frame) {
+    KEK_model* club = kek_model_get(e, s->club);
+    KEK_Transform3D in_hand;
+
+    if (!grunt) {
+        return;
+    }
+    kek_3d_draw_model_frame(e, grunt, frame, DEMO_GRUNT_TRANSFORM);
+    if (club && kek_anim_tag(grunt, frame, "hand_r", DEMO_GRUNT_TRANSFORM, &in_hand)) {
+        kek_3d_draw_model(e, club, in_hand);
+    }
+}
+
 /* The engine applies Euler rotations in X, Y, Z order. Convert a camera's
    yaw-then-local-pitch orientation to those angles so pitching still looks
    up/down after turning sideways. */
@@ -79,6 +95,7 @@ static void DEMO_EntryScene_reset_(DEMO_EntryScene* s) {
     s->mirror_frame_model = KEK_MODEL_HANDLE_INVALID;
     s->mirror_texture = KEK_TEXTURE_HANDLE_INVALID;
     s->grunt = KEK_MODEL_HANDLE_INVALID;
+    s->club = KEK_MODEL_HANDLE_INVALID;
     kek_anim_play(&s->grunt_anim, 0);
     s->grunt_event[0] = '\0';
     s->grunt_event_time = 0.f;
@@ -222,6 +239,7 @@ void DEMO_EntryScene_enter(KEK_scene* scene, KEK_engine* e) {
     /* Animated, KMF version 2, exported by scripts/blender_to_kmf.py. A demo
        without it still runs: the grunt is just not there. */
     s->grunt = kek_file_model_load(e, "grunt.kmf");
+    s->club = kek_file_model_load(e, "club.kmf");
     DEMO_EntryScene_grunt_play_(s, e, "walk");
 }
 
@@ -248,7 +266,11 @@ void DEMO_EntryScene_exit(KEK_scene* scene, KEK_engine* e) {
     if (s->grunt != KEK_MODEL_HANDLE_INVALID) {
         kek_model_destroy(e, s->grunt);
     }
+    if (s->club != KEK_MODEL_HANDLE_INVALID) {
+        kek_model_destroy(e, s->club);
+    }
     s->grunt = KEK_MODEL_HANDLE_INVALID;
+    s->club = KEK_MODEL_HANDLE_INVALID;
     s->model = KEK_MODEL_HANDLE_INVALID;
     s->texture = KEK_TEXTURE_HANDLE_INVALID;
     s->floor_model = KEK_MODEL_HANDLE_INVALID;
@@ -374,9 +396,7 @@ void DEMO_EntryScene_render(KEK_scene* scene, KEK_engine* e) {
                     (KEK_IVec2){DEMO_MIRROR_SIZE, DEMO_MIRROR_SIZE}, DEMO_SKY_COLOR);
         kek_3d_begin_view(e, &reflected);
         DEMO_EntryScene_draw_floor_(s, e);
-        if (grunt) {
-            kek_3d_draw_model_frame(e, grunt, grunt_frame, DEMO_GRUNT_TRANSFORM);
-        }
+        DEMO_EntryScene_draw_grunt_(s, e, grunt, grunt_frame);
         kek_3d_draw_model(e, mdl, cat_transform);
         kek_target_restore(e);
         mirror_ready = 1;
@@ -395,9 +415,7 @@ void DEMO_EntryScene_render(KEK_scene* scene, KEK_engine* e) {
     if (mdl) {
         kek_3d_draw_model(e, mdl, cat_transform);
     }
-    if (grunt) {
-        kek_3d_draw_model_frame(e, grunt, grunt_frame, DEMO_GRUNT_TRANSFORM);
-    }
+    DEMO_EntryScene_draw_grunt_(s, e, grunt, grunt_frame);
 
     if (mirror_ready) {
         /* An emitting mirror should not receive the directional light and

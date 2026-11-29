@@ -23,9 +23,15 @@ What it takes, in the conventions of docs/animation.md:
   is the clip's, its frame range the clip's frames, `kek_fps` its rate
   (default the scene's) and `kek_loop` whether it loops (default true);
 - pose markers in an Action are the clip's events, at frame - frame_start;
+- empties named `tag_<name>` in the collection are the tags, at most 8: their
+  world matrix on every frame, scale divided out. What hangs on one is
+  modelled at the origin of its own file, with the empty's axes: on a tag
+  whose empty is unrotated, Blender's -Y (kek's +Z) is the way it points;
 - faces with a material named `pal_<N>` are palette index N; faces with a
   material whose Image Texture feeds it are textured from that one image,
-  written next to the model as `<image name>.kif`. One image per model.
+  written next to the model as `<image name>.kif`. One image per model;
+- `kek_floor = False` on the collection skips the floor check, for a model
+  that does not stand, like one held on a tag.
 
 It converts Blender's right-handed Z-up space to kek's left-handed Y-up one
 (kek = -x, z, -y: the model's front, Blender's -Y, faces kek's +Z),
@@ -53,7 +59,11 @@ KMDL_UV = struct.Struct("<ff")
 KMDL_FACE_VERTEX = struct.Struct("<HHH")
 KMDL_CLIP = struct.Struct("<16sHHfBxHHxx")
 KMDL_EVENT = struct.Struct("<16sHxx")
+KMDL_TAG = struct.Struct("<16s")
+KMDL_TAG_FRAME = struct.Struct("<3f9f")
 assert KMDL_HEADER.size == 20 and KMDL_ANIM.size == 8 and KMDL_CLIP.size == 32 and KMDL_EVENT.size == 20
+assert KMDL_TAG.size == 16 and KMDL_TAG_FRAME.size == 48
+TAGS_MAX = 8
 
 FLAG_FACE_COLORS = 1
 FLAG_TEXTURE = 2
@@ -135,6 +145,39 @@ def _sample(parts, depsgraph):
     return out
 
 
+def _kek_tag(mw):
+    """An empty's world matrix as a kek tag: position and a row-major rotation.
+
+    Points go to kek by K = (-x, z, -y), a reflection; the empty's rotation R
+    (its scale divided out) is in Blender's space, so in kek's it is
+    K R K^T, which is a rotation again: a point p in the tag's own kek space
+    is K R K^T p from the tag. A model built in Blender at the origin, axes as
+    the empty's, and exported like any other lands on the tag that way."""
+    loc, rot, _scale = mw.decompose()
+    r = rot.to_matrix()           # orthonormal, scale gone
+    k = ((-1, 0, 0), (0, 0, 1), (0, -1, 0))
+    # K R K^T, entry (i, j) = sum over a, b of K[i][a] R[a][b] K[j][b].
+    out = [sum(k[i][a] * r[a][b] * k[j][b] for a in range(3) for b in range(3)) for i in range(3) for j in range(3)]
+    return _kek(loc), out
+
+
+def _tag_objects(coll):
+    tags = sorted((o for o in coll.all_objects if o.type == "EMPTY" and o.name.startswith("tag_")),
+                  key=lambda o: o.name)
+    if len(tags) > TAGS_MAX:
+        raise KekExportError("collection %r has %d tag_ empties, %s; a model has at most %d"
+                             % (coll.name, len(tags), [o.name for o in tags], TAGS_MAX))
+    for o in tags:
+        if not o.name[4:]:
+            raise KekExportError("empty %r has no name after tag_" % o.name)
+        _name16(o.name[4:], "tag")
+    return tags
+
+
+def _sample_tags(tags, depsgraph):
+    return [_kek_tag(o.evaluated_get(depsgraph).matrix_world) for o in tags]
+
+
 def _image_to_kif(image, path):
     w, h = image.size
     if w & (w - 1) or h & (h - 1):
@@ -174,6 +217,9 @@ def export(out_path, collection=None, uv_layer=None, report=print):
     rig = rigs[0] if rigs else None
     if len(rigs) > 1:
         raise KekExportError("collection %r has %d armatures; one rig per model" % (coll.name, len(rigs)))
+    tags = _tag_objects(coll)
+    # A held thing is centred on its grip, not stood on a floor.
+    floor = bool(coll.get("kek_floor", True))
 
     saved_frame = scene.frame_current
     saved_action = rig.animation_data.action if rig and rig.animation_data else None
@@ -231,6 +277,7 @@ def export(out_path, collection=None, uv_layer=None, report=print):
             base += len(me.vertices)
             ev.to_mesh_clear()
         frames = [_sample(parts, depsgraph)]
+        tag_frames = [_sample_tags(tags, depsgraph)]
         if rig:
             rig.data.pose_position = "POSE"
 
@@ -246,13 +293,15 @@ def export(out_path, collection=None, uv_layer=None, report=print):
                 first = len(frames)
                 for f in range(start, end + 1):
                     scene.frame_set(f)
-                    pose = _sample(parts, bpy.context.evaluated_depsgraph_get())
+                    depsgraph = bpy.context.evaluated_depsgraph_get()
+                    pose = _sample(parts, depsgraph)
+                    tag_frames.append(_sample_tags(tags, depsgraph))
                     if len(pose) != len(frames[0]):
                         raise KekExportError("clip %r frame %d has %d vertices, the rest pose %d: "
                                              "parts must not change their geometry"
                                              % (act.name, f, len(pose), len(frames[0])))
                     low = min(p[1] for p in pose)
-                    if low < -FLOOR_TOLERANCE:
+                    if floor and low < -FLOOR_TOLERANCE:
                         warnings.append("clip %r frame %d goes %.3f below the floor" % (act.name, f, -low))
                     frames.append(pose)
                 marks = sorted(act.pose_markers, key=lambda m: m.frame)
@@ -279,7 +328,7 @@ def export(out_path, collection=None, uv_layer=None, report=print):
     for name, n in (("vertices", nverts), ("faces", len(faces)), ("UVs", len(uvs)), ("frames", len(frames))):
         if n > 0xFFFF:
             raise KekExportError("too many %s: %d, past 65535" % (name, n))
-    if min(p[1] for p in frames[0]) < -FLOOR_TOLERANCE:
+    if floor and min(p[1] for p in frames[0]) < -FLOOR_TOLERANCE:
         warnings.append("the rest pose goes below the floor: put the origin at the feet")
 
     tex_name = b""
@@ -298,7 +347,7 @@ def export(out_path, collection=None, uv_layer=None, report=print):
 
     blob = bytearray()
     blob += KMDL_HEADER.pack(b"KMDL", 2, flags, nverts, len(faces), 0, len(uvs), 0, len(tex_name))
-    blob += KMDL_ANIM.pack(len(frames), len(clips), len(events), 0)
+    blob += KMDL_ANIM.pack(len(frames), len(clips), len(events), len(tags))
     blob += tex_name
     for p in frames[0]:
         blob += KMDL_VERTEX.pack(*p)
@@ -315,6 +364,11 @@ def export(out_path, collection=None, uv_layer=None, report=print):
         blob += KMDL_CLIP.pack(*c)
     for name, frame in events:
         blob += KMDL_EVENT.pack(name, frame)
+    for o in tags:
+        blob += KMDL_TAG.pack(_name16(o.name[4:], "tag"))
+    for frame in tag_frames:
+        for position, rotation in frame:
+            blob += KMDL_TAG_FRAME.pack(*position, *rotation)
     out_path.write_bytes(bytes(blob))
 
     summary = {
@@ -323,6 +377,7 @@ def export(out_path, collection=None, uv_layer=None, report=print):
         "uvs": len(uvs), "frames": len(frames), "texture": tex_name[:-1].decode() if tex_name else None,
         "clips": [(c[0].rstrip(b"\0").decode(), c[1], c[2], c[3], bool(c[4] & CLIP_LOOP)) for c in clips],
         "events": [(n.rstrip(b"\0").decode(), f) for n, f in events],
+        "tags": [o.name[4:] for o in tags],
         "warnings": warnings,
     }
     for w in warnings:
@@ -350,6 +405,8 @@ def _main():
         print("  clip %-15s frames %d..%d at %g fps%s" % (c[0], c[1], c[1] + c[2] - 1, c[3], ", loops" if c[4] else ""))
     for e in s["events"]:
         print("  event %-14s on clip frame %d" % e)
+    for t in s["tags"]:
+        print("  tag %s" % t)
 
 
 if __name__ == "__main__":

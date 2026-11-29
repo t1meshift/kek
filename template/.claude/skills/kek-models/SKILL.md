@@ -224,11 +224,40 @@ frame into the model, so the engine draws a character in one call. Reference:
   static models go through it too (a collection without a rig).
 - **Check every clip**: `game_model_view assets/grunt.kmf --clip walk` draws
   the clip as a filmstrip, framed once so nothing jumps, events labelled.
-- **In the game**: `kek_anim_play`, `kek_anim_step` each update (events
-  come back from it), `kek_3d_draw_model_frame(e, m, kek_anim_frame(m, &s), t)`.
+- **In the game**: an entity (`kek_entity.h`, as `src/enemy.c` does):
+  `kek_entity_init`, `kek_entity_play(e, &ent, "walk")`, `kek_entity_step`
+  over the array each update (events come back with whose they are),
+  `kek_entity_draw` in render. By hand it is `kek_anim_play`, `kek_anim_step`,
+  `kek_3d_draw_model_frame(e, m, kek_anim_frame(m, &s), t)`.
 
-## 7. Not yet
+## 7. Held things: tags
 
-- **Tags** (things held in a hand, docs/animation.md): designed, not built.
+A weapon in a hand is its own model drawn on the character's **tag**, a
+point with an orientation on every frame, so it swings with the clip without
+being part of it. Reference: `tag_hand_r` in `demo/art/grunt.blend` and the
+club in `demo/art/club.blend` (kek's tree).
+
+- **On the character**: an empty named `tag_<name>` (`tag_hand_r`,
+  `tag_muzzle`) in the `kek_<name>` collection, parented to the bone it
+  follows (parent type Bone), at the grip: in the middle of the fist. At
+  most 8 a model; the exporter refuses more. Its scale is ignored. Leave
+  it unrotated in the rest pose unless the held thing should sit at an
+  angle: its axes are the held model's axes.
+- **The held model**: its own `.blend` and collection, built **at the
+  origin** with the grip there and the empty's axes as its own: on an
+  unrotated empty, what it points with goes along Blender's -Y (the
+  character's front). Set `kek_floor = False` on its collection, since a
+  held thing is centred on its grip, not stood on the floor. Export it like
+  any static model. The club is four boxes and 48 triangles in `pal_<N>`
+  colours; a weapon seen in the hand of a 320×200 enemy needs little more.
+- **Check it held**: `game_model_view assets/grunt.kmf --clip attack
+  --attach hand_r=club.kmf` draws the club on the tag through the clip.
+  The exporter lists the tags it wrote, the viewer prints where each is.
+- **In the game**: `kek_entity_attach(e, &ent, "hand_r", club)`, and
+  `kek_entity_draw` draws it; by hand, `kek_anim_tag(m, frame, "hand_r",
+  transform, &out)` and draw the held model at `out`.
+
+## 8. Not yet
+
 - **Several textures on one model.** One image per model; the exporter
   refuses a second.

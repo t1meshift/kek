@@ -23,6 +23,9 @@ shaded, quantised to a byte an axis.
                  seen from the front-right on the first row and from the
                  right on the second, framed once for the whole clip so
                  nothing jumps. Frames carrying events are labelled with them
+  --attach TAG=HELD.kmf
+                 draws HELD.kmf (beside MODEL.kmf) on the model's tag TAG on
+                 every frame, as kek_entity_draw does: a weapon in a hand
 
 The camera frames the model's box whatever its size; the box's dimensions
 are printed, so scale is read from the numbers, not the picture. Each view is
@@ -58,6 +61,9 @@ static KEK_engine MV_ENGINE;
 static FS_AssetProvider MV_ASSETS;
 static uint8_t MV_SHEET[(size_t)MV_TILE_W * MV_MAX_TILES * MV_H * 2];
 static char MV_ROOT[MV_PATH_MAX];
+/* What --attach hangs on the model, and on which tag; -1 for nothing. */
+static KEK_model* MV_HELD;
+static int MV_HELD_TAG = -1;
 
 /* Vertex i of frame f where the engine puts it. */
 static KEK_FVec3 mv_frame_position_(const KEK_model* m, uint16_t f, uint16_t i) {
@@ -83,6 +89,29 @@ static void mv_box_(const KEK_model* m, uint16_t first, uint16_t count, KEK_FVec
             hi->x = p.x > hi->x ? p.x : hi->x; hi->y = p.y > hi->y ? p.y : hi->y; hi->z = p.z > hi->z ? p.z : hi->z;
         }
     }
+    /* What hangs: its tag on every frame, grown by the reach of the held
+       model from its origin, whichever way the tag turns it. */
+    if (MV_HELD && MV_HELD_TAG >= 0) {
+        float reach = 0.f;
+        for (uint16_t i = 0; i < MV_HELD->verts_count; ++i) {
+            KEK_FVec3 p = mv_frame_position_(MV_HELD, 0, i);
+            float d = sqrtf(p.x * p.x + p.y * p.y + p.z * p.z);
+            reach = d > reach ? d : reach;
+        }
+        for (uint16_t f = first; f < first + count; ++f) {
+            KEK_Transform3D at;
+            if (kek_anim_tag_at(m, f, (uint16_t)MV_HELD_TAG,
+                                (KEK_Transform3D){{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}}, &at)) {
+                KEK_FVec3 p = at.position;
+                lo->x = p.x - reach < lo->x ? p.x - reach : lo->x;
+                lo->y = p.y - reach < lo->y ? p.y - reach : lo->y;
+                lo->z = p.z - reach < lo->z ? p.z - reach : lo->z;
+                hi->x = p.x + reach > hi->x ? p.x + reach : hi->x;
+                hi->y = p.y + reach > hi->y ? p.y + reach : hi->y;
+                hi->z = p.z + reach > hi->z ? p.z + reach : hi->z;
+            }
+        }
+    }
 }
 
 static int mv_parse_vec3_(const char* s, KEK_FVec3* out) {
@@ -98,7 +127,7 @@ static int mv_parse_vec3_(const char* s, KEK_FVec3* out) {
 static void mv_usage_(const char* argv0) {
     (void)fprintf(stderr,
                   "usage: %s MODEL.kmf [--out PATH] [--views N] [--pitch DEG] [--scale N]\n"
-                  "          [--light X,Y,Z] [--ambient A] [--bg INDEX] [--clip NAME]\n"
+                  "          [--light X,Y,Z] [--ambient A] [--bg INDEX] [--clip NAME] [--attach TAG=HELD.kmf]\n"
                   "See the comment at the top of model_view.c.\n",
                   argv0);
 }
@@ -155,7 +184,12 @@ static void mv_render_(KEK_engine* e, KEK_model* m, uint16_t frame, KEK_FVec3 ce
     kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){e->w, e->h}, bg);
     if (kek_3d_begin_view(e, &camera)) {
         kek_texture_set_warp_mode(e, KEK_TEXTURE_WARP_REPEAT);
-        kek_3d_draw_model_frame(e, m, frame, (KEK_Transform3D){{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}});
+        const KEK_Transform3D at_origin = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
+        KEK_Transform3D held;
+        kek_3d_draw_model_frame(e, m, frame, at_origin);
+        if (MV_HELD && MV_HELD_TAG >= 0 && kek_anim_tag_at(m, frame, (uint16_t)MV_HELD_TAG, at_origin, &held)) {
+            kek_3d_draw_model(e, MV_HELD, held);
+        }
     }
 }
 
@@ -171,6 +205,7 @@ int main(int argc, char** argv) {
     float ambient = 0.45f;
     long bg = 24;
     const char* clip_name = NULL;
+    const char* attach = NULL;
     KEK_ModelHandle handle;
     KEK_model* m;
     KEK_texture* tex;
@@ -216,6 +251,8 @@ int main(int argc, char** argv) {
             bg = strtol(value, NULL, 10);
         } else if (!strcmp(arg, "--clip")) {
             clip_name = value;
+        } else if (!strcmp(arg, "--attach")) {
+            attach = value;
         } else {
             mv_usage_(argv[0]);
             return 2;
@@ -262,6 +299,25 @@ int main(int argc, char** argv) {
     }
     tex = kek_texture_get(e, m->texture);
 
+    if (attach) {
+        char tag[KEK_MODEL_CLIP_NAME];
+        const char* held = strchr(attach, '=');
+        size_t len = held ? (size_t)(held - attach) : 0;
+        if (!held || len == 0 || len >= sizeof tag) {
+            (void)fprintf(stderr, "--attach wants TAG=HELD.kmf: %s\n", attach);
+            return 2;
+        }
+        memcpy(tag, attach, len);
+        tag[len] = '\0';
+        MV_HELD_TAG = kek_anim_find_tag(m, tag);
+        MV_HELD = kek_model_get(e, kek_file_model_load(e, held + 1));
+        if (MV_HELD_TAG < 0 || !MV_HELD) {
+            (void)fprintf(stderr, "%s: no tag %s in %s, or %s did not load\n", attach, tag, model_path, held + 1);
+            return 1;
+        }
+        m = kek_model_get(e, handle);   /* not moved by a load, but pointers are not kept across one */
+    }
+
     /* The box of frame 0, from the stored steps, as the engine has it. */
     mv_box_(m, 0, 1, &lo, &hi);
     size = (KEK_FVec3){hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
@@ -305,6 +361,11 @@ int main(int argc, char** argv) {
             (void)printf("%s%s@%u", j ? " " : "; events ", ev->name, (unsigned)ev->frame);
         }
         (void)printf("\n");
+    }
+    for (uint16_t t = 0; t < m->tags_count; ++t) {
+        KEK_model_tag_frame rest = m->tag_frames[t];
+        (void)printf("tag       %-15s at %.3f, %.3f, %.3f on frame 0%s\n", m->tags[t].name, rest.position.x,
+                     rest.position.y, rest.position.z, (int)t == MV_HELD_TAG ? ", holding --attach" : "");
     }
 
     kek_3d_set_light(e, light, ambient);

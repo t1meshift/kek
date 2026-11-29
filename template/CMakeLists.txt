@@ -32,6 +32,11 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     set(CMAKE_BUILD_TYPE "Debug" CACHE STRING "Build type" FORCE)
   endif()
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>")
+else()
+  # Inside another project (kek's own tree builds the template to keep it
+  # compiling): a directory of our own, or our assets/ would be replaced on
+  # top of the parent's, and two copies racing in a parallel build fail.
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
 endif()
 
 ######## SDL3 ########

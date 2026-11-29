@@ -3,6 +3,7 @@
 
 #include "kek_model.h"
 #include <kek.h>
+#include <kek_anim.h>
 #include <kek_keyboard.h>
 #include <kek_3d.h>
 #include <kek_asset.h>
@@ -18,6 +19,12 @@ typedef struct DEMO_EntryScene {
     KEK_ModelHandle mirror_model;
     KEK_ModelHandle mirror_frame_model;
     KEK_TextureHandle mirror_texture;
+    /* The grunt from demo/art/grunt.blend: an animated model and what it is
+       playing. Keys 1, 2, 3: walk, attack, death. */
+    KEK_ModelHandle grunt;
+    KEK_AnimState grunt_anim;
+    char grunt_event[KEK_MODEL_CLIP_NAME];
+    float grunt_event_time; /* seconds the last event stays on the HUD */
     float elapsed; /* seconds since the scene was entered */
     /* Frames per second, counted over the last half second or so. */
     int fps_frames;

@@ -23,6 +23,17 @@
 static const KEK_FVec3 DEMO_MODEL_POSITION = { 1.5f, -1.f, 4.5f };
 static const KEK_FVec3 DEMO_FLOOR_POSITION = {0.f, -2.f, 0.f};
 static const KEK_FVec3 DEMO_MIRROR_POSITION = {-1.f, -0.5f, DEMO_MIRROR_Z};
+/* Left of the mirror, feet on the floor, turned to face the camera's start:
+   a model's front is its +Z, the camera looks down +Z. */
+static const KEK_Transform3D DEMO_GRUNT_TRANSFORM = {{-3.2f, -2.f, 5.f}, {0.f, 3.14159265f, 0.f}, {1.f, 1.f, 1.f}};
+#define DEMO_EVENT_SHOWN 0.4f
+
+static void DEMO_EntryScene_grunt_play_(DEMO_EntryScene* s, KEK_engine* e, const char* clip) {
+    int index = kek_anim_find_clip(kek_model_get(e, s->grunt), clip);
+    if (index >= 0) {
+        kek_anim_play(&s->grunt_anim, (uint16_t)index);
+    }
+}
 
 /* The engine applies Euler rotations in X, Y, Z order. Convert a camera's
    yaw-then-local-pitch orientation to those angles so pitching still looks
@@ -67,6 +78,10 @@ static void DEMO_EntryScene_reset_(DEMO_EntryScene* s) {
     s->mirror_model = KEK_MODEL_HANDLE_INVALID;
     s->mirror_frame_model = KEK_MODEL_HANDLE_INVALID;
     s->mirror_texture = KEK_TEXTURE_HANDLE_INVALID;
+    s->grunt = KEK_MODEL_HANDLE_INVALID;
+    kek_anim_play(&s->grunt_anim, 0);
+    s->grunt_event[0] = '\0';
+    s->grunt_event_time = 0.f;
 }
 
 DEMO_EntryScene DEMO_EntryScene_init(void) {
@@ -204,6 +219,10 @@ void DEMO_EntryScene_enter(KEK_scene* scene, KEK_engine* e) {
     DEMO_EntryScene_load_assets_(s, e);
     DEMO_EntryScene_make_floor_(s, e);
     DEMO_EntryScene_make_mirror_(s, e);
+    /* Animated, KMF version 2, exported by scripts/blender_to_kmf.py. A demo
+       without it still runs: the grunt is just not there. */
+    s->grunt = kek_file_model_load(e, "grunt.kmf");
+    DEMO_EntryScene_grunt_play_(s, e, "walk");
 }
 
 void DEMO_EntryScene_exit(KEK_scene* scene, KEK_engine* e) {
@@ -226,6 +245,10 @@ void DEMO_EntryScene_exit(KEK_scene* scene, KEK_engine* e) {
     if (s->mirror_texture != KEK_TEXTURE_HANDLE_INVALID) {
         kek_texture_destroy(e, s->mirror_texture);
     }
+    if (s->grunt != KEK_MODEL_HANDLE_INVALID) {
+        kek_model_destroy(e, s->grunt);
+    }
+    s->grunt = KEK_MODEL_HANDLE_INVALID;
     s->model = KEK_MODEL_HANDLE_INVALID;
     s->texture = KEK_TEXTURE_HANDLE_INVALID;
     s->floor_model = KEK_MODEL_HANDLE_INVALID;
@@ -289,6 +312,28 @@ void DEMO_EntryScene_update(KEK_scene* scene, KEK_engine* e, float dt) {
 
     s->elapsed += dt_s;
 
+    /* The grunt: 1 walk, 2 attack, 3 death. An attack goes back to walking
+       when it finishes; death holds. Events show on the HUD for a moment. */
+    {
+        KEK_model* grunt = kek_model_get(e, s->grunt);
+        KEK_AnimEvent events[4];
+        int n;
+        if (kek_key_pressed(e, KEK_SCANCODE_1)) DEMO_EntryScene_grunt_play_(s, e, "walk");
+        if (kek_key_pressed(e, KEK_SCANCODE_2)) DEMO_EntryScene_grunt_play_(s, e, "attack");
+        if (kek_key_pressed(e, KEK_SCANCODE_3)) DEMO_EntryScene_grunt_play_(s, e, "death");
+        n = kek_anim_step(grunt, &s->grunt_anim, dt_s, events, 4);
+        if (n > 0) {
+            (void)snprintf(s->grunt_event, sizeof s->grunt_event, "%s", events[n - 1].name);
+            s->grunt_event_time = DEMO_EVENT_SHOWN;
+        } else if (s->grunt_event_time > 0.f) {
+            s->grunt_event_time -= dt_s;
+        }
+        if (grunt && s->grunt_anim.finished
+            && s->grunt_anim.clip == (uint16_t)kek_anim_find_clip(grunt, "attack")) {
+            DEMO_EntryScene_grunt_play_(s, e, "walk");
+        }
+    }
+
     /* One update per frame on both platforms, so updates counted over time
        are frames per second. dt arrives clamped to KEK_MAX_FRAME_MS, so below
        10 fps this reads high. */
@@ -315,6 +360,8 @@ void DEMO_EntryScene_render(KEK_scene* scene, KEK_engine* e) {
        transform in both views so the reflection stays in sync. */
     float width = 1.f + 0.2f * sinf(3.14159265f * s->elapsed);
     KEK_Transform3D cat_transform = {DEMO_MODEL_POSITION, {0.f, rotate, 0.f}, {width, 1.f, 1.f}};
+    KEK_model* grunt = kek_model_get(e, s->grunt);
+    uint16_t grunt_frame = kek_anim_frame(grunt, &s->grunt_anim);
 
     kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){e->w, e->h}, DEMO_SKY_COLOR);
 
@@ -327,6 +374,9 @@ void DEMO_EntryScene_render(KEK_scene* scene, KEK_engine* e) {
                     (KEK_IVec2){DEMO_MIRROR_SIZE, DEMO_MIRROR_SIZE}, DEMO_SKY_COLOR);
         kek_3d_begin_view(e, &reflected);
         DEMO_EntryScene_draw_floor_(s, e);
+        if (grunt) {
+            kek_3d_draw_model_frame(e, grunt, grunt_frame, DEMO_GRUNT_TRANSFORM);
+        }
         kek_3d_draw_model(e, mdl, cat_transform);
         kek_target_restore(e);
         mirror_ready = 1;
@@ -344,6 +394,9 @@ void DEMO_EntryScene_render(KEK_scene* scene, KEK_engine* e) {
 
     if (mdl) {
         kek_3d_draw_model(e, mdl, cat_transform);
+    }
+    if (grunt) {
+        kek_3d_draw_model_frame(e, grunt, grunt_frame, DEMO_GRUNT_TRANSFORM);
     }
 
     if (mirror_ready) {
@@ -372,4 +425,12 @@ void DEMO_EntryScene_render(KEK_scene* scene, KEK_engine* e) {
         s->fps
     );
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2) { 30, 8 }, buf, 9);
+
+    if (grunt && s->grunt_anim.clip < grunt->clips_count) {
+        const KEK_model_clip* clip = &grunt->clips[s->grunt_anim.clip];
+        (void)snprintf(buf, sizeof buf, "grunt: %s %d/%u  %s\n1 walk  2 attack  3 death",
+                       clip->name, s->grunt_anim.shown < 0 ? 0 : s->grunt_anim.shown, (unsigned)clip->frames_count,
+                       s->grunt_event_time > 0.f ? s->grunt_event : "");
+        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){ 30, e->h - 20 }, buf, 15);
+    }
 }

@@ -14,6 +14,7 @@
 #include <go32.h>
 #include <pc.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/nearptr.h>
@@ -90,10 +91,25 @@ static void app_shutdown_(void) {
     }
 }
 
-int main(void) {
+/* KEKDEMO.EXE --frames N: a measurement on the target rather than a game. No
+   frame cap and no keyboard; N frames of the scene as it plays by itself,
+   then, back in text mode, the average time a frame took and its parts.
+   The way to put a number on the whole demo, not just the bench's scenes. */
+static long app_measure_frames_(int argc, char** argv) {
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (strcmp(argv[i], "--frames") == 0) {
+            long n = strtol(argv[i + 1], NULL, 10);
+            return n > 0 ? n : 0;
+        }
+    }
+    return 0;
+}
+
+int main(int argc, char** argv) {
     App* app = &APP;
     uclock_t next_frame_ticks;
     uclock_t last_update_ticks;
+    long measure = app_measure_frames_(argc, argv);
 
     if (!kek_init(&app->engine, &(KEK_desc){ .width = APP_FRAME_WIDTH, .height = APP_FRAME_HEIGHT },
                   APP_ENGINE_MEMORY, sizeof(APP_ENGINE_MEMORY))) {
@@ -114,6 +130,33 @@ int main(void) {
     app_set_video_mode_(VGA_MODE_13H);
     app->graphics_mode_set = 1;
     app_push_palette_(app);
+
+    if (measure > 0) {
+        /* A fixed step, so every run draws the same frames. */
+        const float dt = 1000.f / (float)app->engine.target_fps;
+        uclock_t t_update = 0, t_render = 0, t_present = 0, start = uclock();
+        for (long f = 0; f < measure; ++f) {
+            uclock_t a = uclock(), b, c;
+            kek_update(&app->engine, dt);
+            b = uclock();
+            kek_render(&app->engine);
+            c = uclock();
+            app_present_(app);
+            t_update += b - a;
+            t_render += c - b;
+            t_present += uclock() - c;
+        }
+        {
+            double total = (double)(uclock() - start) * 1000.0 / (double)UCLOCKS_PER_SEC / (double)measure;
+            app_shutdown_();
+            printf("%ld frames: %.2f ms a frame (%.1f fps): update %.2f, render %.2f, present %.2f\n", measure,
+                   total, 1000.0 / total,
+                   (double)t_update * 1000.0 / (double)UCLOCKS_PER_SEC / (double)measure,
+                   (double)t_render * 1000.0 / (double)UCLOCKS_PER_SEC / (double)measure,
+                   (double)t_present * 1000.0 / (double)UCLOCKS_PER_SEC / (double)measure);
+        }
+        return 0;
+    }
 
     if (!dos_keyboard_install()) {
         return 1;

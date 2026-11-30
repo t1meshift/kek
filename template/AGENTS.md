@@ -215,9 +215,15 @@ a local):
 
 Things to know when editing `level.c`:
 - Brushes that only touch leave no gap; brushes that stop short do, and
-  you see the sky through it. Run floors under doorways.
+  you see the sky through it. Run floors under doorways. Where a corner of
+  one brush lies on the edge of another's side (a doorway's floor on the
+  long edge of the hall's, a wall's top on the ceiling's), the level build
+  cuts that side there (`kek_brush_model_joined`), so the seam does not
+  crack; it costs triangles, about half as many again in `level.c`. A side
+  takes at most `KEK_BRUSH_SIDE_JOINS` (60) such corners.
 - Coordinates are best kept on a grid of 0.25; corners land within a
-  thousandth of where they are put.
+  thousandth of where they are put, and a point on such a grid lands on
+  exactly the same spot in every room's model.
 - Watch the counts: `KEK_LEVEL_ROOMS_MAX` (128), `KEK_LEVEL_PORTALS_MAX`
   (256), `KEK_LEVEL_SOLIDS_MAX` (1024), the engine's model table (64 by
   default, `KEK_desc.models`) and `GAME_ASSET_BUDGET`. When a room does not

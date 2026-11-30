@@ -761,9 +761,52 @@ static void kek_3d_flat_span(KEK_engine* engine, const void* context, int y, int
 #define KEK_3D_RASTER_ALIGN_
 #endif
 
+/* How far past the frame vertex 0 may be and still be what the planes are
+   measured from. */
+#define KEK_3D_ORIGIN_FAR_ 1024
+
+static int kek_3d_off_frame_(const KEK_engine* engine, KEK_IVec2 p) {
+    int x = p.x < 0 ? -p.x : p.x >= engine->w ? p.x - (engine->w - 1) : 0;
+    int y = p.y < 0 ? -p.y : p.y >= engine->h ? p.y - (engine->h - 1) : 0;
+    return KEK_MAX(x, y);
+}
+
+/* The planes are measured from vertex 0, and a pixel's value is the origin
+   plus the gradients times how far the pixel is from it. A triangle the near
+   plane has cut often has vertex 0 where the cut put it, ten thousand pixels
+   off screen; when it is also a sliver, as brush sides cut at the corners of
+   others fan into, its gradients across are large, and their products with
+   ten thousand nearly cancel: in float, a hidden wall's depth came out a
+   quarter too near at the vertex it shares with the wall in front, and
+   showed through it (test_level's sweeps). So such a triangle is turned
+   round, its order and winding kept, to start at the vertex nearest the
+   frame; the rest are drawn as they were. */
+static void kek_3d_origin_near_(const KEK_engine* engine, KEK_3D_ProjectedVertex v[3]) {
+    int far0 = kek_3d_off_frame_(engine, v[0].screen), far1, far2;
+    KEK_3D_ProjectedVertex first;
+
+    if (far0 <= KEK_3D_ORIGIN_FAR_) {
+        return;
+    }
+    far1 = kek_3d_off_frame_(engine, v[1].screen);
+    far2 = kek_3d_off_frame_(engine, v[2].screen);
+    if (far1 <= far2 && far1 < far0) {
+        first = v[0];
+        v[0] = v[1];
+        v[1] = v[2];
+        v[2] = first;
+    } else if (far2 < far0) {
+        first = v[2];
+        v[2] = v[1];
+        v[1] = v[0];
+        v[0] = first;
+    }
+}
+
 static KEK_3D_RASTER_ALIGN_ void kek_3d_triangle_bounded_(KEK_engine* engine, KEK_3D_ProjectedVertex vertices[3], uint8_t color_fill) {
     KEK_3D_Flat_ f;
 
+    kek_3d_origin_near_(engine, vertices);
     if (!kek_3d_setup(vertices, &f.c.setup)) {
         return;
     }
@@ -1570,6 +1613,7 @@ static KEK_3D_RASTER_ALIGN_ void kek_3d_triangle_textured_bounded_(KEK_engine* e
     int log2_w = kek_3d_log2(texture->width);
     int log2_h = kek_3d_log2(texture->height);
 
+    kek_3d_origin_near_(engine, vertices);
     if (log2_w >= 0 && log2_h >= 0 && log2_w + log2_h <= 16 && kek_3d_affine_small_(vertices)
         && kek_3d_triangle_textured_affine_(engine, vertices, texture)) {
         return;

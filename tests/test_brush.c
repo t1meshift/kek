@@ -169,6 +169,100 @@ static void test_building_leaves_only_the_model_in_the_arena(void) {
     TEST_ASSERT_EQUAL_size_t(before, kek_arena_available(&e));
 }
 
+/* ---- joining ---- */
+
+/* Every edge of every triangle that lies on the line z = 6, y = 0 of the
+   floors below, as pairs of x: the seam the hall and doorway floors share. */
+static int seam_edges(const KEK_model* m, float* xs, int most) {
+    int n = 0;
+    for (uint16_t f = 0; f < m->faces_count; ++f) {
+        uint16_t v[3] = {m->faces[f].a, m->faces[f].b, m->faces[f].c};
+        for (int k = 0; k < 3; ++k) {
+            KEK_FVec3 p = kek_model_position(m, v[k]), q = kek_model_position(m, v[(k + 1) % 3]);
+            if (fabsf(p.z - 6.f) < 0.001f && fabsf(q.z - 6.f) < 0.001f && fabsf(p.y) < 0.001f
+                && fabsf(q.y) < 0.001f && n + 2 <= most) {
+                xs[n++] = fminf(p.x, q.x);
+                xs[n++] = fmaxf(p.x, q.x);
+            }
+        }
+    }
+    return n;
+}
+
+/* The template's crack: the doorway floor's corners at x = +-1 on the hall
+   floor's long edge. Built together, the long edge is cut there, so the seam
+   is the same pair of points on both sides, and nothing else changes. */
+static void test_a_corner_on_an_edge_cuts_it(void) {
+    KEK_Brush b[2];
+    KEK_model* m;
+    float xs[16];
+    int n, middle = 0;
+
+    b[0] = brush(-6.f, -0.5f, -6.f, 6.f, 0.f, 6.f, 6, KEK_BRUSH_POS_Y);
+    b[1] = brush(-1.f, -0.5f, 6.f, 1.f, 0.f, 6.5f, 24, KEK_BRUSH_POS_Y);
+    m = kek_model_get(&e, kek_brush_model(&e, b, 2, KEK_TEXTURE_HANDLE_INVALID, 1.f));
+    TEST_ASSERT_NOT_NULL(m);
+    /* The hall's top is four points and two on an edge: a fan of four from
+       a corner with bare edges; the doorway's, two. */
+    TEST_ASSERT_EQUAL_UINT16(6, m->faces_count);
+    TEST_ASSERT_EQUAL_UINT16(18, m->verts_count);
+    n = seam_edges(m, xs, 16);
+    for (int i = 0; i < n; i += 2) {
+        /* No edge runs past a corner: [-6, -1], [-1, 1], [1, 6]. */
+        TEST_ASSERT_TRUE((xs[i] < -0.999f && xs[i + 1] < -0.999f) || (xs[i] > 0.999f && xs[i + 1] > 0.999f)
+                         || (fabsf(xs[i] + 1.f) < 0.001f && fabsf(xs[i + 1] - 1.f) < 0.001f));
+        middle += fabsf(xs[i] + 1.f) < 0.001f && fabsf(xs[i + 1] - 1.f) < 0.001f;
+    }
+    /* The middle piece, once from each floor. */
+    TEST_ASSERT_EQUAL_INT(2, middle);
+}
+
+/* The corners of brushes in another model count as the model's own do, and a
+   side whose two opposite edges take corners at the same place is cut across
+   between them: a wall with a wall standing against it, floor to ceiling. */
+static void test_corners_of_others_cut_and_line_up(void) {
+    KEK_Brush wall = brush(-8.5f, 0.f, 26.f, 8.5f, 7.f, 26.5f, 7, KEK_BRUSH_NEG_Z);
+    KEK_Brush side = brush(-8.5f, 0.f, 14.f, -8.f, 7.f, 26.f, 7, KEK_BRUSH_POS_X);
+    KEK_BrushList others = {&side, 1};
+    KEK_model* alone = kek_model_get(&e, kek_brush_model(&e, &wall, 1, KEK_TEXTURE_HANDLE_INVALID, 1.f));
+    KEK_model* m = kek_model_get(&e, kek_brush_model_joined(&e, &wall, 1, &others, 1,
+                                                            KEK_TEXTURE_HANDLE_INVALID, 1.f));
+    int across = 0;
+
+    TEST_ASSERT_NOT_NULL(alone);
+    TEST_ASSERT_NOT_NULL(m);
+    TEST_ASSERT_EQUAL_UINT16(2, alone->faces_count);
+    /* Two strips of two triangles, no point added in the middle. */
+    TEST_ASSERT_EQUAL_UINT16(4, m->faces_count);
+    TEST_ASSERT_EQUAL_UINT16(10, m->verts_count);
+    for (uint16_t f = 0; f < m->faces_count; ++f) {
+        uint16_t v[3] = {m->faces[f].a, m->faces[f].b, m->faces[f].c};
+        for (int k = 0; k < 3; ++k) {
+            KEK_FVec3 p = kek_model_position(m, v[k]), q = kek_model_position(m, v[(k + 1) % 3]);
+            across += fabsf(p.x + 8.f) < 0.001f && fabsf(q.x + 8.f) < 0.001f;
+        }
+    }
+    /* The line where the walls meet is an edge of both strips. */
+    TEST_ASSERT_EQUAL_INT(2, across);
+}
+
+/* Exactly on a grid of 0.25, wherever the model's box is. */
+static void test_corners_land_on_the_grid_in_any_model(void) {
+    KEK_Brush small = brush(-1.f, 0.f, 6.f, 1.f, 0.25f, 6.5f, 7, 0);
+    KEK_Brush large = brush(-30.75f, -2.f, -6.f, 1.f, 0.f, 6.f, 7, 0);
+    KEK_model* a = kek_model_get(&e, kek_brush_model(&e, &small, 1, KEK_TEXTURE_HANDLE_INVALID, 1.f));
+    KEK_model* b = kek_model_get(&e, kek_brush_model(&e, &large, 1, KEK_TEXTURE_HANDLE_INVALID, 1.f));
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_NOT_NULL(b);
+    for (uint16_t i = 0; i < 8; ++i) {
+        KEK_FVec3 p = kek_model_position(a, i), q = kek_model_position(b, i);
+        TEST_ASSERT_EQUAL_FLOAT(roundf(p.x * 4.f) / 4.f, p.x);
+        TEST_ASSERT_EQUAL_FLOAT(roundf(p.z * 4.f) / 4.f, p.z);
+        TEST_ASSERT_EQUAL_FLOAT(roundf(q.x * 4.f) / 4.f, q.x);
+        TEST_ASSERT_EQUAL_FLOAT(roundf(q.y * 4.f) / 4.f, q.y);
+    }
+}
+
 /* ---- drawing ---- */
 
 static void draw(KEK_ModelHandle h, KEK_FVec3 camera_position, float yaw) {
@@ -223,6 +317,9 @@ int main(void) {
     RUN_TEST(test_textured_uvs_are_world_space);
     RUN_TEST(test_rejections);
     RUN_TEST(test_building_leaves_only_the_model_in_the_arena);
+    RUN_TEST(test_a_corner_on_an_edge_cuts_it);
+    RUN_TEST(test_corners_of_others_cut_and_line_up);
+    RUN_TEST(test_corners_land_on_the_grid_in_any_model);
     RUN_TEST(test_draws_from_outside_not_from_inside);
     RUN_TEST(test_wide_model_is_culled_by_its_box);
     return UNITY_END();

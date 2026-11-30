@@ -6,6 +6,7 @@
 #include "kek.h"
 #include "kek_3d.h"
 #include "kek_entity.h"
+#include "kek_internal.h"
 #include "kek_macro.h"
 
 /* An entity's room and a level's are the same index, and "none" has to be
@@ -175,9 +176,33 @@ static KEK_LevelError kek_level_fail_(KEK_Level* level, KEK_LevelError error, ui
     return error;
 }
 
+/* The brushes every model is cut against so that no seam cracks
+   (kek_brush_model_joined): all the level's, whatever room they are in. Not
+   only a room's and its neighbours': a corner of the room beyond put on the
+   edge of a corridor's wall has to be put on the neighbouring room's side of
+   that edge too, or the edge bends on one side only. out has room for
+   KEK_LEVEL_ROOM_MODELS a room. */
+static uint16_t kek_level_joined_(const KEK_LevelDesc* desc, KEK_BrushList* out) {
+    uint16_t n = 0;
+
+    for (uint16_t r = 0; r < desc->rooms_count; ++r) {
+        for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
+            const KEK_LevelBrushes* group = &desc->rooms[r].models[g];
+            if (group->count) {
+                out[n].brushes = group->brushes;
+                out[n].count = group->count;
+                ++n;
+            }
+        }
+    }
+    return n;
+}
+
 KEK_LevelError kek_level_build(KEK_engine* e, KEK_Level* level, const KEK_LevelDesc* desc) {
     uint32_t solids = 0;
-    uint16_t next = 0;
+    uint16_t next = 0, joined_count;
+    size_t mark;
+    KEK_BrushList* joined;
 
     if (!level) {
         return KEK_LEVEL_TOO_MANY;
@@ -225,6 +250,13 @@ KEK_LevelError kek_level_build(KEK_engine* e, KEK_Level* level, const KEK_LevelD
         }
     }
 
+    mark = kek_arena_temp_mark(&e->arena);
+    joined = (KEK_BrushList*)kek_arena_temp(
+        &e->arena, (size_t)KEK_LEVEL_ROOM_MODELS * desc->rooms_count * sizeof(KEK_BrushList));
+    if (!joined) {
+        return kek_level_fail_(level, KEK_LEVEL_NO_MEMORY, 0);
+    }
+    joined_count = kek_level_joined_(desc, joined);
     for (uint16_t r = 0; r < desc->rooms_count; ++r) {
         const KEK_LevelRoomDesc* src = &desc->rooms[r];
         KEK_LevelRoom* room = &level->rooms[r];
@@ -239,8 +271,10 @@ KEK_LevelError kek_level_build(KEK_engine* e, KEK_Level* level, const KEK_LevelD
             if (group->count == 0) {
                 continue;
             }
-            room->models[g] = kek_brush_model(e, group->brushes, group->count, group->texture, group->repeat);
+            room->models[g] = kek_brush_model_joined(e, group->brushes, group->count, joined, joined_count,
+                                                     group->texture, group->repeat);
             if (room->models[g] == KEK_MODEL_HANDLE_INVALID) {
+                kek_arena_temp_release(&e->arena, mark);
                 return kek_level_fail_(level, KEK_LEVEL_NO_MEMORY, r);
             }
             for (uint16_t i = 0; i < group->count; ++i) {
@@ -248,6 +282,7 @@ KEK_LevelError kek_level_build(KEK_engine* e, KEK_Level* level, const KEK_LevelD
             }
         }
     }
+    kek_arena_temp_release(&e->arena, mark);
     level->rooms_count = desc->rooms_count;
     level->portals_count = desc->portals_count;
     level->spawn = desc->spawn;

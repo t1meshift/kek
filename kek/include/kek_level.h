@@ -24,8 +24,10 @@ typedef struct KEK_engine KEK_engine;
    and Tomb Raider did. No PVS and no level compiler: a level is drawn as soon
    as it is built.
 
-   A room is its brushes, built into a model per group as kek_brush_model
-   builds them, and a volume of one to KEK_LEVEL_ROOM_BOXES boxes that says
+   A room is its brushes, built into a model per group as
+   kek_brush_model_joined builds them, each side cut at the corners of every
+   brush in the level that lies on its edges, so that no seam between groups
+   or rooms cracks; and a volume of one to KEK_LEVEL_ROOM_BOXES boxes that says
    what is inside it: an L-shaped room is two. A room need not be convex,
    since the depth buffer sorts inside one, and nothing inside a room hides
    anything: a pillar does not stop the room behind it from being drawn.
@@ -197,8 +199,9 @@ typedef enum KEK_LevelError {
        range or twice, or not on a face of a box of each room's volume.
        error_index is the portal. */
     KEK_LEVEL_BAD_PORTAL,
-    /* A model could not be built: the arena or the handle table is full, or
-       none of a group's brushes had min below max. error_index is the room. */
+    /* A model could not be built: the arena or the handle table is full,
+       none of a group's brushes had min below max, or the group passed
+       kek_brush_model's other limits. error_index is the room. */
     KEK_LEVEL_NO_MEMORY
 } KEK_LevelError;
 

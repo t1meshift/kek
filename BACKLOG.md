@@ -340,9 +340,10 @@ need one.
     coordinates, a metre or two apart, so neighbouring faces share them. A side lit evenly, the same
     shade at every corner and no shadow across it, is not cut. Not adaptive subdivision: where a
     large cell meets small ones, the small ones' corners lie on the large one's edge, and with
-    integer edges in the rasteriser those T-junctions crack into pixel gaps; stitching them is more
-    code than the rest of the cutting. Brushes of different sizes meet that way already, and the
-    world-aligned grid keeps such seams few; if cracks show, they get one fix for all of them.
+    integer edges in the rasteriser those T-junctions crack into pixel gaps. Brushes of different
+    sizes met that way and cracked; `kek_brush_model_joined` now cuts every side at the corners
+    that lie on its edges and fans it from there, so the grid cut is grid points put on the
+    sides' edges before that same step, and needs no stitching of its own.
     `.klf` stores the grid chosen for each side, not only the bytes: whether a side is lit evenly is
     a float result, x87 and SSE builds disagree (Settled decisions), and a DOS build that cut a side
     the desktop baker left whole would have more vertices than bytes. The loader reads the cut; it

@@ -6,7 +6,10 @@ written out explicitly as `reserved`. The engine reads headers with a single
 format; the static asserts next to each struct are what keep a compiler from
 quietly changing it. The Python writers under [`scripts/`](../scripts) carry the
 same layout as a `struct.Struct` format string, and the two have to be edited
-together — there is nothing that checks them against each other.
+together — there is nothing that checks them against each other. KLF is the
+exception: its writer is the library's own, in C, over the same structs, and
+the round-trip tests in [`test_file_level.c`](../tests/test_file_level.c) hold
+it to the loader.
 
 Floats are IEEE-754 binary32. Nothing converts byte order or float
 representation on load; a big-endian target needs a conversion pass, not a
@@ -20,7 +23,7 @@ values — see [`kek_palette.h`](../kek/include/kek_palette.h)).
 | --- | --- | --- | --- | --- | --- |
 | Model | `.kmf` | `KMDL` | 1, 2 | [`kek_file_model.c`](../kek/kek_file_model.c) | [`obj_to_kmf.py`](../scripts/obj_to_kmf.py) (1), [`blender_to_kmf.py`](../scripts/blender_to_kmf.py) (2) |
 | Image | `.kif` | `KIMG` | 1 | [`kek_file_image.c`](../kek/kek_file_image.c) | [`bmp_to_kif.py`](../scripts/bmp_to_kif.py) |
-| Level | `.klf` | `KLVL` | — | not written yet | not written yet |
+| Level | `.klf` | `KLVL` | 1 | [`kek_file_level.c`](../kek/kek_file_level.c) | `kek_file_level_write` in the same file; the template's [`level.c`](../template/src/level.c) is an exporter over it |
 
 The extension and the magic disagree on purpose: the magic is four bytes of a
 readable word, the extension is short. A reader checks the magic and ignores the
@@ -209,7 +212,137 @@ the expensive thing.
 
 ## KLF — level
 
-Not specified yet. Tier 4 of [the backlog](../BACKLOG.md): magic `KLVL`, a model
-table of paths, an instance table of transforms plus a model index, and a camera
-spawn — under the same discipline as KMF, meaning fixed-size records,
-bounds-checked, and no allocation. It gets written here when it exists.
+What [`kek_level_build`](../kek/include/kek_level.h) is given — rooms of brush
+groups and volumes, portals, the spawn — with textures and models named by
+path instead of by handle, plus the level's instances: the things placed in
+it, which the game makes sense of by class name. The structs are in
+[`kek_file_level.h`](../kek/include/kek_file_level.h).
+
+The file is a header, a directory and sections. A section is an array of
+fixed-size records under a four-byte tag, and the directory says where each
+starts, how many records it has and how large each is. That is what lets the
+format grow without a version bump:
+
+- **A section the loader does not know is skipped**, wherever it is. Baked
+  light (each brush side's cut, a shade byte per vertex) will come as new
+  sections.
+- **A record larger than the loader's is read for what it knows**, and the
+  rest stepped over: a later version appends fields to the end of a record.
+- **A record smaller than the loader's is refused.** Version 1 is the first,
+  so a smaller record is a broken file; a later loader reading a version 1
+  file supplies defaults for the fields it appended.
+
+The version changes only for what an older reader would get wrong.
+
+### Header, 12 bytes
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 4 | `magic` | `"KLVL"` |
+| 4 | 2 | `version` | 1. Anything else is refused |
+| 6 | 2 | `sections_count` | directory entries, at most 64 |
+| 8 | 4 | `reserved` | written as 0, not checked |
+
+### Directory, 16 bytes an entry, right after the header
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 4 | `tag` | not NUL-terminated |
+| 4 | 4 | `offset` | from the start of the file |
+| 8 | 4 | `count` | records |
+| 12 | 4 | `record_size` | bytes a record |
+
+Every entry, known or not, has to lie inside the file. The writer writes the
+eight sections below in this order, empty ones too, each straight after the
+last; the loader takes them in any order and needs only `SPWN`. A section
+that is missing has no records.
+
+| Tag | Record | Bytes | Limit | |
+| --- | --- | --- | --- | --- |
+| `STRS` | a byte | 1 | 16384 | the string table; `record_size` must be exactly 1 |
+| `TEXS` | path | 4 | 64 | KIF textures |
+| `MODS` | path | 4 | 64 | KMF models |
+| `ROOM` | room | 148 | 128 (`KEK_LEVEL_ROOMS_MAX`) | |
+| `BRSH` | brush | 28 | 1024 (`KEK_LEVEL_SOLIDS_MAX`) | every brush is a solid |
+| `PORT` | portal | 32 | 256 (`KEK_LEVEL_PORTALS_MAX`) | |
+| `SPWN` | spawn | 16 | exactly 1 | |
+| `INST` | instance | 64 | the capacity the caller gives | |
+
+`0xFFFF` in an index field means none.
+
+### Records
+
+**Path**, in `TEXS` and `MODS`: a `uint32` offset into `STRS`, to a string
+that is not empty and whose NUL is inside the table. Paths are resolved by
+the provider the level came from, as a KMF names its texture.
+
+**Box**, 24 bytes, inside the records below: `float min[3]`, `float max[3]`.
+
+**Room**, 148 bytes:
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 96 | `volume` | 4 boxes; the first `volume_count` are the room's air |
+| 96 | 48 | `groups` | 4 groups, one model each (below) |
+| 144 | 1 | `volume_count` | 1..4 |
+| 145 | 3 | — | 0 |
+
+A **group**, 12 bytes:
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 4 | `brushes_first` | into `BRSH` |
+| 4 | 2 | `brushes_count` | 0: no group; at most 1820 (`KEK_BRUSH_MODEL_MAX`) |
+| 6 | 2 | `texture` | into `TEXS`, or `0xFFFF`: each brush its colour |
+| 8 | 4 | `repeat` | float, world units a repeat of the texture; above 0 with a texture |
+
+**Brush**, 28 bytes: a box (finite, `min` not above `max`), `color` (a
+palette index, at 24), `sides` (at 25: `KEK_BRUSH_*` bits, 0 for all six, at
+most 63), 2 bytes of 0. The writer lists every room's groups' brushes in
+room and group order.
+
+**Portal**, 32 bytes: `rect` (a box flat on one axis), `rooms` (2 × `uint16`
+at 24, either order), `closed` (at 28, 0 or 1), 3 bytes of 0.
+
+**Spawn**, 16 bytes: `position` (3 floats, where the player's feet start),
+`yaw` (float, at 12).
+
+**Instance**, 64 bytes:
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 16 | `class_name` | NUL-terminated, NUL-padded, not empty: what the thing is, to the game |
+| 16 | 12 | `position` | 3 floats |
+| 28 | 12 | `rotation` | 3 floats, radians, as `KEK_Transform3D` |
+| 40 | 12 | `scale` | 3 floats |
+| 52 | 2 | `model` | into `MODS`, or `0xFFFF` |
+| 54 | 2 | `room` | into `ROOM`, or `0xFFFF` |
+| 56 | 8 | `params` | 2 × `int32`, the game's to interpret |
+
+### What the loader refuses
+
+Beyond the magic, the version and more than 64 sections: a directory or any
+section that runs past the end of the file; a section it knows given twice or
+with records smaller than its own; a `STRS` whose records are not one byte; a
+`SPWN` without exactly one record, or none; a count past its limit; a path
+that is not a string of the table; a texture that does not load as a KIF or a
+model that does not load as a KMF; a room whose volume count is not 1..4 or
+whose group's brushes run past `BRSH` or past 1820, or names a texture past
+`TEXS`; a brush not finite, with `min` above `max` or `sides` above 63; a
+portal `closed` above 1; a spawn not finite; an instance whose class is empty
+or unterminated, whose model or room is past its table and not `0xFFFF`, or
+whose transform is not finite; and whatever `kek_level_build` refuses (a box
+not finite or inside out, a repeat not above 0 with a texture, a portal off
+its rooms' volumes, the arena). Every refusal leaves the arena, the model
+table and the texture table as they were, and says what and where
+(`KEK_FileLevelError`, `KEK_Level.error_index`).
+
+### What the loader does, not what the file says
+
+- **Each model of `MODS` is loaded once**, however many instances use it,
+  and each texture of `TEXS` once, however many groups do.
+- **Everything is checked before anything is loaded**, so a bad file costs no
+  texture or model loads.
+- **Records are staged one at a time**, off the arena's high end, into what
+  `kek_level_build` takes, and given back before the load returns; instances
+  go straight into the caller's array, with the model a handle.

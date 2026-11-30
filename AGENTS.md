@@ -15,7 +15,7 @@ the engine from the user's side.
 
 | Path | What |
 | --- | --- |
-| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h`. Rendering in `kek_2d`/`kek_3d`, models and textures in `kek_model`/`kek_texture`/`kek_pool`, clip playback in `kek_anim`, level geometry and collision in `kek_brush`/`kek_collide`, rooms, portals and visibility in `kek_level`, the entity pass in `kek_entity` |
+| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h`. Rendering in `kek_2d`/`kek_3d`, models and textures in `kek_model`/`kek_texture`/`kek_pool`, clip playback in `kek_anim`, level geometry and collision in `kek_brush`/`kek_collide`, rooms, portals and visibility in `kek_level`, the entity pass in `kek_entity`, files in `kek_file_model`/`kek_file_image`/`kek_file_level` (KMF, KIF, and `.klf` read and written) |
 | `demo/` | The demo scene and its platform layers: SDL3 (desktop, browser), DOS, headless |
 | `template/` | The starter game a new game is copied from. A project of its own over `kek::kek` |
 | `tests/` | Unity suites, one executable each, run by CTest |
@@ -78,7 +78,9 @@ local green is not CI green.
   fixed point, custom transcendentals or golden-image tests.
 - **On-disk formats are C structs.** Their layout is asserted next to each
   struct and has to match the Python writer in `scripts/`; change both, and
-  `docs/formats.md`.
+  `docs/formats.md`. `.klf` has no Python writer: its writer is the
+  library's own `kek_file_level_write`, over the same structs, and the
+  round trips in `tests/test_file_level.c` hold it to the loader.
 - **Warnings are errors in CI** on GCC and Clang (`-Wall -Wextra -Wpedantic`).
 - **Names.** Public API `kek_*` functions, `KEK_*` types and macros. File-local
   helpers are `static` with a trailing underscore (`kek_apply_scene_switch_`);

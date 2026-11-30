@@ -258,6 +258,7 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     KEK_model* cube = kek_model_get(e, kek_default_cube_model_handle(e));
     KEK_model* pyramid = kek_model_get(e, s->pyramid);
     KEK_FVec3 feet = game_player_feet(&s->player);
+    KEK_light light;
     int cx = e->w / 2, cy = e->h / 2;
     char hud[96];
 
@@ -267,8 +268,13 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
         /* The rooms the portals let the camera see, and only those: after
            this, level.seen says which, for everything else in them. */
         kek_level_draw(e, &s->level);
+        /* Props take the baked light of the room they are in, as the
+           entity pass does for the grunts; the light set in enter() is what
+           is left for a level without baked light. */
+        light = e->light;
         for (int i = 0; pyramid && i < s->pyramids_count; ++i) {
             if (game_level_seen_(&s->level, s->pyramid_rooms[i])) {
+                (void)kek_level_light_room(e, &s->level, s->pyramid_rooms[i]);
                 kek_3d_draw_model(e, pyramid, s->pyramids[i]);
             }
         }
@@ -279,10 +285,12 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
                 continue;
             }
             at.y += 0.1f * sinf(2.f * s->elapsed + (float)i);
+            (void)kek_level_light_room(e, &s->level, p->room);
             kek_3d_draw_model(e, cube, (KEK_Transform3D){
                 at, {0.3f, p->spin * s->elapsed, 0.f},
                 {GAME_PICKUP_SIZE, GAME_PICKUP_SIZE, GAME_PICKUP_SIZE}});
         }
+        e->light = light;
         game_enemies_draw(&s->enemies, e, &s->level);
     }
 

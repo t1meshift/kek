@@ -148,6 +148,31 @@ static const KEK_LevelPortalDesc GAME_PORTALS[] = {
     {BOX(-1.f, 1.f, 13.5f, 1.f, 3.5f, 13.5f), {GAME_ROOM_CORRIDOR, GAME_ROOM_SECOND}, 0},
 };
 
+/* The lights, baked into the level when it is written: a brightness per
+   vertex, shadows included, which costs nothing to draw however many there
+   are. A light is a position, a brightness (1 lights a wall it faces from
+   close by fully) and a radius it fades to nothing over. Keep them in the
+   air, clear of every brush by a quarter. Models in a room (grunts,
+   pickups) take a light the bake works out for the room from these.
+   GAME_AMBIENT is what a corner no light reaches gets, 0 being the darkest
+   shade the palette has. */
+#define GAME_AMBIENT 0.08f
+static const KEK_LevelLight GAME_LIGHTS[] = {
+    /* The hall: off to one side, so it falls away across the floor. */
+    {{-2.5f, 3.f, -2.5f}, 1.5f, 11.f},
+    /* Halfway up the corridor's stairs. */
+    {{0.f, 3.f, 10.5f}, 1.f, 6.f},
+    /* The second room: low and east of its pillars, which throw their
+       shadows across the floor onto the west wall. */
+    {{0.5f, 3.5f, 20.f}, 1.6f, 13.f},
+};
+
+/* What the bake makes, written into the file with the level: which brush
+   sides it cut, a brightness per vertex, each room's light. */
+static uint8_t GAME_CUTS[KEK_LEVEL_SOLIDS_MAX];
+static uint8_t GAME_SHADES[262144];
+static KEK_LevelRoomLight GAME_ROOM_LIGHTS[KEK_LEVEL_ROOMS_MAX];
+
 /* An instance: class, model, position, rotation, scale, room, params. */
 #define INSTANCE(name, model, x, y, z, yaw, sx, sy, sz, room, p0, p1) \
     {name, {{(x), (y), (z)}, {0.f, (yaw), 0.f}, {(sx), (sy), (sz)}}, (model), (room), {(p0), (p1)}}
@@ -177,10 +202,15 @@ int main(int argc, char** argv) {
     static const char* const errors[] = {"ok", "cannot open the file", "bad header", "bad section",
                                          "too many", "bad texture", "bad model", "bad room", "bad brush",
                                          "bad portal", "bad spawn", "bad instance", "no memory",
-                                         "write failed"};
+                                         "write failed", "bad light"};
+    static const char* const bake_errors[] = {"ok", "too many", "bad room", "bad portal", "no memory",
+                                              "bad light"};
     FS_AssetProvider provider;
     KEK_FileLevelDesc desc;
     KEK_FileLevelError error;
+    KEK_LevelLighting lighting;
+    KEK_LevelBaked baked;
+    KEK_LevelError bake_error;
     uint16_t index = 0;
 
     if (argc != 2) {
@@ -203,6 +233,31 @@ int main(int argc, char** argv) {
     desc.instances_count = COUNT(GAME_INSTANCES);
     desc.spawn = (KEK_FVec3){0.f, 0.f, -4.f};
     desc.spawn_yaw = 0.f;
+
+    /* The bake, then the file with its result: the loader reads which sides
+       were cut and never decides it again (kek_level.h says why). */
+    memset(&lighting, 0, sizeof(lighting));
+    lighting.lights = GAME_LIGHTS;
+    lighting.lights_count = COUNT(GAME_LIGHTS);
+    lighting.ambient = GAME_AMBIENT;
+    lighting.grid = KEK_LEVEL_GRID;
+    memset(&baked, 0, sizeof(baked));
+    baked.cuts = GAME_CUTS;
+    baked.cuts_count = COUNT(GAME_CUTS);
+    baked.shades = GAME_SHADES;
+    baked.shades_count = (uint32_t)sizeof(GAME_SHADES);
+    baked.rooms = GAME_ROOM_LIGHTS;
+    baked.rooms_count = COUNT(GAME_ROOM_LIGHTS);
+    bake_error = kek_file_level_bake(&desc, &lighting, &baked, &index);
+    if (bake_error != KEK_LEVEL_OK) {
+        (void)fprintf(stderr, "%s: baking the light: %s at %u\n", argv[0],
+                      (size_t)bake_error < sizeof(bake_errors) / sizeof(bake_errors[0]) ? bake_errors[bake_error]
+                                                                                        : "error",
+                      (unsigned)index);
+        return 1;
+    }
+    desc.lighting = &lighting;
+    desc.baked = &baked;
 
     error = kek_file_level_write(&provider.base, argv[1], &desc, &index);
     if (error != KEK_FILE_LEVEL_OK) {

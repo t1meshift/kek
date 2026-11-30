@@ -248,7 +248,8 @@ int game_enemies_strike(GAME_Enemies* g, KEK_engine* e, KEK_FVec3 eye, KEK_FVec3
 void game_enemies_draw(const GAME_Enemies* g, KEK_engine* e, const KEK_Level* level) {
     KEK_model* puff = kek_model_get(e, g->puff);
 
-    kek_entity_draw_seen(e, g->entities, GAME_ENEMIES_MAX, level->seen, level->rooms_count);
+    /* The grunts the level saw, each in its room's baked light. */
+    kek_entity_draw_level(e, g->entities, GAME_ENEMIES_MAX, level);
     for (int i = 0; puff && i < GAME_PUFFS_MAX; ++i) {
         const GAME_Puff* p = &g->puffs[i];
         float s = GAME_PUFF_SIZE * (1.f - p->age / GAME_PUFF_LIFE);

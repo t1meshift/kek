@@ -118,8 +118,11 @@ into whatever palette is current.
 
 **Light and fog.** `kek_3d_set_light(e, direction, ambient)`: one
 directional light, fixed in the world, plus ambient 0..1 (1 switches shading
-off). Shading is flat, one shade per face, dithered. `kek_3d_set_fog(e, start,
-end)` and `kek_3d_set_fog_color(e, index)` fade by view depth.
+off). Shading is flat, one shade per face, dithered.
+`kek_3d_set_light_brightness(e, b)` dims everything (1 by default): a model in
+a dark room. In a level the light is baked (below), and a model takes its
+room's with `kek_level_light_room`. `kek_3d_set_fog(e, start, end)` and
+`kek_3d_set_fog_color(e, index)` fade by view depth.
 
 **Models.** `kek_model_create(e, verts, faces, uvs, flags)` with
 `KEK_MODEL_FACE_COLORS` (a palette index per face) and/or `KEK_MODEL_FACE_UVS`
@@ -260,6 +263,31 @@ In it:
   can show and lists the rooms drawn; Tab again draws every room
   (`level.see_all`), to tell a missing room from a visibility bug.
 - `kek_level_add_solid(&level, box)` adds a box that blocks, for props.
+- **Lights** (`GAME_LIGHTS` in `level.c`) are baked into the level when the
+  exporter writes it: `kek_file_level_bake` traces each point light against
+  the level's own brushes and stores a brightness per vertex, shadows
+  included, which the game draws for nothing however many lights there are.
+  A light is a position, a brightness (1 lights a wall it faces up close
+  fully) and a radius it fades to nothing over, linearly; keep it in the
+  air, a quarter clear of every brush. `GAME_AMBIENT` is what no light
+  reaches (0 = the palette's darkest shade, not black). Shadows are soft and
+  as fine as the grid: a vertex every `KEK_LEVEL_GRID` (2) units on every
+  side the light varies across, none added where it does not, so a pillar's
+  shadow shows as a dark patch a couple of units across, not a sharp edge.
+  The bake picks the cuts and the file stores them; the game never decides
+  them again. More light means more triangles: the template's level goes
+  from about 420 to about 1650.
+- **Models in a room take its light**: the bake works out a direction,
+  brightness and ambient for each room from its lights, and
+  `kek_entity_draw_level(e, ents, n, &level)` draws each entity in its
+  room's (grunts in `enemy.c`); for things that are not entities,
+  `kek_level_light_room(e, &level, room)` before the draw and the old
+  `e->light` back after (pickups and pyramids in `game.c`). A level with no
+  bake keeps the light set in `enter`.
+- Only four shading levels exist with the default palette: gradients are
+  dither between them, smooth from a distance, a fine pattern close up.
+  Warm materials go grey-blue in the dark rows until the game has a palette
+  with ramps of its own.
 
 Things to know when editing `level.c`:
 - Brushes that only touch leave no gap; brushes that stop short do, and
@@ -338,8 +366,11 @@ as it moves, with the room it was in as the hint, and draw after the level:
 ```c
 /* update: */ ents[i].room = kek_level_locate(&level, ents[i].transform.position, ents[i].room);
 /* render: */ kek_level_draw(e, &level);
-              kek_entity_draw_seen(e, ents, 4, level.seen, level.rooms_count);
+              kek_entity_draw_level(e, ents, 4, &level); /* seen rooms, each in its light */
 ```
+
+`kek_entity_draw_seen(e, ents, 4, level.seen, level.rooms_count)` is the
+same without the rooms' light.
 
 An entity in no room (`KEK_ENTITY_NO_ROOM`, what `kek_entity_init` gives)
 is always drawn. Things that are not entities can check `level.seen[room]`
@@ -364,6 +395,8 @@ to draw a held model.
   each platform implements, SDL and DOS alike, so do not wire them to SDL in
   `platform/` on your own.
 - **Skyboxes.** Clear to a colour and use fog.
+- **Dynamic light.** Baked light does not move: a muzzle flash or an
+  explosion cannot light the walls yet.
 
 ## Rules
 

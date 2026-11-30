@@ -1,7 +1,7 @@
 # Backlog
 
 What is missing, why it matters and in what order to do it. Tiers are priorities,
-not schedules: Tier 3 is the current focus, everything below it is ordered by what
+not schedules: Tier 4 is the current focus, everything below it is ordered by what
 unblocks what. Items marked `needs a decision` are waiting on a call, not on work.
 Finished items move to [Done](#done) at the bottom, one line each plus the commit
 that did it — the reasoning lives in the commit message rather than twice here.
@@ -18,6 +18,9 @@ These shape several items below, so they are recorded once here.
 | Tests | Unity (ThrowTheSwitch), C99, fetched like SDL3 and Dear ImGui, driven by CTest. The harness has to build for foreign targets too, which rules out anything needing `fork` or a prebuilt library |
 | Frame comparison | No golden images shared across toolchains: geometry is float and libm stays (Tier 3), whose accuracy is not specified, and x87 and SSE builds already differ. Within one build, frame CRCs — the bench's checksums, the headless runners' — catch a change that was meant to be invisible |
 | Level format | `.klf`, magic `KLVL`, by analogy with `.kmf`/`KMDL` and `.kif`/`KIMG` |
+| Level visibility | Rooms and hand-placed portals, walked at run time with a narrowing screen rectangle, as Tomb Raider did. Rooms are brushes plus a volume of boxes and need not be convex: the depth buffer sorts inside one. No PVS, no level compiler (Tier 4) |
+| Level light | Baked per vertex when the map is built, by a library function a level tool calls, point lights traced against the level's boxes; `.klf` stores the shade bytes and each side's cut. Brush sides cut on a world-aligned grid, not adaptively, for fear of T-junction cracks. Models take their room's light. No lightmaps (Tier 4) |
+| Sky | A cube, drawn after the world into pixels with empty depth, so it costs only the sky that shows. Not a panorama: it cannot pitch (Tier 4) |
 | Audio | Own format, most likely sound banks |
 | 2D coordinates | Screen pixels. `kek_2d_triangle` overflows `int` past ~46,000 px on both axes and stays that way: no screen-space caller gets near it. Noted in [kek_2d.h](kek/include/kek_2d.h) |
 | Library boundary | The library is the product: `kek/` and nothing that needs an OS. Platform layers and asset providers over stdio belong to consumers — the demo has its own, and a game copies them rather than linking against them |
@@ -27,7 +30,7 @@ These shape several items below, so they are recorded once here.
 
 ## Tier 0 — Foundation
 
-Nothing open. Tier 3 is next.
+Nothing open. Tier 4 is next.
 
 ## Tier 1 — The engine as a library
 
@@ -302,40 +305,94 @@ separates them, at ~8 seconds a frame in float, and it is not a target (see Sett
   These isolated call costs did not predict a visible improvement in the real workload. Keep future
   math changes out of scope unless they show an end-to-end gain on the Pentium demo scene.
 
-## Tier 4 — Levels (`.klf`)
+## Tier 4 — Levels
 
-There is no world as a concept. Scenes are compiled-in C structs, `DEMO_init_scene()`
-([demo_scene_loader.c](demo/demo_scene_loader.c)) is a switch with one case, `DEMO_SCENETAG_MENU` and
-`DEMO_SCENETAG_SETTINGS` are declared in [demo_tag.h](demo/include/demo_tag.h) and never implemented, and
-rendering is a single hardcoded `kek_3d_draw_model` call. The nearest thing to a world is
-`kek_entity.h`, an array the game owns of models at transforms playing clips; a `.klf` instance table
-would fill one. All frames of a loaded model stay in the application's arena, shared by its
-instances; an evicting model cache only if real level assets need one.
+The engine has no level. A level is C in the template's [level.c](template/src/level.c): rooms of
+brushes, each built into two models (`kek_brush.h`) and collided with as the same boxes
+(`kek_collide.h`), every room drawn every frame whether it can be seen or not, all of it lit by one
+sun. Each game would write that again. The engine gets a level of its own: rooms, portals, solids,
+light and sky, and `.klf` is that structure on disk. The items are in order; each unblocks the next.
+Things in the level are entities (`kek_entity.h`), arrays the game owns; frames of a loaded model
+stay in the arena, shared by its instances, and an evicting model cache comes only if real levels
+need one.
 
-- The `.klf` format, magic `KLVL`: header, model table (paths), instance table (transform plus model
-  index), camera spawn, and the light: per-vertex shade for level geometry, a light per zone, fog. Same
-  discipline as KMF — fixed-size records, bounds-checked, no allocation. Level geometry is brushes
-  now (`kek_brush.h`): rooms of solid boxes, built into models with two bytes an axis
-  (`KEK_MODEL_WIDE_VERTS`) and collided with as the same boxes. The template's
-  [level.c](template/src/level.c) is a level in C; `.klf` would carry those brush lists per room, the
-  instances and the spawn, so the format can start as little more than that.
+- **Rooms and portals.** What a frame costs today is the whole level, not what is seen: the bench's
+  300-triangle room with a second one hidden behind its far wall is 4.4 ms slower on the Pentium 100
+  (Tier 2), for nothing on screen.
+  - *`kek_level` in the engine*: rooms, portals, solids and spawn, drawn and walked by the engine.
+    Its limits on rooms and portals become part of the API; that is the price of every game not
+    writing the same thing, and of `.klf` and the editor having one structure to target.
+  - *A room* is its brushes, built into models as now, and a volume of one or more boxes that says
+    what is inside it; an L-shaped room is two. Rooms need not be convex: inside one the depth buffer
+    sorts. Descent's convex cells exist to draw without a depth buffer, which kek has.
+  - *A portal* is an axis-aligned rectangle on the boundary between two rooms, a doorway, authored by
+    hand with the level: brushes are axis-aligned, so the rectangle is what a doorway already is.
+    Building the level checks that each portal lies on both rooms' volumes. A portal can be closed,
+    and a closed one stops visibility: a shut door hides what is behind it for nothing, as in Doom.
+    The door itself is the game's, an entity and a box it moves.
+  - *Visibility at run time*, no PVS and no level compiler: from the camera's room through each
+    portal whose projection falls inside the current screen rectangle, narrowing the rectangle at
+    every step, as Descent, Build and Tomb Raider did. A portal costs its four corners' projection, a
+    room not drawn saves all of its faces.
+  - *Which room the camera is in* is tracked through the portals it crosses; the volumes are the
+    fallback when it is lost (a spawn, a teleport) and how an entity's room is found. Entities carry a
+    room, and the entity pass skips those in rooms not seen this frame.
+  - *Nothing hides anything inside a room*: a pillar in a hall does not stop the room behind it from
+    being drawn. Rooms the size of Tomb Raider's, which used rooms and portals for this, do not need
+    more. Open landscapes were a different renderer in their day (heightmaps, voxels) and are not in
+    scope.
+  - *Collision* stays a linear pass over the boxes until a level outgrows it; then the current room
+    and its neighbours.
+  - The template's level moves onto it, and the bench gets a scene of rooms one behind another.
+- **Writing files.** `KEK_AssetProvider` only reads. It gets an optional `open_write` and the stream a
+  `write`; the library still does no I/O, the platform does. The in-memory provider learns to write
+  too, so tests can round-trip a file. Wanted by the `.klf` writer (the editor, a level exporter) and by
+  a game's saves. In the browser that is Emscripten's IDBFS, which is the platform layer's business.
+- **`.klf`**, magic `KLVL`: `kek_level` on disk, once its structure has settled, so the format is not
+  written twice. Rooms with their brush lists and volumes, portals, instances (a model from a table of
+  paths, a transform, a room), the spawn, the lights, and the baked light: each brush side's cut and
+  a shade byte per vertex. Same discipline as KMF: fixed-size records, bounds-checked, no allocation.
   Specified in [docs/formats.md](docs/formats.md), which has a stub section waiting for it.
+  `kek_file_level_load()` and a writer, tested through the in-memory provider as a round trip; an
+  exporter in `scripts/` or the editor after that.
 - **Lighting a level.** The light from `424f69e` is one sun plus ambient, which suits models and
   outdoor scenes, not rooms. Indoors:
-  - *The world gets light baked per vertex.* The exporter traces point lights and shadows offline and
-    writes one shade byte per vertex into `.klf`. At run time that is the `KEK_3D_ProjectedVertex.shade`
-    channel fog already interpolates, with the base taken from the vertex instead of from Lambert. Any
-    number of lights and shadows cost nothing at run time. The price is a byte per vertex, and large
-    walls have to be split for the gradients to show, as on the PS1.
-  - *Models take the light of their zone.* A zone or room in `.klf` carries a direction and ambient,
-    and the entity pass calls `kek_3d_set_light` before each model from the zone it stands in. Quake lit
-    alias models from the lightmap under them, to the same end.
+  - *The world gets light baked per vertex, when the map is built.* Point lights are traced against
+    the level's own boxes with `kek_ray_aabbs`, shadows included, into a shade byte per vertex, and
+    `.klf` stores the bytes: loading costs nothing on the 486, and the bake can afford what a load
+    could not (more rays, soft shadows, bounced light). The bake is a library function, pure C with no
+    I/O, so the geometry is cut and lit by one piece of code, not a second copy in Python: a level
+    tool or the editor calls it and writes `.klf`, and until `.klf` exists a level written in C calls
+    it at load. At run time the bytes are the `KEK_3D_ProjectedVertex.shade` channel fog already
+    interpolates, with the base taken from the vertex instead of from Lambert, behind a model flag.
+    Any number of lights and shadows cost nothing at run time.
+  - *Brush sides are cut on a grid* for the gradients to show, as on the PS1: lines at fixed world
+    coordinates, a metre or two apart, so neighbouring faces share them. A side lit evenly, the same
+    shade at every corner and no shadow across it, is not cut. Not adaptive subdivision: where a
+    large cell meets small ones, the small ones' corners lie on the large one's edge, and with
+    integer edges in the rasteriser those T-junctions crack into pixel gaps; stitching them is more
+    code than the rest of the cutting. Brushes of different sizes meet that way already, and the
+    world-aligned grid keeps such seams few; if cracks show, they get one fix for all of them.
+    `.klf` stores the grid chosen for each side, not only the bytes: whether a side is lit evenly is
+    a float result, x87 and SSE builds disagree (Settled decisions), and a DOS build that cut a side
+    the desktop baker left whole would have more vertices than bytes. The loader reads the cut; it
+    does not decide it again.
+    Cutting multiplies a room's triangles several times, which is why visibility comes first.
+  - *Models take the light of their room.* A room carries a direction and ambient, and the entity
+    pass calls `kek_3d_set_light` before each model from the room it stands in. Quake lit alias
+    models from the lightmap under them, to the same end.
   - *Dynamic light later*: muzzle flashes and explosions as extra shade for vertices within a radius.
   - *No lightmaps.* They need a surface cache, a unique UV unwrap and a level compiler, and four shading
     levels in 256 colours would throw away most of their resolution. Light brighter than the base
     colour is a separate question: overbright rows in the shading table, as Quake's colormap had.
-- `kek_file_level_load()`, tested through the in-memory provider from Tier 0.
-- An exporter in `scripts/`, from a level source or from the editor.
+- **Sky: a cube, drawn last.** Today the frame is cleared to a colour and fog fades into it. Six
+  textures round the camera, drawn after the world and only into pixels whose depth is still empty.
+  Drawn first, it would cost a full textured screen, 28.8 ms on the Pentium 100 (the bench's textured
+  quad), before the walls covered most of it; drawn last it costs the sky that shows, and nothing in a
+  room without windows. That takes a span loop that tests for empty depth, a variant of its own rather
+  than a flag on the existing ones. Not Doom's panorama, though it is a blit: it scrolls with yaw but
+  cannot pitch, and with mouse-look reaching nearly straight up its edge shows and its proportions are
+  wrong near the zenith. Later, a room's ceiling can be sky, as in Quake.
 
 ## Tier 5 — Editor
 
@@ -365,6 +422,9 @@ mirror, the animated grunt with its club, debug palette bars and camera coordina
 
 - **Cleanup once entities exist**: the dead `if (!e->assets)` at
   [demo_scene_entry.c#L69](demo/demo_scene_entry.c#L69) and the commented-out multi-model draw.
+  `DEMO_init_scene()` ([demo_scene_loader.c](demo/demo_scene_loader.c)) is a switch with one case;
+  `DEMO_SCENETAG_MENU` and `DEMO_SCENETAG_SETTINGS` in [demo_tag.h](demo/include/demo_tag.h) were
+  never implemented. Implement them or delete them.
 - **Camera and scene in one function.** `DEMO_EntryScene_update` still moves the camera and runs the
   scene together. The template's player is split out (`05e875b`); the demo's free camera could be
   the same, if the demo is kept as more than a rendering showcase.
@@ -388,10 +448,6 @@ mirror, the animated grunt with its club, debug palette bars and camera coordina
   `KEK_KeyboardState`, fed by each platform the way keys are: SDL3 on the desktop, the INT 33h mouse
   driver and the game port on DOS. The headless runners get options to script them, as `--hold`
   scripts keys. Mouse-look in the template waits for this.
-- **Skyboxes** — order not decided. Today the frame is cleared to a colour and fog fades into it.
-  The cheap 320×200 answer is Doom's: a panorama scrolled by yaw and shifted by pitch, blitted before
-  the 3D with no depth. A real cube of six textures, drawn first around the camera, costs twelve
-  large perspective triangles a frame but turns and tilts correctly.
 - **A game's own palette, as a workflow.** The engine takes any palette (`kek_set_palette`) and
   derives its shading table from it, but the converters (`bmp_to_kif.py`, `obj_to_kmf.py`) and the
   `kek-models` skill assume VGA's default, which has no ramps for skin or warm materials: the

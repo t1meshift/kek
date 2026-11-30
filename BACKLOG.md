@@ -19,7 +19,7 @@ These shape several items below, so they are recorded once here.
 | Frame comparison | No golden images shared across toolchains: geometry is float and libm stays (Tier 3), whose accuracy is not specified, and x87 and SSE builds already differ. Within one build, frame CRCs — the bench's checksums, the headless runners' — catch a change that was meant to be invisible |
 | Level format | `.klf`, magic `KLVL`, by analogy with `.kmf`/`KMDL` and `.kif`/`KIMG` |
 | Level visibility | Rooms and hand-placed portals, walked at run time with a narrowing screen rectangle, as Tomb Raider did. Rooms are brushes plus a volume of boxes and need not be convex: the depth buffer sorts inside one. No PVS, no level compiler (Tier 4) |
-| Level light | Baked per vertex when the map is built, by a library function a level tool calls, point lights traced against the level's boxes; `.klf` stores the shade bytes and each side's cut. Brush sides cut on a world-aligned grid, not adaptively, for fear of T-junction cracks. Models take their room's light. No lightmaps (Tier 4) |
+| Level light | Baked per vertex when the map is built, by a library function a level tool calls (`kek_level_bake_light`), point lights traced against the level's boxes with soft shadows, no bounce; `.klf` stores the shade bytes and each side's cut, which the loader never decides again. Brush sides cut on a world-aligned grid (2 units), not adaptively, for fear of T-junction cracks; a side lit evenly stays whole. Models take their room's light: a direction, an ambient and a brightness the bake works out per room. No lightmaps |
 | Sky | A cube, drawn after the world into pixels with empty depth, so it costs only the sky that shows. Not a panorama: it cannot pitch (Tier 4) |
 | Audio | Own format, most likely sound banks |
 | 2D coordinates | Screen pixels. `kek_2d_triangle` overflows `int` past ~46,000 px on both axes and stays that way: no screen-space caller gets near it. Noted in [kek_2d.h](kek/include/kek_2d.h) |
@@ -309,43 +309,11 @@ separates them, at ~8 seconds a frame in float, and it is not a target (see Sett
 
 The engine has a level of rooms, portals and solids (`kek_level.h`), drawn as far as the camera can
 see through the portals, stored as `.klf` (`kek_file_level.h`) with the instances placed in it, and
-all of it lit by one sun. Light and sky come next; baked light goes into `.klf` as sections of its
-own, which the loader of today skips. The items are in order; each unblocks the next.
+lit by point lights baked per vertex, models by their room's light. The sky comes next.
 Things in the level are entities (`kek_entity.h`), arrays the game owns; frames of a loaded model
 stay in the arena, shared by its instances, and an evicting model cache comes only if real levels
 need one.
 
-- **Lighting a level.** The light from `424f69e` is one sun plus ambient, which suits models and
-  outdoor scenes, not rooms. Indoors:
-  - *The world gets light baked per vertex, when the map is built.* Point lights are traced against
-    the level's own boxes with `kek_ray_aabbs`, shadows included, into a shade byte per vertex, and
-    `.klf` stores the bytes: loading costs nothing on the 486, and the bake can afford what a load
-    could not (more rays, soft shadows, bounced light). The bake is a library function, pure C with no
-    I/O, so the geometry is cut and lit by one piece of code, not a second copy in Python: a level
-    tool, the editor or an exporter like the template's calls it and writes `.klf` with
-    `kek_file_level_write`, the cuts and the bytes as new sections, and the lights too. At run time the bytes are the `KEK_3D_ProjectedVertex.shade` channel fog already
-    interpolates, with the base taken from the vertex instead of from Lambert, behind a model flag.
-    Any number of lights and shadows cost nothing at run time.
-  - *Brush sides are cut on a grid* for the gradients to show, as on the PS1: lines at fixed world
-    coordinates, a metre or two apart, so neighbouring faces share them. A side lit evenly, the same
-    shade at every corner and no shadow across it, is not cut. Not adaptive subdivision: where a
-    large cell meets small ones, the small ones' corners lie on the large one's edge, and with
-    integer edges in the rasteriser those T-junctions crack into pixel gaps. Brushes of different
-    sizes met that way and cracked; `kek_brush_model_joined` now cuts every side at the corners
-    that lie on its edges and fans it from there, so the grid cut is grid points put on the
-    sides' edges before that same step, and needs no stitching of its own.
-    `.klf` stores the grid chosen for each side, not only the bytes: whether a side is lit evenly is
-    a float result, x87 and SSE builds disagree (Settled decisions), and a DOS build that cut a side
-    the desktop baker left whole would have more vertices than bytes. The loader reads the cut; it
-    does not decide it again.
-    Cutting multiplies a room's triangles several times, which is why visibility comes first.
-  - *Models take the light of their room.* A room carries a direction and ambient, and the entity
-    pass calls `kek_3d_set_light` before each model from the room it stands in. Quake lit alias
-    models from the lightmap under them, to the same end.
-  - *Dynamic light later*: muzzle flashes and explosions as extra shade for vertices within a radius.
-  - *No lightmaps.* They need a surface cache, a unique UV unwrap and a level compiler, and four shading
-    levels in 256 colours would throw away most of their resolution. Light brighter than the base
-    colour is a separate question: overbright rows in the shading table, as Quake's colormap had.
 - **Sky: a cube, drawn last.** Today the frame is cleared to a colour and fog fades into it. Six
   textures round the camera, drawn after the world and only into pixels whose depth is still empty.
   Drawn first, it would cost a full textured screen, 28.8 ms on the Pentium 100 (the bench's textured
@@ -400,6 +368,22 @@ mirror, the animated grunt with its club, debug palette bars and camera coordina
   work, but not triangle or row setup. Compare it with lower-resolution rendering, including
   reconstruction cost and artifacts on moving edges at 320×200, before considering it for the engine.
 
+- **Dynamic light.** Baked level light (Tier 4, Done) does not move: muzzle flashes and explosions
+  want extra shade for the vertices within a radius, added to the baked bytes for a frame. The cut
+  is already where light varies, so a flash near a lit wall has vertices to land on; on a side the
+  bake left whole it would show as a corner-to-corner gradient. No lightmaps: they need a surface
+  cache, a unique UV unwrap and a level compiler, and four shading levels in 256 colours would throw
+  away most of their resolution.
+- **Light brighter than the base colour.** Baked light saturates at the colour as it is (byte 255);
+  overbright rows in the shading table, as Quake's colormap had, would let a light wash a wall
+  brighter than its texture. Goes with a game's own palette, below.
+- **Pixels through concave corners.** Found by the lit crack sweep in `test_level` (`kek_level`
+  rooms in a row, cameras near the floor): the unlit row leaks 149 background pixels from 17 of
+  300 cameras, single pixels and short runs along the lines where walls stand on the floor and
+  against each other. Not T-junctions (`test_light` checks those directly) but the rasteriser
+  rounding each triangle's corners on its own where two faces meet at an inside corner with
+  nothing drawn behind. The lit row, with three to four times the triangles, leaks 19 from 4. Not
+  seen in the template's shots; worth a look at the edge rule before levels get dark corners.
 - **No audio at all**; `SDL_AUDIO` is explicitly disabled in the web build
   ([CMakeLists.txt](CMakeLists.txt)). Own format by analogy with KMF/KIF, most likely sound banks — a set
   of short samples in one file behind a shared table, to save space. Portable from the start: the
@@ -538,6 +522,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | Every room drawn every frame | A room hidden behind a wall cost all its faces: the bench's hidden room was 4.4 ms on the Pentium 100. `kek_level.h`: rooms of brush models and volumes, hand-placed portals checked against both volumes, closed flags, visibility walked at run time through a narrowing screen rectangle, the camera tracked through the portals it crosses, entities with a room and `kek_entity_draw_seen`. The template's level, grunts and pickups on it; the bench's rooms in a row, up against a wall, 99.4 → 28.3 ms on the Pentium 100 | `f7e9ae1` |
 | Assets could only be read | Nothing could write a level or a save. `open_write` on the provider, `write` and `flush` on the stream, null where a provider or stream does not write; the in-memory provider writes into buffers the caller owns, the SDL layer's file provider through stdio | `621c5b0` |
 | No level on disk | A level was C built at start-up, and what was placed in it was constants in the game. `.klf`: a header, a directory of tagged sections of fixed-size records (strings, texture and model paths, rooms, brushes, portals, spawn, instances), unknown sections skipped and larger records read for what is known; `kek_file_level_load` and `kek_file_level_write`, the writer the library's own rather than Python. The template's `level.c` is an exporter the build runs, and the game makes grunts, pickups and its pyramid from the instances by class | `5229e6c`, `3142c92` |
+| Levels lit by one sun | Rooms had no falloff and no shadows. Point lights baked per vertex by `kek_level_bake_light`, soft shadows traced against the brushes; sides cut on a 2-unit world grid only where the light varies, the cut stored in `.klf` (`LITE`, `BAKE`, `CUTS`, `SHAD`, `RLIT`) with the bytes; `KEK_MODEL_VERTEX_SHADE` at run time; models in their room's light (`kek_entity_draw_level`). The bench's lit row: 1776 → 5588 triangles, 68 → 118 ms on the Pentium 100, 225 → 395 on the 486. The template's level lit by three lights | `50da318`, `ee2f4df` |
 
 ### Tier 7
 

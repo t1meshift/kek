@@ -271,12 +271,14 @@ In it:
   fully) and a radius it fades to nothing over, linearly; keep it in the
   air, a quarter clear of every brush. `GAME_AMBIENT` is what no light
   reaches (0 = the palette's darkest shade, not black). Shadows are soft and
-  as fine as the grid: a vertex every `KEK_LEVEL_GRID` (2) units on every
+  as fine as the grid: a vertex every `KEK_LEVEL_GRID` (4) units on every
   side the light varies across, none added where it does not, so a pillar's
-  shadow shows as a dark patch a couple of units across, not a sharp edge.
-  The bake picks the cuts and the file stores them; the game never decides
-  them again. More light means more triangles: the template's level goes
-  from about 420 to about 1650.
+  shadow shows as a dark patch a few units across, not a sharp edge. A
+  level that wants it finer sets `lighting.grid` in the exporter (2 halves
+  the patch and nearly doubles the triangles again). The bake picks the cuts
+  and the file stores them; the game never decides them again. More light
+  means more triangles: the template's level goes from about 420 to about
+  900.
 - **Models in a room take its light**: the bake works out a direction,
   brightness and ambient for each room from its lights, and
   `kek_entity_draw_level(e, ents, n, &level)` draws each entity in its

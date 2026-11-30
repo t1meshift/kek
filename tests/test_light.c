@@ -99,6 +99,9 @@ static void scene(void) {
     lighting.lights = &light;
     lighting.lights_count = 1;
     lighting.ambient = AMBIENT;
+    /* The points the tests look at are on a 2-unit grid, whatever the
+       default step is. */
+    lighting.grid = 2.f;
 }
 
 static void out_buffers(KEK_LevelBaked* out, uint8_t* c, uint8_t* s, uint32_t s_room, KEK_LevelRoomLight* r) {
@@ -213,6 +216,15 @@ static void test_the_bake_is_the_same_twice(void) {
     TEST_ASSERT_EQUAL_MEMORY(cuts, cuts2, sizeof(cuts));
     TEST_ASSERT_EQUAL_MEMORY(shades, shades2, baked.shades_count);
     TEST_ASSERT_EQUAL_MEMORY(room_lights, rooms2, sizeof(rooms2));
+    TEST_ASSERT_EQUAL_FLOAT(2.f, baked.grid);
+}
+
+/* With no step of its own, a level is cut on the default grid. */
+static void test_a_level_without_a_grid_takes_the_default(void) {
+    scene();
+    lighting.grid = 0.f;
+    out_buffers(&baked, cuts, shades, sizeof(shades), room_lights);
+    TEST_ASSERT_EQUAL_INT(KEK_LEVEL_OK, kek_level_bake_light(&desc, &lighting, &baked, 0));
     TEST_ASSERT_EQUAL_FLOAT(KEK_LEVEL_GRID, baked.grid);
 }
 
@@ -660,6 +672,7 @@ int main(void) {
     RUN_TEST(test_the_shadow_is_soft_at_its_edge);
     RUN_TEST(test_a_side_lit_evenly_is_not_cut);
     RUN_TEST(test_the_bake_is_the_same_twice);
+    RUN_TEST(test_a_level_without_a_grid_takes_the_default);
     RUN_TEST(test_counts_match_and_the_models_carry_the_bytes);
     RUN_TEST(test_the_cut_adds_triangles_only_where_it_cuts);
     RUN_TEST(test_cut_and_uncut_sides_meet_without_a_t);

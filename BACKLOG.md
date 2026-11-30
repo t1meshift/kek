@@ -19,7 +19,7 @@ These shape several items below, so they are recorded once here.
 | Frame comparison | No golden images shared across toolchains: geometry is float and libm stays (Tier 3), whose accuracy is not specified, and x87 and SSE builds already differ. Within one build, frame CRCs — the bench's checksums, the headless runners' — catch a change that was meant to be invisible |
 | Level format | `.klf`, magic `KLVL`, by analogy with `.kmf`/`KMDL` and `.kif`/`KIMG` |
 | Level visibility | Rooms and hand-placed portals, walked at run time with a narrowing screen rectangle, as Tomb Raider did. Rooms are brushes plus a volume of boxes and need not be convex: the depth buffer sorts inside one. No PVS, no level compiler (Tier 4) |
-| Level light | Baked per vertex when the map is built, by a library function a level tool calls (`kek_level_bake_light`), point lights traced against the level's boxes with soft shadows, no bounce; `.klf` stores the shade bytes and each side's cut, which the loader never decides again. Brush sides cut on a world-aligned grid (2 units), not adaptively, for fear of T-junction cracks; a side lit evenly stays whole. Models take their room's light: a direction, an ambient and a brightness the bake works out per room. No lightmaps |
+| Level light | Baked per vertex when the map is built, by a library function a level tool calls (`kek_level_bake_light`), point lights traced against the level's boxes with soft shadows, no bounce; `.klf` stores the shade bytes and each side's cut, which the loader never decides again. Brush sides cut on a world-aligned grid (4 units by default; 2 tripled the triangles), not adaptively, for fear of T-junction cracks; a side lit evenly stays whole. Models take their room's light: a direction, an ambient and a brightness the bake works out per room. No lightmaps |
 | Sky | A cube, drawn after the world into pixels with empty depth, so it costs only the sky that shows. Not a panorama: it cannot pitch (Tier 4) |
 | Audio | Own format, most likely sound banks |
 | 2D coordinates | Screen pixels. `kek_2d_triangle` overflows `int` past ~46,000 px on both axes and stays that way: no screen-space caller gets near it. Noted in [kek_2d.h](kek/include/kek_2d.h) |
@@ -367,6 +367,16 @@ mirror, the animated grunt with its club, debug palette bars and camera coordina
   is an optional experiment for distant, pixel-heavy surfaces: it could skip half their pixel
   work, but not triangle or row setup. Compare it with lower-resolution rendering, including
   reconstruction cost and artifacts on moving edges at 320×200, before considering it for the engine.
+- **The shaded span loop under baked light.** `kek_3d_texels_shaded` clamps every pixel's shade and
+  works out its dither level with a divide, a modulo and a compare. Baked light keeps a span's shade
+  inside the table end to end, so the clamp can go and the level is `(shade + bias[x & 3]) >> 4`
+  over the fixed part, which picks the same rows. Tried: same pixels everywhere, on the emulated
+  Pentium 100 the shaded quad 44.3 → 37.8 ms, the lit wall 51.9 → 45.5, the lit row 117.3 → 113.4.
+  But the unlit textured scenes, which never reach the loop, came out 2–6% slower in every
+  arrangement tried (inline, `noinline`, the loop moved to the end of the file), so it was not
+  taken. It wants the same-executable A/B that settled the one-pixel affine span (Tier 2): both
+  loops in one binary behind a switch, to tell the loop's gain from where the rest of the code
+  falls.
 
 - **Dynamic light.** Baked level light (Tier 4, Done) does not move: muzzle flashes and explosions
   want extra shade for the vertices within a radius, added to the baked bytes for a frame. The cut

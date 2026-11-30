@@ -155,14 +155,16 @@ typedef struct KEK_LevelPortalDesc {
    each entity. */
 
 #define KEK_LEVEL_LIGHTS_MAX 256u
-/* The cut's step, in world units, 2 metres when a unit is a metre: rooms of
-   the template's size (12 x 12) get six cells a side, about 70 triangles a
-   floor; at 1 it is four times that, past the few hundred a frame can draw
-   on the Pentium. Light that changes faster than a cell is lost, but with
-   four shading levels a light of radius 8 or so steps once every two or
-   three units anyway. A multiple of 0.25, so every grid point lands exactly
-   on the same spot in every model. */
-#define KEK_LEVEL_GRID 2.f
+/* The cut's step, in world units, 4 metres when a unit is a metre: rooms of
+   the template's size (12 x 12) get three cells a side. At 2 the bench's
+   lit rooms had 5,588 triangles against 1,776 unlit and drew at 1.75 times
+   the unlit frame on the emulated Pentium 100; at 4 they have 3,268, and
+   the template's rooms look the same, the pools of light and the shadows
+   of the pillars where they were, a little coarser at their edges. Light
+   that changes faster than a cell is lost; a level that wants it finer sets
+   KEK_LevelLighting.grid. A multiple of 0.25, so every grid point lands
+   exactly on the same spot in every model. */
+#define KEK_LEVEL_GRID 4.f
 /* How far apart, in brightness out of 255, a side's points may be and the
    side still count as lit evenly: under a twelfth of a shading level, which
    the dither cannot show. */

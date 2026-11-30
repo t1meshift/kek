@@ -542,6 +542,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | Empty-handed grunt | `blender_to_kmf.py` exports `tag_<name>` empties; `tag_hand_r` on the grunt and a 48-triangle club on it in the demo; `game_model_view --attach` | `7ac0352` |
 | No enemy in the template | Two grunts through the entity pass in `src/enemy.c`: patrol, chase, swing (`hit` lands the blow, `step` kicks up dust), die to F | `71446ad` |
 | Every room drawn every frame | A room hidden behind a wall cost all its faces: the bench's hidden room was 4.4 ms on the Pentium 100. `kek_level.h`: rooms of brush models and volumes, hand-placed portals checked against both volumes, closed flags, visibility walked at run time through a narrowing screen rectangle, the camera tracked through the portals it crosses, entities with a room and `kek_entity_draw_seen`. The template's level, grunts and pickups on it; the bench's rooms in a row, up against a wall, 99.4 → 28.3 ms on the Pentium 100 | `f7e9ae1` |
+| Assets could only be read | Nothing could write a level or a save. `open_write` on the provider, `write` and `flush` on the stream, null where a provider or stream does not write; the in-memory provider writes into buffers the caller owns, the SDL layer's file provider through stdio | `621c5b0` |
 
 ### Tier 7
 

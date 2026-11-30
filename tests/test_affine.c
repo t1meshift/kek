@@ -1,5 +1,7 @@
 /* The affine path for small textured triangles against the perspective path
-   a wide one takes. The two are told apart by width alone, so the tests draw
+   a wide one takes. The two are told apart by width, and by how far the depth
+   changes across the triangle against its size on screen
+   (KEK_3D_AFFINE_ERROR_PX), so the tests draw
    the same surface twice, as one wide triangle and as a small one inside it,
    and hold the small one to what the wide one painted. The texture, as the
    perspective span steps it, is a fraction of a texel from the plane the
@@ -143,8 +145,10 @@ static void snapshot(uint8_t* out) {
 }
 
 /* Where each of two crossing surfaces wins: a triangle that runs from depth 2
-   at its top to 10 at its bottom against a flat one at 5, so the slanted one
-   is nearer along its top rows only. Each is drawn alone first to see whose
+   at its top to 2.2 at its bottom against a flat one at 2.1, so the slanted
+   one is nearer along its top rows only; 1/z crosses at row 14. The slant is
+   within KEK_3D_AFFINE_ERROR_PX, or the triangle would take the
+   perspective path this is not about. Each is drawn alone first to see whose
    pixels are whose. */
 void test_a_slanted_small_triangle_crosses_a_flat_one_at_the_right_row(void) {
     static uint8_t slanted[KEK_TEST_WIDTH * KEK_TEST_HEIGHT];
@@ -156,10 +160,10 @@ void test_a_slanted_small_triangle_crosses_a_flat_one_at_the_right_row(void) {
 
     s[0] = vertex(8, 8, 2.f, 1.f, 0.f);
     s[1] = vertex(20, 8, 2.f, 1.f, 0.f);
-    s[2] = vertex(8, 20, 10.f, 1.f, 0.f);
-    f[0] = vertex(6, 6, 5.f, 3.f, 0.f);
-    f[1] = vertex(30, 6, 5.f, 3.f, 0.f);
-    f[2] = vertex(6, 30, 5.f, 3.f, 0.f);
+    s[2] = vertex(8, 20, 2.2f, 1.f, 0.f);
+    f[0] = vertex(6, 6, 2.1f, 3.f, 0.f);
+    f[1] = vertex(30, 6, 2.1f, 3.f, 0.f);
+    f[2] = vertex(6, 30, 2.1f, 3.f, 0.f);
     kek_3d_triangle_textured(&e, s, texture);
     snapshot(slanted);
     kek_test_frame_clear(&e);

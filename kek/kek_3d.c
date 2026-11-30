@@ -1167,9 +1167,26 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
    was perspective-correct every 16 pixels, the trade Quake made for its
    models. The demo's cat, on the emulated Pentium, is 16% faster at 48 and
    its frames differ from the perspective ones by a handful of pixels. Wider
-   triangles keep the perspective path. 0 turns it off. */
+   triangles keep the perspective path. 0 turns it off.
+
+   Width alone is not what makes affine safe: the error grows with how much
+   the depth changes across the triangle, and a model's small triangles
+   change little. A level's tall pillar seen from beside it is narrow on
+   screen and spans several times its nearest depth from top to bottom, and
+   drawn affine its bricks bent. Along an edge whose far end is r times as
+   far as its near one, affine puts the texture up to about (r - 1) / 4 of
+   the edge's length on screen from where it belongs, so a triangle is affine
+   only while that, over its width and height, is within
+   KEK_3D_AFFINE_ERROR_PX pixels. What is seen is pixels: a bound on texels
+   instead (r - 1 times the texels spanned, within one) was stricter than it
+   needed to be where the texture is minified, and on the emulated Pentium
+   100 cost the cat 4.6% and the 2,700-triangle room 5%; a bound on r alone,
+   1.15, the cat close up 6% and that room 10%. */
 #ifndef KEK_3D_AFFINE_WIDTH
 #define KEK_3D_AFFINE_WIDTH 48
+#endif
+#ifndef KEK_3D_AFFINE_ERROR_PX
+#define KEK_3D_AFFINE_ERROR_PX 1.f
 #endif
 #ifndef KEK_3D_AFFINE_FAST_ROW
 #define KEK_3D_AFFINE_FAST_ROW 1
@@ -1226,7 +1243,8 @@ static int kek_3d_texels_within_(const KEK_3D_ProjectedVertex v[3], const KEK_te
 }
 
 static int kek_3d_affine_small_(const KEK_3D_ProjectedVertex v[3]) {
-    int lo = v[0].screen.x, hi = lo, i;
+    int x_lo = v[0].screen.x, x_hi = x_lo, y_lo = v[0].screen.y, y_hi = y_lo, i;
+    float near_inv_z = v[0].inv_z, far_inv_z = v[0].inv_z;
 
     if (KEK_3D_AFFINE_WIDTH <= 0) {
         return 0;
@@ -1235,10 +1253,20 @@ static int kek_3d_affine_small_(const KEK_3D_ProjectedVertex v[3]) {
         if (!(v[i].inv_z >= KEK_EPSILON)) {
             return 0;
         }
-        lo = KEK_MIN(lo, v[i].screen.x);
-        hi = KEK_MAX(hi, v[i].screen.x);
+        x_lo = KEK_MIN(x_lo, v[i].screen.x);
+        x_hi = KEK_MAX(x_hi, v[i].screen.x);
+        y_lo = KEK_MIN(y_lo, v[i].screen.y);
+        y_hi = KEK_MAX(y_hi, v[i].screen.y);
+        near_inv_z = KEK_MAX(near_inv_z, v[i].inv_z);
+        far_inv_z = KEK_MIN(far_inv_z, v[i].inv_z);
     }
-    return hi - lo <= KEK_3D_AFFINE_WIDTH;
+    if (x_hi - x_lo > KEK_3D_AFFINE_WIDTH) {
+        return 0;
+    }
+    /* (r - 1) / 4 of the larger side within the error, r = near / far in 1/z,
+       multiplied out so as not to divide. */
+    return (near_inv_z - far_inv_z) * (float)KEK_MAX(x_hi - x_lo, y_hi - y_lo)
+           <= 4.f * KEK_3D_AFFINE_ERROR_PX * far_inv_z;
 }
 
 /* The step from one span end to the next, both modulo 2^32, as

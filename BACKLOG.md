@@ -418,6 +418,16 @@ mirror, the animated grunt with its club, debug palette bars and camera coordina
   `KEK_KeyboardState`, fed by each platform the way keys are: SDL3 on the desktop, the INT 33h mouse
   driver and the game port on DOS. The headless runners get options to script them, as `--hold`
   scripts keys. Mouse-look in the template waits for this.
+- **No sprites in the world.** The 2D blits (`kek_2d.h`) draw in screen pixels and neither test nor
+  write depth: a HUD, not a puff of dust behind a pillar. Every effect is a model today, and the
+  template's `step` dust is a grey box. Wanted: a picture at a point in the world, scaled by distance,
+  hidden by what is in front of it, fogged and shaded, as Doom drew its things. A sprite faces the
+  camera, so the whole of it is at one depth: no perspective divide and no triangle setup, a scaled
+  blit with a depth test and the transparent index, one fog and shade row for all of it. Cheaper than
+  two textured triangles, far cheaper than a model, which is what dust, blood, sparks, muzzle
+  flashes, explosions, smoke, pickups and foliage want. Frames from an atlas; Doom's eight angles only
+  if a game asks for them. A sprite belongs to a room, as an entity does, and is skipped when its room
+  is not seen. Needs nothing from the level items, so it can come at any time.
 - **A game's own palette, as a workflow.** The engine takes any palette (`kek_set_palette`) and
   derives its shading table from it, but the converters (`bmp_to_kif.py`, `obj_to_kmf.py`) and the
   `kek-models` skill assume VGA's default, which has no ramps for skin or warm materials: the

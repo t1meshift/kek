@@ -308,19 +308,13 @@ separates them, at ~8 seconds a frame in float, and it is not a target (see Sett
 ## Tier 4 — Levels
 
 The engine has a level of rooms, portals and solids (`kek_level.h`), drawn as far as the camera can
-see through the portals, but written in C, as the template's [level.c](template/src/level.c) is, and
-all of it lit by one sun. Light and sky come next, and `.klf` is that structure on disk. The items are in order; each unblocks the next.
+see through the portals, stored as `.klf` (`kek_file_level.h`) with the instances placed in it, and
+all of it lit by one sun. Light and sky come next; baked light goes into `.klf` as sections of its
+own, which the loader of today skips. The items are in order; each unblocks the next.
 Things in the level are entities (`kek_entity.h`), arrays the game owns; frames of a loaded model
 stay in the arena, shared by its instances, and an evicting model cache comes only if real levels
 need one.
 
-- **`.klf`**, magic `KLVL`: `kek_level` on disk, once its structure has settled, so the format is not
-  written twice. Rooms with their brush lists and volumes, portals, instances (a model from a table of
-  paths, a transform, a room), the spawn, the lights, and the baked light: each brush side's cut and
-  a shade byte per vertex. Same discipline as KMF: fixed-size records, bounds-checked, no allocation.
-  Specified in [docs/formats.md](docs/formats.md), which has a stub section waiting for it.
-  `kek_file_level_load()` and a writer, tested through the in-memory provider as a round trip; an
-  exporter in `scripts/` or the editor after that.
 - **Lighting a level.** The light from `424f69e` is one sun plus ambient, which suits models and
   outdoor scenes, not rooms. Indoors:
   - *The world gets light baked per vertex, when the map is built.* Point lights are traced against
@@ -328,8 +322,8 @@ need one.
     `.klf` stores the bytes: loading costs nothing on the 486, and the bake can afford what a load
     could not (more rays, soft shadows, bounced light). The bake is a library function, pure C with no
     I/O, so the geometry is cut and lit by one piece of code, not a second copy in Python: a level
-    tool or the editor calls it and writes `.klf`, and until `.klf` exists a level written in C calls
-    it at load. At run time the bytes are the `KEK_3D_ProjectedVertex.shade` channel fog already
+    tool, the editor or an exporter like the template's calls it and writes `.klf` with
+    `kek_file_level_write`, the cuts and the bytes as new sections, and the lights too. At run time the bytes are the `KEK_3D_ProjectedVertex.shade` channel fog already
     interpolates, with the base taken from the vertex instead of from Lambert, behind a model flag.
     Any number of lights and shadows cost nothing at run time.
   - *Brush sides are cut on a grid* for the gradients to show, as on the PS1: lines at fixed world
@@ -543,6 +537,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | No enemy in the template | Two grunts through the entity pass in `src/enemy.c`: patrol, chase, swing (`hit` lands the blow, `step` kicks up dust), die to F | `71446ad` |
 | Every room drawn every frame | A room hidden behind a wall cost all its faces: the bench's hidden room was 4.4 ms on the Pentium 100. `kek_level.h`: rooms of brush models and volumes, hand-placed portals checked against both volumes, closed flags, visibility walked at run time through a narrowing screen rectangle, the camera tracked through the portals it crosses, entities with a room and `kek_entity_draw_seen`. The template's level, grunts and pickups on it; the bench's rooms in a row, up against a wall, 99.4 → 28.3 ms on the Pentium 100 | `f7e9ae1` |
 | Assets could only be read | Nothing could write a level or a save. `open_write` on the provider, `write` and `flush` on the stream, null where a provider or stream does not write; the in-memory provider writes into buffers the caller owns, the SDL layer's file provider through stdio | `621c5b0` |
+| No level on disk | A level was C built at start-up, and what was placed in it was constants in the game. `.klf`: a header, a directory of tagged sections of fixed-size records (strings, texture and model paths, rooms, brushes, portals, spawn, instances), unknown sections skipped and larger records read for what is known; `kek_file_level_load` and `kek_file_level_write`, the writer the library's own rather than Python. The template's `level.c` is an exporter the build runs, and the game makes grunts, pickups and its pyramid from the instances by class | `5229e6c`, `3142c92` |
 
 ### Tier 7
 

@@ -307,43 +307,13 @@ separates them, at ~8 seconds a frame in float, and it is not a target (see Sett
 
 ## Tier 4 — Levels
 
-The engine has no level. A level is C in the template's [level.c](template/src/level.c): rooms of
-brushes, each built into two models (`kek_brush.h`) and collided with as the same boxes
-(`kek_collide.h`), every room drawn every frame whether it can be seen or not, all of it lit by one
-sun. Each game would write that again. The engine gets a level of its own: rooms, portals, solids,
-light and sky, and `.klf` is that structure on disk. The items are in order; each unblocks the next.
+The engine has a level of rooms, portals and solids (`kek_level.h`), drawn as far as the camera can
+see through the portals, but written in C, as the template's [level.c](template/src/level.c) is, and
+all of it lit by one sun. Light and sky come next, and `.klf` is that structure on disk. The items are in order; each unblocks the next.
 Things in the level are entities (`kek_entity.h`), arrays the game owns; frames of a loaded model
 stay in the arena, shared by its instances, and an evicting model cache comes only if real levels
 need one.
 
-- **Rooms and portals.** What a frame costs today is the whole level, not what is seen: the bench's
-  300-triangle room with a second one hidden behind its far wall is 4.4 ms slower on the Pentium 100
-  (Tier 2), for nothing on screen.
-  - *`kek_level` in the engine*: rooms, portals, solids and spawn, drawn and walked by the engine.
-    Its limits on rooms and portals become part of the API; that is the price of every game not
-    writing the same thing, and of `.klf` and the editor having one structure to target.
-  - *A room* is its brushes, built into models as now, and a volume of one or more boxes that says
-    what is inside it; an L-shaped room is two. Rooms need not be convex: inside one the depth buffer
-    sorts. Descent's convex cells exist to draw without a depth buffer, which kek has.
-  - *A portal* is an axis-aligned rectangle on the boundary between two rooms, a doorway, authored by
-    hand with the level: brushes are axis-aligned, so the rectangle is what a doorway already is.
-    Building the level checks that each portal lies on both rooms' volumes. A portal can be closed,
-    and a closed one stops visibility: a shut door hides what is behind it for nothing, as in Doom.
-    The door itself is the game's, an entity and a box it moves.
-  - *Visibility at run time*, no PVS and no level compiler: from the camera's room through each
-    portal whose projection falls inside the current screen rectangle, narrowing the rectangle at
-    every step, as Descent, Build and Tomb Raider did. A portal costs its four corners' projection, a
-    room not drawn saves all of its faces.
-  - *Which room the camera is in* is tracked through the portals it crosses; the volumes are the
-    fallback when it is lost (a spawn, a teleport) and how an entity's room is found. Entities carry a
-    room, and the entity pass skips those in rooms not seen this frame.
-  - *Nothing hides anything inside a room*: a pillar in a hall does not stop the room behind it from
-    being drawn. Rooms the size of Tomb Raider's, which used rooms and portals for this, do not need
-    more. Open landscapes were a different renderer in their day (heightmaps, voxels) and are not in
-    scope.
-  - *Collision* stays a linear pass over the boxes until a level outgrows it; then the current room
-    and its neighbours.
-  - The template's level moves onto it, and the bench gets a scene of rooms one behind another.
 - **Writing files.** `KEK_AssetProvider` only reads. It gets an optional `open_write` and the stream a
   `write`; the library still does no I/O, the platform does. The in-memory provider learns to write
   too, so tests can round-trip a file. Wanted by the `.klf` writer (the editor, a level exporter) and by
@@ -560,6 +530,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | Nothing to hold, no entities | An animated model could not hold anything and every game would write its own step-and-draw loop. Tags (up to 8, a position and a rotation matrix a frame) in `KEK_model` and KMF version 2, `kek_anim_tag`; `kek_entity.h`, the entity pass over an array the game owns: model, transform, clip, two models on tags, events with whose they are | `c596530` |
 | Empty-handed grunt | `blender_to_kmf.py` exports `tag_<name>` empties; `tag_hand_r` on the grunt and a 48-triangle club on it in the demo; `game_model_view --attach` | `7ac0352` |
 | No enemy in the template | Two grunts through the entity pass in `src/enemy.c`: patrol, chase, swing (`hit` lands the blow, `step` kicks up dust), die to F | `71446ad` |
+| Every room drawn every frame | A room hidden behind a wall cost all its faces: the bench's hidden room was 4.4 ms on the Pentium 100. `kek_level.h`: rooms of brush models and volumes, hand-placed portals checked against both volumes, closed flags, visibility walked at run time through a narrowing screen rectangle, the camera tracked through the portals it crosses, entities with a room and `kek_entity_draw_seen`. The template's level, grunts and pickups on it; the bench's rooms in a row, up against a wall, 99.4 → 28.3 ms on the Pentium 100 | `f7e9ae1` |
 
 ### Tier 7
 

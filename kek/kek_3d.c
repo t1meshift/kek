@@ -785,6 +785,26 @@ static KEK_3D_RASTER_ALIGN_ void kek_3d_triangle_bounded_(KEK_engine* engine, KE
 #endif
 KEK_STATIC_ASSERT_DECL(kek_3d_span_in_the_reciprocal_table, KEK_3D_SPAN >= 1 && KEK_3D_SPAN <= 64);
 
+/* A span is that long only where the depth changes little along it. Over n
+   pixels in which 1/z changes by dw a pixel, affine puts the texture up to
+   about |dw| * n^2 / (4 * the lesser 1/z) pixels from where it belongs: the
+   (r - 1) / 4 of KEK_3D_AFFINE_ERROR_PX, for a span. A wall seen edge-on from
+   close by changes depth that fast, and at 32 pixels its mortar lines bent
+   into curves tens of pixels deep; at 8 they still bent. So a span is as
+   long as keeps that within KEK_3D_SPAN_ERROR_PX, up to KEK_3D_SPAN: the
+   longest such, looked up, since halving until within took a third more
+   spans for the same bound on the bench's textured quad. A triangle whose
+   spans are all within it at full length, which is every one not close up
+   and edge-on, is drawn as before and pays a compare.
+   Two pixels, not the affine triangles' one: on the emulated Pentium 100 a
+   bound of 1 cost the bench's textured quad 20% and the 300-triangle room
+   5.7%, a bound of 2 cost them 9% and 1.9%, and the template's near walls
+   came out straight under both. The estimate is the small-r form, which
+   overstates what a long span on a steep wall bends. */
+#ifndef KEK_3D_SPAN_ERROR_PX
+#define KEK_3D_SPAN_ERROR_PX 2.f
+#endif
+
 typedef struct KEK_3D_Textured_ {
     KEK_3D_Common_ c;
     KEK_3D_Plane_ u_over_z, v_over_z;
@@ -805,6 +825,11 @@ typedef struct KEK_3D_Textured_ {
     int64_t u_most, v_most;
     /* How far 1/z, u/z and v/z move across a full span. */
     float span_inv_z, span_u_over_z, span_v_over_z;
+    /* Whether some span may bend past KEK_3D_SPAN_ERROR_PX at full length,
+       and if so 4 * KEK_3D_SPAN_ERROR_PX / |d(1/z)/dx|, which times the
+       lesser 1/z is the square of the longest span that does not. */
+    int span_varies;
+    float span_reach;
     /* When u and v at the triangle's vertices are all within 4,096 texels and
        rows, so that they are within what 32 bits hold everywhere the spans
        reach: a span's ends are then converted and stepped in 32 bits, v in
@@ -1048,6 +1073,49 @@ static uint32_t kek_3d_texels_fog(uint16_t* db, uint8_t* fb, int x, int end,
     return z;
 }
 
+/* What a span of n pixels asks of reach * 1/z at its start: n^2 where 1/z
+   grows along the row, so that the lesser is the start's, and n^2 + 4 *
+   error * n where it falls, the end's 1/z being the start's less n * |dw|.
+   Looked up rather than solved: sqrtf is a libm call on DJGPP, 280 cycles on
+   the emulated Pentium, and once a span it made the textured quad 20%
+   slower than this table does. */
+#define KEK_3D_SPAN_ASK_(n, c) ((float)(n) * ((float)(n) + (c)))
+#define KEK_3D_SPAN_ASK_4_(n, c) \
+    KEK_3D_SPAN_ASK_(n, c), KEK_3D_SPAN_ASK_((n) + 1, c), KEK_3D_SPAN_ASK_((n) + 2, c), KEK_3D_SPAN_ASK_((n) + 3, c)
+#define KEK_3D_SPAN_ASK_16_(n, c) \
+    KEK_3D_SPAN_ASK_4_(n, c), KEK_3D_SPAN_ASK_4_((n) + 4, c), KEK_3D_SPAN_ASK_4_((n) + 8, c), \
+    KEK_3D_SPAN_ASK_4_((n) + 12, c)
+#define KEK_3D_SPAN_ASK_65_(c) \
+    KEK_3D_SPAN_ASK_(0, c), KEK_3D_SPAN_ASK_16_(1, c), KEK_3D_SPAN_ASK_16_(17, c), KEK_3D_SPAN_ASK_16_(33, c), \
+    KEK_3D_SPAN_ASK_16_(49, c)
+static const float KEK_3D_SPAN_ASK[2][65] = {
+    {KEK_3D_SPAN_ASK_65_(0.f)},
+    {KEK_3D_SPAN_ASK_65_(4.f * KEK_3D_SPAN_ERROR_PX)}
+};
+
+/* The pixels the next span may take from where 1/z is inv_z, between 1 and
+   KEK_3D_SPAN: the longest whose ask is within reach * inv_z, found in five
+   compares. A NaN is within nothing and takes one pixel. */
+static int kek_3d_span_length_(const KEK_3D_Textured_* t, float inv_z) {
+    const float* ask = KEK_3D_SPAN_ASK[t->c.inv_z.dx < 0.f];
+    float q = t->span_reach * inv_z;
+    int lo = 1, hi = KEK_3D_SPAN;
+
+    if (ask[KEK_3D_SPAN] <= q) {
+        return KEK_3D_SPAN;
+    }
+    /* ask[lo] is within q or lo is 1; ask[hi] is not. */
+    while (hi - lo > 1) {
+        int mid = (lo + hi) / 2;
+        if (ask[mid] <= q) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
 static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y, int first, int last) {
     const KEK_3D_Textured_* t = (const KEK_3D_Textured_*)context;
     const uint8_t* pixels = t->texture->data;
@@ -1081,6 +1149,7 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
     }
     while (x <= last) {
         int count = last - x + 1;
+        int span = t->span_varies ? kek_3d_span_length_(t, p.inv_z) : KEK_3D_SPAN;
         int steps, end;
         float u_end, v_end;
         int64_t tu_first, tv_first;
@@ -1088,11 +1157,18 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
 
         /* A full span ends on the first pixel of the next, which is where
            that one starts; the last ends on the row's last pixel. */
-        if (count > KEK_3D_SPAN) {
-            count = steps = KEK_3D_SPAN;
-            p.inv_z += t->span_inv_z;
-            p.u_over_z += t->span_u_over_z;
-            p.v_over_z += t->span_v_over_z;
+        if (count > span) {
+            count = steps = span;
+            if (span == KEK_3D_SPAN) {
+                p.inv_z += t->span_inv_z;
+                p.u_over_z += t->span_u_over_z;
+                p.v_over_z += t->span_v_over_z;
+            } else {
+                float advance = (float)span;
+                p.inv_z += t->c.inv_z.dx * advance;
+                p.u_over_z += t->u_over_z.dx * advance;
+                p.v_over_z += t->v_over_z.dx * advance;
+            }
         } else {
             float advance;
             steps = count - 1;
@@ -1518,6 +1594,14 @@ static KEK_3D_RASTER_ALIGN_ void kek_3d_triangle_textured_bounded_(KEK_engine* e
     t.span_inv_z = t.c.inv_z.dx * (float)KEK_3D_SPAN;
     t.span_u_over_z = t.u_over_z.dx * (float)KEK_3D_SPAN;
     t.span_v_over_z = t.v_over_z.dx * (float)KEK_3D_SPAN;
+    /* No 1/z anywhere in the triangle is below its vertices' least, so a
+       full span within the bound there is within it everywhere. Written so
+       that a NaN varies: kek_3d_span_length_ gives it some length still. */
+    t.span_varies = !(fabsf(t.c.inv_z.dx) * (float)(KEK_3D_SPAN * KEK_3D_SPAN)
+                      <= 4.f * KEK_3D_SPAN_ERROR_PX
+                         * KEK_MIN(KEK_MIN(vertices[0].inv_z, vertices[1].inv_z), vertices[2].inv_z));
+    t.span_reach = t.span_varies && fabsf(t.c.inv_z.dx) > 0.f
+        ? 4.f * KEK_3D_SPAN_ERROR_PX / fabsf(t.c.inv_z.dx) : FLT_MAX;
     t.fast32 = t.masked && KEK_3D_PERSPECTIVE_FAST32 && kek_3d_texels_within_(vertices, texture, KEK_3D_PERSPECTIVE_TEXELS);
     t.width = (uint32_t)texture->width;
     t.v_rows = (float)texture->height;

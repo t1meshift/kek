@@ -124,11 +124,87 @@ void test_the_perspective_span_beyond_the_32_bit_range_draws_and_stays_in_the_fr
     kek_test_frame_assert_guards();
 }
 
+/* A wall seen edge-on from close by, as the template's doorway is from inside
+   it: 1/z falls fiftyfold along a row. Within a texel of the exact UV says
+   little here, where a pixel at the far end spans several texels and one at
+   the near end a sliver of one; what showed was the texture moved along the
+   row, its mortar bent into curves tens of pixels deep by 32-pixel spans. So
+   each pixel is held to the texture at the exact UV of some point on its row
+   within a pixel and a half: KEK_3D_SPAN_ERROR_PX, 2, is an estimate that
+   overstates what the spans bend here, and the test is of curves, not of
+   the last pixel. */
+static int far_along_row(const KEK_3D_ProjectedVertex v[3], int* covered) {
+    const KEK_texture* texture = kek_texture_get(&e, kek_default_texture_handle(&e));
+    double area = edge(&v[0], &v[1], v[2].screen.x, v[2].screen.y);
+    int px, py, far = 0;
+
+    *covered = 0;
+    for (py = 0; py < (int)KEK_TEST_HEIGHT; ++py) {
+        for (px = 0; px < (int)KEK_TEST_WIDTH; ++px) {
+            uint8_t got = kek_test_frame_pixel(&e, px, py);
+            int k, near = 0;
+
+            if (got == 0) {
+                continue;
+            }
+            for (k = -6; k <= 6 && !near; ++k) {
+                /* The edge functions are linear, so at a fraction of a pixel
+                   they are the pixel's plus that much of their x step. */
+                double x = (double)px + (double)k * 0.25;
+                double w0 = (edge(&v[1], &v[2], px, py)
+                             - (double)(v[2].screen.y - v[1].screen.y) * (x - px)) / area;
+                double w1 = (edge(&v[2], &v[0], px, py)
+                             - (double)(v[0].screen.y - v[2].screen.y) * (x - px)) / area;
+                double w2 = 1. - w0 - w1;
+                double inv_z = w0 * v[0].inv_z + w1 * v[1].inv_z + w2 * v[2].inv_z;
+                double u = (w0 * v[0].u_over_z + w1 * v[1].u_over_z + w2 * v[2].u_over_z) / inv_z;
+                double w = (w0 * v[0].v_over_z + w1 * v[1].v_over_z + w2 * v[2].v_over_z) / inv_z;
+                near = kek_texture_sample(&e, texture, (float)u, (float)w) == got;
+            }
+            ++*covered;
+            far += !near;
+        }
+    }
+    return far;
+}
+
+static KEK_3D_ProjectedVertex edge_on_vertex(int x, int y, float depth, float u, float v) {
+    KEK_3D_ProjectedVertex p;
+    p.screen.x = x;
+    p.screen.y = y;
+    p.depth = depth;
+    p.inv_z = 1.f / depth;
+    p.u_over_z = u * p.inv_z;
+    p.v_over_z = v * p.inv_z;
+    p.shade = 0.f;
+    p.fog = 0.f;
+    return p;
+}
+
+void test_an_edge_on_wall_close_by_keeps_its_texture_in_place_along_a_row(void) {
+    KEK_3D_ProjectedVertex v[3];
+    int covered, far;
+
+    kek_texture_set_warp_mode(&e, KEK_TEXTURE_WARP_REPEAT);
+    /* Near at the left edge, fifty times as far at the right; v runs down
+       the wall, so its lines cross every row at a slant, as mortar does. */
+    v[0] = edge_on_vertex(0, 0, 0.06f, 0.f, 0.f);
+    v[1] = edge_on_vertex(319, 90, 3.f, 6.f, 1.5f);
+    v[2] = edge_on_vertex(0, 199, 0.06f, 0.f, 3.f);
+    kek_3d_triangle_textured(&e, v, kek_texture_get(&e, kek_default_texture_handle(&e)));
+    far = far_along_row(v, &covered);
+    TEST_ASSERT_GREATER_THAN_INT(10000, covered);
+    /* None here; 32-pixel spans had 236 of some 32,000. */
+    TEST_ASSERT_LESS_OR_EQUAL_INT(covered / 1000, far);
+    kek_test_frame_assert_guards();
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_perspective_span_matches_the_exact_uv_under_clamp);
     RUN_TEST(test_the_perspective_span_matches_the_exact_uv_under_repeat);
     RUN_TEST(test_the_perspective_span_matches_the_exact_uv_repeating_many_times);
     RUN_TEST(test_the_perspective_span_beyond_the_32_bit_range_draws_and_stays_in_the_frame);
+    RUN_TEST(test_an_edge_on_wall_close_by_keeps_its_texture_in_place_along_a_row);
     return UNITY_END();
 }

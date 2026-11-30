@@ -110,37 +110,69 @@ void kek_entity_draw(KEK_engine* e, const KEK_Entity* entities, uint16_t count) 
     kek_entity_draw_seen(e, entities, count, 0, 0);
 }
 
+/* The entity on its clip's frame and what hangs on its tags. */
+static void kek_entity_draw_one_(KEK_engine* e, const KEK_Entity* ent) {
+    KEK_model* m = kek_model_get(e, ent->model);
+    uint16_t frame;
+
+    if (!m) {
+        return;
+    }
+    frame = kek_anim_frame(m, &ent->anim);
+    kek_3d_draw_model_frame(e, m, frame, ent->transform);
+    for (int a = 0; a < KEK_ENTITY_ATTACHMENTS; ++a) {
+        KEK_Transform3D at;
+        KEK_model* held;
+
+        if (ent->attached[a].model == KEK_MODEL_HANDLE_INVALID) {
+            continue;
+        }
+        held = kek_model_get(e, ent->attached[a].model);
+        if (held && kek_anim_tag_at(m, frame, ent->attached[a].tag, ent->transform, &at)) {
+            kek_3d_draw_model(e, held, at);
+        }
+    }
+}
+
+static int kek_entity_skipped_(const KEK_Entity* ent, const uint8_t* seen, uint16_t rooms) {
+    return ent->model == KEK_MODEL_HANDLE_INVALID || (ent->flags & KEK_ENTITY_HIDDEN) != 0
+        || (seen && ent->room < rooms && !seen[ent->room]);
+}
+
 void kek_entity_draw_seen(KEK_engine* e, const KEK_Entity* entities, uint16_t count, const uint8_t* seen,
                           uint16_t rooms) {
     if (!entities) {
         return;
     }
     for (uint16_t i = 0; i < count; ++i) {
-        const KEK_Entity* ent = &entities[i];
-        KEK_model* m;
-        uint16_t frame;
-
-        if (ent->model == KEK_MODEL_HANDLE_INVALID || (ent->flags & KEK_ENTITY_HIDDEN) != 0
-            || (seen && ent->room < rooms && !seen[ent->room])) {
-            continue;
-        }
-        m = kek_model_get(e, ent->model);
-        if (!m) {
-            continue;
-        }
-        frame = kek_anim_frame(m, &ent->anim);
-        kek_3d_draw_model_frame(e, m, frame, ent->transform);
-        for (int a = 0; a < KEK_ENTITY_ATTACHMENTS; ++a) {
-            KEK_Transform3D at;
-            KEK_model* held;
-
-            if (ent->attached[a].model == KEK_MODEL_HANDLE_INVALID) {
-                continue;
-            }
-            held = kek_model_get(e, ent->attached[a].model);
-            if (held && kek_anim_tag_at(m, frame, ent->attached[a].tag, ent->transform, &at)) {
-                kek_3d_draw_model(e, held, at);
-            }
+        if (!kek_entity_skipped_(&entities[i], seen, rooms)) {
+            kek_entity_draw_one_(e, &entities[i]);
         }
     }
+}
+
+void kek_entity_draw_level(KEK_engine* e, const KEK_Entity* entities, uint16_t count, const KEK_Level* level) {
+    KEK_light light;
+
+    if (!e || !entities) {
+        return;
+    }
+    if (!level) {
+        kek_entity_draw_seen(e, entities, count, 0, 0);
+        return;
+    }
+    /* Each entity sets the room's light or leaves the one it found; the one
+       the caller had comes back whichever. */
+    light = e->light;
+    for (uint16_t i = 0; i < count; ++i) {
+        const KEK_Entity* ent = &entities[i];
+        if (kek_entity_skipped_(ent, level->seen, level->rooms_count)) {
+            continue;
+        }
+        if (!kek_level_light_room(e, level, ent->room)) {
+            e->light = light;
+        }
+        kek_entity_draw_one_(e, ent);
+    }
+    e->light = light;
 }

@@ -1707,19 +1707,25 @@ void kek_3d_blit_vertex(KEK_engine* engine, KEK_3D_ProjectedVertex vertex, uint8
  * checked rather than assumed. */
 #define KEK_3D_CLIP_NEAR_MAX_VERTS 4
 
+/* With a shade at each corner, interpolated as the UVs are: baked level light
+   varies across a face. A face with one shade at all three corners comes out
+   with that shade exactly, since a + t * 0 is a. */
 static int kek_3d_clip_near(
-    KEK_FVec3 v[3], KEK_FVec2 uv[3], float near,
+    KEK_FVec3 v[3], KEK_FVec2 uv[3], const float shade[3], float near,
     KEK_FVec3 out_v[KEK_3D_CLIP_NEAR_MAX_VERTS],
-    KEK_FVec2 out_uv[KEK_3D_CLIP_NEAR_MAX_VERTS])
+    KEK_FVec2 out_uv[KEK_3D_CLIP_NEAR_MAX_VERTS],
+    float out_shade[KEK_3D_CLIP_NEAR_MAX_VERTS])
 {
     int n = 0;
     int i;
     for (i = 0; i < 3 && n < KEK_3D_CLIP_NEAR_MAX_VERTS; ++i) {
         KEK_FVec3 a = v[i], b = v[(i + 1) % 3];
         KEK_FVec2 ua = uv[i], ub = uv[(i + 1) % 3];
+        float sa = shade[i], sb = shade[(i + 1) % 3];
         int a_in = a.z > near, b_in = b.z > near;
         if (a_in) {
             out_v[n] = a;
+            out_shade[n] = sa;
             out_uv[n++] = ua;
         }
         if (a_in != b_in && n < KEK_3D_CLIP_NEAR_MAX_VERTS) {
@@ -1729,6 +1735,7 @@ static int kek_3d_clip_near(
             out_v[n].z  = near;
             out_uv[n].x = (float)((double)ua.x + t * ((double)ub.x - ua.x));
             out_uv[n].y = (float)((double)ua.y + t * ((double)ub.y - ua.y));
+            out_shade[n] = (float)((double)sa + t * ((double)sb - sa));
             ++n;
         }
     }
@@ -1738,6 +1745,11 @@ static int kek_3d_clip_near(
 void kek_3d_set_light(KEK_engine* engine, KEK_FVec3 direction, float ambient) {
     engine->light.direction = kek_normalize_fvec3_copy(direction);
     engine->light.ambient = ambient > 0.f ? (ambient < 1.f ? ambient : 1.f) : 0.f;
+}
+
+void kek_3d_set_light_brightness(KEK_engine* engine, float brightness) {
+    engine->light.brightness = brightness >= 0.f ? (brightness < 1.f ? brightness : 1.f)
+                                                 : (brightness < 0.f ? 0.f : 1.f);
 }
 
 void kek_3d_set_fog(KEK_engine* engine, float start, float end) {
@@ -1779,15 +1791,18 @@ static KEK_FVec3 kek_3d_face_normal(const KEK_FVec3 v[3]) {
 
 /* The face's own shade in levels, from its normal. Both vectors are in view
    space: the camera turns the light and the face alike, so this is the same
-   dot product as in the world. */
-static float kek_3d_face_shade(KEK_FVec3 normal, KEK_FVec3 light_view, float ambient) {
+   dot product as in the world. dim is (1 - brightness) in levels, added
+   rather than folded into the product so that at brightness 1 it is + 0 and
+   every shade comes out to the bit as it did before there was a brightness:
+   frame checksums of unlit scenes stay as they were. */
+static float kek_3d_face_shade(KEK_FVec3 normal, KEK_FVec3 light_view, float ambient, float dim) {
     float nx = normal.x, ny = normal.y, nz = normal.z;
     float len_sq = nx * nx + ny * ny + nz * nz;
     float lambert;
 
     /* A degenerate face has no side to light; the cull drops it anyway. */
     if (!(len_sq > 0.f)) {
-        return 0.f;
+        return dim;
     }
 
     lambert = -(nx * light_view.x + ny * light_view.y + nz * light_view.z) / sqrtf(len_sq);
@@ -1796,7 +1811,7 @@ static float kek_3d_face_shade(KEK_FVec3 normal, KEK_FVec3 light_view, float amb
     }
 
     /* 1 - (ambient + (1 - ambient) * lambert), in levels. */
-    return (1.f - ambient) * (1.f - lambert) * (float)(KEK_PALETTE_SHADING_LEVELS - 1);
+    return (1.f - ambient) * (1.f - lambert) * (float)(KEK_PALETTE_SHADING_LEVELS - 1) + dim;
 }
 
 /* Keep coverage unclamped at vertices. Perspective interpolation reconstructs
@@ -1890,7 +1905,7 @@ static void kek_3d_draw_triangle_(KEK_engine* e, KEK_3D_ProjectedVertex pv[3], c
 /* Rare path: a triangle clipped by five planes has at most eight corners.
    Keep intersections in double until projection, including UVs: narrowing
    between planes loses the visible sliver of a very large triangle. */
-typedef struct KEK_3D_ClipVertex_ { double x, y, z, u, v; } KEK_3D_ClipVertex_;
+typedef struct KEK_3D_ClipVertex_ { double x, y, z, u, v, s; } KEK_3D_ClipVertex_;
 
 static double kek_3d_clip_distance_(KEK_3D_ClipVertex_ v, int plane,
                                    const KEK_3D_Lens_* lens, float near) {
@@ -1905,14 +1920,14 @@ static double kek_3d_clip_distance_(KEK_3D_ClipVertex_ v, int plane,
 
 static void kek_3d_clip_sides_(KEK_engine* e, const KEK_3D_Lens_* lens, float near,
                                const KEK_FVec3 v[3], const KEK_FVec2 uv[3],
-                               float shade, const KEK_texture* texture, uint8_t color) {
+                               const float shade[3], const KEK_texture* texture, uint8_t color) {
     KEK_3D_ClipVertex_ buffers[2][8];
     KEK_3D_ClipVertex_* in = buffers[0];
     KEK_3D_ClipVertex_* out = buffers[1];
     KEK_3D_ProjectedVertex projected[8];
     int count = 3, plane, i;
     for (i = 0; i < 3; ++i) {
-        in[i] = (KEK_3D_ClipVertex_){v[i].x, v[i].y, v[i].z, uv[i].x, uv[i].y};
+        in[i] = (KEK_3D_ClipVertex_){v[i].x, v[i].y, v[i].z, uv[i].x, uv[i].y, shade[i]};
     }
     for (plane = 0; plane < 5 && count >= 3; ++plane) {
         int n = 0;
@@ -1928,7 +1943,8 @@ static void kek_3d_clip_sides_(KEK_engine* e, const KEK_3D_Lens_* lens, float ne
             if ((da < 0. && db > 0.) || (da > 0. && db < 0.)) {
                 double t = da / (da - db);
                 KEK_3D_ClipVertex_ c = {a.x + t * (b.x - a.x), a.y + t * (b.y - a.y),
-                    a.z + t * (b.z - a.z), a.u + t * (b.u - a.u), a.v + t * (b.v - a.v)};
+                    a.z + t * (b.z - a.z), a.u + t * (b.u - a.u), a.v + t * (b.v - a.v),
+                    a.s + t * (b.s - a.s)};
                 /* Snap the intersected component to the plane. */
                 switch (plane) {
                     case 0: c.z = near; break;
@@ -1954,7 +1970,7 @@ static void kek_3d_clip_sides_(KEK_engine* e, const KEK_3D_Lens_* lens, float ne
             {(int)x, (int)y}, (float)in[i].z, (float)inv_z,
             texture ? (float)(in[i].u * inv_z) : 0.f,
             texture ? (float)(in[i].v * inv_z) : 0.f,
-            shade, kek_3d_fog(&e->light, (float)in[i].z)};
+            (float)in[i].s, kek_3d_fog(&e->light, (float)in[i].z)};
     }
     for (i = 1; i + 1 < count; ++i) {
         KEK_3D_ProjectedVertex triangle[3] = {projected[0], projected[i], projected[i + 1]};
@@ -1989,6 +2005,10 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
     KEK_3D_Lens_ lens;
     const KEK_camera* camera;
     float near;
+    /* Baked shades, a byte a vertex, or the light and a shade a face. */
+    const uint8_t* vertex_shades;
+    const float shade_step = (float)(KEK_PALETTE_SHADING_LEVELS - 1) / 255.f;
+    float dim;
     uint32_t i;
     int row;
 
@@ -2009,6 +2029,8 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
     texture = kek_texture_get(e, mdl->texture);
     camera = &e->view_camera;
     near = camera->near_plane;
+    vertex_shades = mdl->shades;
+    dim = (1.f - e->light.brightness) * (float)(KEK_PALETTE_SHADING_LEVELS - 1);
 
     model_rot = kek_mat3_from_euler(transform.rotation);
     camera_rot = e->view_rotation;
@@ -2100,7 +2122,7 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
         KEK_FVec3 normal;
         KEK_3D_ProjectedVertex pv[3], clipped[KEK_3D_CLIP_NEAR_MAX_VERTS];
         const KEK_texture* face_texture;
-        float face_shade;
+        float shade[3], cshade[KEK_3D_CLIP_NEAR_MAX_VERTS];
         int cn, tri_count, t, k, projected_face;
 
         /* KEK_MODEL_UV_NONE is past every uvs_count, so a corner without a
@@ -2141,7 +2163,14 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
             : (double)normal.x * fv[0].x + (double)normal.y * fv[0].y + (double)normal.z * fv[0].z >= 0.) {
             continue;
         }
-        face_shade = kek_3d_face_shade(normal, light_view, e->light.ambient);
+        if (vertex_shades) {
+            shade[0] = (float)(255 - vertex_shades[face.a]) * shade_step;
+            shade[1] = (float)(255 - vertex_shades[face.b]) * shade_step;
+            shade[2] = (float)(255 - vertex_shades[face.c]) * shade_step;
+        } else {
+            shade[0] = kek_3d_face_shade(normal, light_view, e->light.ambient, dim);
+            shade[1] = shade[2] = shade[0];
+        }
         face_texture = face_is_textured ? texture : 0;
 
         if (face_is_textured) {
@@ -2161,7 +2190,7 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
                 pv[k].inv_z    = p->inv_z;
                 pv[k].u_over_z = face_is_textured ? fuv[k].x * p->inv_z : 0.f;
                 pv[k].v_over_z = face_is_textured ? fuv[k].y * p->inv_z : 0.f;
-                pv[k].shade    = face_shade;
+                pv[k].shade    = shade[k];
                 pv[k].fog      = p->fog;
             }
             if (face_texture) {
@@ -2175,12 +2204,12 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
         if ((fv[0].z > near && projected[face.a].inv_z == 0.f)
             || (fv[1].z > near && projected[face.b].inv_z == 0.f)
             || (fv[2].z > near && projected[face.c].inv_z == 0.f)) {
-            kek_3d_clip_sides_(e, &lens, near, fv, fuv, face_shade, face_texture, color);
+            kek_3d_clip_sides_(e, &lens, near, fv, fuv, shade, face_texture, color);
             continue;
         }
 
         /* Fix 3: clip triangle against near plane in view space */
-        cn = kek_3d_clip_near(fv, fuv, near, cv, cuv);
+        cn = kek_3d_clip_near(fv, fuv, shade, near, cv, cuv, cshade);
         if (cn < 3) continue;
 
         for (k = 0; k < cn; ++k) {
@@ -2188,11 +2217,11 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
             clipped[k].depth = cv[k].z;
             clipped[k].u_over_z = face_is_textured ? cuv[k].x * clipped[k].inv_z : 0.f;
             clipped[k].v_over_z = face_is_textured ? cuv[k].y * clipped[k].inv_z : 0.f;
-            clipped[k].shade = face_shade;
+            clipped[k].shade = cshade[k];
             clipped[k].fog = kek_3d_fog(&e->light, cv[k].z);
         }
         if (k != cn) {
-            kek_3d_clip_sides_(e, &lens, near, fv, fuv, face_shade, face_texture, color);
+            kek_3d_clip_sides_(e, &lens, near, fv, fuv, shade, face_texture, color);
             continue;
         }
 

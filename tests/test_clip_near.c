@@ -15,6 +15,7 @@
 
 static KEK_FVec3 out_v[KEK_3D_CLIP_NEAR_MAX_VERTS];
 static KEK_FVec2 out_uv[KEK_3D_CLIP_NEAR_MAX_VERTS];
+static float out_shade[KEK_3D_CLIP_NEAR_MAX_VERTS];
 
 void setUp(void) {
     int i;
@@ -45,15 +46,20 @@ static KEK_FVec2 v2(float x, float y) {
 static int clip(KEK_FVec3 a, KEK_FVec3 b, KEK_FVec3 c) {
     KEK_FVec3 v[3];
     KEK_FVec2 uv[3];
+    float shade[3];
     v[0] = a;
     v[1] = b;
     v[2] = c;
-    /* UV = (x, y) of the vertex, so wherever an output vertex lands its UV
-       can be checked against its own position. */
+    /* UV = (x, y) of the vertex and shade = x + y, so wherever an output
+       vertex lands its UV and shade can be checked against its own
+       position: baked light is interpolated as UVs are. */
     uv[0] = v2(a.x, a.y);
     uv[1] = v2(b.x, b.y);
     uv[2] = v2(c.x, c.y);
-    return kek_3d_clip_near(v, uv, NEAR_PLANE, out_v, out_uv);
+    for (int i = 0; i < 3; ++i) {
+        shade[i] = v[i].x + v[i].y;
+    }
+    return kek_3d_clip_near(v, uv, shade, NEAR_PLANE, out_v, out_uv, out_shade);
 }
 
 static void assert_vertex(float x, float y, float z, int i) {
@@ -62,6 +68,7 @@ static void assert_vertex(float x, float y, float z, int i) {
     TEST_ASSERT_FLOAT_WITHIN(EPS, z, out_v[i].z);
     TEST_ASSERT_FLOAT_WITHIN(EPS, x, out_uv[i].x);
     TEST_ASSERT_FLOAT_WITHIN(EPS, y, out_uv[i].y);
+    TEST_ASSERT_FLOAT_WITHIN(EPS, x + y, out_shade[i]);
 }
 
 void test_a_triangle_wholly_in_front_is_kept_as_it_is(void) {

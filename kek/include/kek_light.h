@@ -23,6 +23,11 @@ typedef struct KEK_light {
     /* 0..1, the brightness of a face turned away from the light. 1 lights
        everything fully, which is how lighting is switched off. */
     float ambient;
+    /* 0..1, the brightness of a face turned straight at the light, 1 by
+       default. Below 1 the whole model is darker, ambient side included by
+       the same amount: a model standing in a dim room (kek_level.h's room
+       light). On the same scale as ambient. */
+    float brightness;
     /* View-space depths over which lit pixels give way to fog_color.
        Off unless fog_end > fog_start. */
     float fog_start;

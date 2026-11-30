@@ -9,6 +9,8 @@ outside the engine gets to see this.
 #include <stdint.h>
 #include <string.h>
 #include "kek.h"
+#include "kek_brush.h"
+#include "kek_level.h"
 
 /*
 Unclipped fast paths. Every caller — kek_2d.c and kek_3d.c — has already
@@ -58,5 +60,54 @@ void kek_arena_temp_release(KEK_arena* a, size_t mark);
 int kek_pool_init(KEK_engine* e, uint16_t models, uint16_t textures);
 /* Every slot whose storage a release to mark takes goes stale. */
 void kek_pool_release(KEK_engine* e, KEK_ArenaMark mark);
+
+/* kek_brush.c. The sides of brushes as kek_brush_model_lit cuts them, walked
+   rather than built, so that the bake (kek_level.c), the level build's count
+   of shades and the .klf writer's see exactly the vertices the model will
+   have, in its order, from the one piece of code. Every callback may be
+   null. Face indices count every vertex the walk has passed to vertex, from
+   0. */
+typedef struct KEK_BrushSink {
+    void* context;
+    /* A side begins: the brush's index in its list and the side, 0..5 in the
+       order of the KEK_BRUSH_* bits. */
+    void (*side)(void* context, uint16_t brush, int side);
+    void (*vertex)(void* context, KEK_FVec3 position);
+    void (*face)(void* context, uint32_t a, uint32_t b, uint32_t c);
+} KEK_BrushSink;
+
+/* Every built side of brushes, cut where brushes->cuts says. 0 where
+   kek_brush_model_lit would refuse the geometry (too many corners on a side
+   or lines across it, grid not above 0). */
+int kek_brush_walk_lit(const KEK_BrushCutList* brushes, const KEK_BrushCutList* others, uint16_t others_count,
+                       float grid, const KEK_BrushSink* sink);
+/* One side, cut or not whatever the brush's cuts say, with only its own
+   brush's corners on its edges: what the bake decides a cut from. */
+int kek_brush_walk_lit_side(const KEK_Brush* brush, int side, int cut, float grid, const KEK_BrushSink* sink);
+
+/* kek_level.c. A room as the bake and the shade count need it, so that
+   kek_level_build's desc and the .klf writer's, whose groups name textures
+   differently, go through the same code. */
+typedef struct KEK_LevelBakeRoom {
+    KEK_BrushList groups[KEK_LEVEL_ROOM_MODELS];
+    const KEK_AABB* volume;
+    uint8_t volume_count;
+} KEK_LevelBakeRoom;
+typedef void (*KEK_LevelBakeRoomFn)(const void* desc, uint16_t room, KEK_LevelBakeRoom* out);
+/* The KEK_LevelBakeRoomFn of a KEK_LevelDesc. */
+void kek_level_room_of(const void* desc, uint16_t room, KEK_LevelBakeRoom* out);
+
+/* kek_level_bake_light over any desc. */
+KEK_LevelError kek_level_bake_rooms(const void* desc, uint16_t rooms_count, KEK_LevelBakeRoomFn room_of,
+                                    const KEK_LevelLighting* lighting, KEK_LevelBaked* out, uint16_t* out_index);
+/* Checks baked against the geometry: a cut a brush, a light a room, cuts
+   and room lights in range, and exactly as many shades as the cut models
+   have vertices. KEK_LEVEL_OK, or KEK_LEVEL_TOO_MANY past the limits or
+   KEK_LEVEL_BAD_LIGHT, with *out_index the room. lists has room for
+   KEK_LEVEL_ROOM_MODELS a room; group_shades, when not null, gets each
+   non-empty group's count in that order. */
+KEK_LevelError kek_level_check_baked(const void* desc, uint16_t rooms_count, KEK_LevelBakeRoomFn room_of,
+                                     const KEK_LevelBaked* baked, KEK_BrushCutList* lists, uint32_t* group_shades,
+                                     uint16_t* out_index);
 
 #endif // KEK_INTERNAL_H

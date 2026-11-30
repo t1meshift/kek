@@ -224,8 +224,8 @@ starts, how many records it has and how large each is. That is what lets the
 format grow without a version bump:
 
 - **A section the loader does not know is skipped**, wherever it is. Baked
-  light (each brush side's cut, a shade byte per vertex) will come as new
-  sections.
+  light came that way: five sections an older loader skips, loading the
+  level unlit ([below](#baked-light)).
 - **A record larger than the loader's is read for what it knows**, and the
   rest stepped over: a later version appends fields to the end of a record.
 - **A record smaller than the loader's is refused.** Version 1 is the first,
@@ -253,9 +253,10 @@ The version changes only for what an older reader would get wrong.
 | 12 | 4 | `record_size` | bytes a record |
 
 Every entry, known or not, has to lie inside the file. The writer writes the
-eight sections below in this order, empty ones too, each straight after the
-last; the loader takes them in any order and needs only `SPWN`. A section
-that is missing has no records.
+first eight sections below in this order, empty ones too, each straight
+after the last, then `LITE` when there are lights and the other four of
+baked light when there is a bake; the loader takes them in any order and
+needs only `SPWN`. A section that is missing has no records.
 
 | Tag | Record | Bytes | Limit | |
 | --- | --- | --- | --- | --- |
@@ -267,6 +268,11 @@ that is missing has no records.
 | `PORT` | portal | 32 | 256 (`KEK_LEVEL_PORTALS_MAX`) | |
 | `SPWN` | spawn | 16 | exactly 1 | |
 | `INST` | instance | 64 | the capacity the caller gives | |
+| `LITE` | light | 24 | 256 (`KEK_LEVEL_LIGHTS_MAX`) | what the bake was given; checked, not kept |
+| `BAKE` | bake | 12 | exactly 1 | present: the level is lit |
+| `CUTS` | a byte | 1 | 1024, one a brush | `record_size` must be exactly 1 |
+| `SHAD` | a byte | 1 | 1048576 (`KEK_FILE_LEVEL_SHADES_MAX`) | one a vertex; `record_size` exactly 1 |
+| `RLIT` | room light | 20 | 128, one a room | |
 
 `0xFFFF` in an index field means none.
 
@@ -319,6 +325,46 @@ at 24, either order), `closed` (at 28, 0 or 1), 3 bytes of 0.
 | 54 | 2 | `room` | into `ROOM`, or `0xFFFF` |
 | 56 | 8 | `params` | 2 × `int32`, the game's to interpret |
 
+### Baked light
+
+What [`kek_level_bake_light`](../kek/include/kek_level.h) made of the
+level's point lights: which brush sides it cut on the light grid, a
+brightness per vertex of the cut models, and a light per room for the
+models standing in it. `kek_level.h` has the light model; the file holds
+the result, so the loader never traces a ray. All of `BAKE`, `CUTS`,
+`SHAD` and `RLIT` or none of them: without `BAKE` the level loads unlit,
+as a file written before light did, and `CUTS`, `SHAD` or `RLIT` without
+it is refused. `LITE` may come alone, lights never baked.
+
+The cut is stored, not only the bytes, because whether a side is lit
+evenly enough to stay whole is a float decision that x87 and SSE builds
+need not agree on; the loader reads the cuts and builds exactly the
+vertices the baker shaded.
+
+**Light**, 24 bytes: `position` (3 floats, finite), `brightness` (float at
+12, at least 0), `radius` (float at 16, above 0), 4 bytes of 0.
+
+**Bake**, 12 bytes: `grid` (float, above 0: the step of the world-aligned
+grid the sides were cut on), `ambient` (float at 4, 0..1, what the bake was
+given), 4 bytes of 0.
+
+**Cuts**: a byte a brush, as many as `BRSH` has and in its order, the
+sides cut on the grid in `KEK_BRUSH_*` bits, at most 63.
+
+**Shades**: a byte a vertex, 255 the colour as it is and 0 the darkest row
+of the shading table, for every room's groups' models in room and group
+order (the order of `BRSH`), each model's vertices in the order
+`kek_brush_model_lit` makes them: brush by brush, its built sides in the
+order of the `KEK_BRUSH_*` bits, each side's own vertices (a cut side's
+lattice row by row along its first edge, then cell by cell the points of
+its edges and the middles its fans add; a whole side its polygon, then its
+middles). The count has to be exactly what the cuts make of the geometry.
+
+**Room light**, 20 bytes: `direction` (3 floats, finite: where the light
+travels, zero for none), `ambient` (float at 12, 0..1) and `brightness`
+(float at 16, 0..1), as `kek_3d_set_light` and
+`kek_3d_set_light_brightness` take them.
+
 ### What the loader refuses
 
 Beyond the magic, the version and more than 64 sections: a directory or any
@@ -331,7 +377,11 @@ whose group's brushes run past `BRSH` or past 1820, or names a texture past
 `TEXS`; a brush not finite, with `min` above `max` or `sides` above 63; a
 portal `closed` above 1; a spawn not finite; an instance whose class is empty
 or unterminated, whose model or room is past its table and not `0xFFFF`, or
-whose transform is not finite; and whatever `kek_level_build` refuses (a box
+whose transform is not finite; baked light that does not fit (half a bake,
+`BAKE` given twice, `CUTS` not one a brush or `RLIT` not one a room, a
+light, grid, ambient, cut or room light out of range, `SHAD` not exactly
+the vertices the cuts make — counted before anything is loaded); and
+whatever `kek_level_build` refuses (a box
 not finite or inside out, a repeat not above 0 with a texture, a portal off
 its rooms' volumes, the arena). Every refusal leaves the arena, the model
 table and the texture table as they were, and says what and where

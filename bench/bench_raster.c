@@ -48,8 +48,9 @@ uclock_t uclock(void);
 #define BENCH_SECONDS() ((double)clock() / (double)CLOCKS_PER_SEC)
 #endif
 
-/* Room for the cat, its 256x256 texture, and the staging to load them. */
-static unsigned char memory[KEK_MEMORY_SIZE(BENCH_W, BENCH_H) + (size_t)256u * 1024u];
+/* Room for the cat, its 256x256 texture, the staging to load them, and the
+   rooms in a row twice, lit and not. */
+static unsigned char memory[KEK_MEMORY_SIZE(BENCH_W, BENCH_H) + (size_t)512u * 1024u];
 static KEK_engine e;
 static KEK_model flat_cube;
 
@@ -358,9 +359,19 @@ static void scene_room_hidden(int frame) {
 #define ROW_LENGTH 8.f
 #define ROW_BRUSHES 18
 
-static KEK_Level row_level;
+static KEK_Level row_level, row_lit;
 static KEK_Brush row_brushes[ROW_ROOMS][ROW_BRUSHES];
 static int row_built;
+
+/* The same rows lit by a bake at load (kek_level.h): a light under each
+   room's ceiling, off to one side so its pillars throw shadows, and an
+   ambient that leaves the corners dark. What it costs a frame is the
+   triangles the cut adds and the shade the spans step, not the lights. */
+static KEK_LevelLight row_lights[ROW_ROOMS];
+static uint8_t row_cuts[ROW_ROOMS * ROW_BRUSHES];
+static uint8_t row_shades[65536];
+static KEK_LevelRoomLight row_room_lights[ROW_ROOMS];
+static KEK_LevelBaked row_baked;
 
 static KEK_AABB row_box(float x0, float y0, float z0, float x1, float y1, float z1) {
     KEK_AABB b;
@@ -387,7 +398,7 @@ static int row_wall(KEK_Brush* b, int n, float z0, float z1, float door) {
     return n;
 }
 
-static void build_row(KEK_TextureHandle texture) {
+static int build_row(KEK_Level* level, KEK_TextureHandle texture, int lit) {
     KEK_LevelRoomDesc rooms[ROW_ROOMS];
     KEK_LevelPortalDesc portals[ROW_ROOMS - 1];
     KEK_LevelDesc desc;
@@ -434,37 +445,80 @@ static void build_row(KEK_TextureHandle texture) {
     desc.rooms_count = ROW_ROOMS;
     desc.portals = portals;
     desc.portals_count = ROW_ROOMS - 1;
-    row_built = kek_level_build(&e, &row_level, &desc) == KEK_LEVEL_OK;
+    if (lit) {
+        KEK_LevelLighting lighting;
+        for (r = 0; r < ROW_ROOMS; ++r) {
+            float z0 = (float)r * (ROW_LENGTH + 2.f * ROW_WALL);
+            row_lights[r].position = (KEK_FVec3){ -1.f, 2.5f, z0 + 4.f };
+            row_lights[r].brightness = 1.2f;
+            row_lights[r].radius = 8.f;
+        }
+        lighting.lights = row_lights;
+        lighting.lights_count = ROW_ROOMS;
+        lighting.ambient = 0.15f;
+        lighting.grid = 0.f;
+        row_baked.cuts = row_cuts;
+        row_baked.cuts_count = sizeof(row_cuts);
+        row_baked.shades = row_shades;
+        row_baked.shades_count = sizeof(row_shades);
+        row_baked.rooms = row_room_lights;
+        row_baked.rooms_count = ROW_ROOMS;
+        if (kek_level_bake_light(&desc, &lighting, &row_baked, 0) != KEK_LEVEL_OK) {
+            return 0;
+        }
+        desc.baked = &row_baked;
+    }
+    return kek_level_build(&e, level, &desc) == KEK_LEVEL_OK;
+}
+
+/* Triangles in a level's rooms' models, for the lit scenes' cost. */
+static long level_faces(const KEK_Level* level) {
+    long faces = 0;
+    for (uint16_t r = 0; r < level->rooms_count; ++r) {
+        for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
+            const KEK_model* m = kek_model_get(&e, level->rooms[r].models[g]);
+            faces += m ? m->faces_count : 0;
+        }
+    }
+    return faces;
 }
 
 /* From the first room, looking down the row and swinging a little either
    way: from the middle of it, or from close to its far wall, beside the
    door, where the rooms behind are in the frustum and wholly hidden. */
-static void draw_row(int frame, int at_wall, int see_all) {
+static void draw_row(KEK_Level* level, int frame, int at_wall, int see_all) {
     KEK_camera camera = KEK_DEFAULT_CAMERA;
 
     camera.position = at_wall ? (KEK_FVec3){ 3.f, 1.5f, 6.5f } : (KEK_FVec3){ 0.f, 1.5f, 1.f };
     camera.rotation.y = 0.2f * sinf((float)frame * 0.05f);
     camera.far_plane = 100.f;
     kek_3d_begin_view(&e, &camera);
-    row_level.see_all = (uint8_t)see_all;
-    kek_level_draw(&e, &row_level);
+    level->see_all = (uint8_t)see_all;
+    kek_level_draw(&e, level);
 }
 
 static void scene_row_down(int frame) {
-    draw_row(frame, 0, 0);
+    draw_row(&row_level, frame, 0, 0);
 }
 
 static void scene_row_down_all(int frame) {
-    draw_row(frame, 0, 1);
+    draw_row(&row_level, frame, 0, 1);
 }
 
 static void scene_row_wall(int frame) {
-    draw_row(frame, 1, 0);
+    draw_row(&row_level, frame, 1, 0);
 }
 
 static void scene_row_wall_all(int frame) {
-    draw_row(frame, 1, 1);
+    draw_row(&row_level, frame, 1, 1);
+}
+
+static void scene_row_lit_down(int frame) {
+    draw_row(&row_lit, frame, 0, 0);
+}
+
+static void scene_row_lit_wall(int frame) {
+    draw_row(&row_lit, frame, 1, 0);
 }
 
 typedef struct Scene {
@@ -493,7 +547,9 @@ static const Scene SCENES[] = {
     { "rooms in a row", scene_row_down, 0 },
     { "rooms in a row, all", scene_row_down_all, 0 },
     { "rooms, facing a wall", scene_row_wall, 0 },
-    { "rooms, wall, all drawn", scene_row_wall_all, 0 }
+    { "rooms, wall, all drawn", scene_row_wall_all, 0 },
+    { "rooms in a row, lit", scene_row_lit_down, 0 },
+    { "rooms, wall, lit", scene_row_lit_wall, 0 }
 };
 
 static uint32_t checksum(void) {
@@ -564,7 +620,8 @@ int main(int argc, char** argv) {
     flat_cube.face_uvs_count = 0;
     build_room(&room_small, 5, kek_default_texture_handle(&e));
     build_room(&room_big, 15, kek_default_texture_handle(&e));
-    build_row(kek_default_texture_handle(&e));
+    row_built = build_row(&row_level, kek_default_texture_handle(&e), 0)
+             && build_row(&row_lit, kek_default_texture_handle(&e), 1);
     if (!row_built) {
         (void)fprintf(stderr, "the rooms in a row do not fit\n");
         return 1;
@@ -584,7 +641,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    (void)printf("%d frames of %dx%d, best of %d rounds\n\n", frames, BENCH_W, BENCH_H, BENCH_ROUNDS);
+    (void)printf("%d frames of %dx%d, best of %d rounds\n", frames, BENCH_W, BENCH_H, BENCH_ROUNDS);
+    (void)printf("rooms in a row: %ld triangles, %ld lit\n\n", level_faces(&row_level), level_faces(&row_lit));
     (void)printf("%-24s %10s %10s %10s\n", "scene", "ms/frame", "painted", "checksum");
     for (s = 0; s < sizeof(SCENES) / sizeof(SCENES[0]); ++s) {
         double best = -1.;

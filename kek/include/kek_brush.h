@@ -63,6 +63,15 @@ typedef struct KEK_BrushList {
     uint16_t count;
 } KEK_BrushList;
 
+/* Some brushes and which of their sides are cut on the light grid
+   (kek_brush_model_lit): cuts, when not null, is a byte a brush in the
+   KEK_BRUSH_* bits; null cuts none. */
+typedef struct KEK_BrushCutList {
+    const KEK_Brush* brushes;
+    uint16_t count;
+    const uint8_t* cuts;
+} KEK_BrushCutList;
+
 /* One model with the built sides of the brushes, wound to face out of the
    brush. With a valid texture the sides are mapped in world space, one
    repeat of the texture every `repeat` units, so neighbouring brushes line
@@ -95,6 +104,41 @@ KEK_ModelHandle kek_brush_model(KEK_engine* e, const KEK_Brush* brushes, uint16_
 KEK_ModelHandle kek_brush_model_joined(KEK_engine* e, const KEK_Brush* brushes, uint16_t count,
                                        const KEK_BrushList* others, uint16_t others_count,
                                        KEK_TextureHandle texture, float repeat);
+
+/* ---- Lit on a grid ----
+
+   Baked light (kek_level.h) is a brightness per vertex, so a side lit
+   unevenly has to have vertices across it for the light to show, as PS1
+   games cut their floors. A side whose bit is set in its brush's cuts byte
+   is cut on a grid fixed in the world: lines at every multiple of `grid`
+   along both of its axes, and the lines between corners of others facing
+   each other across it, the cut kek_brush_model_joined makes, carried
+   right across. Its cells are then joined at their edges as the sides
+   above are: whatever lies on the side's own edges goes onto the cells'.
+
+   The lines are at the same world coordinates on every side, so two sides
+   that meet put their grid points in the same places, and every side, cut
+   or not, also takes onto its edges the grid points of the cut sides whose
+   edges lie along its own, its own brush's included: an uncut floor meeting
+   a cut wall takes the wall's points on the edge they share. No T-junction
+   is left for the rasteriser to crack open. Keep grid a multiple of 0.25,
+   for the reason at the top of this file.
+
+   The step is the level's (KEK_LEVEL_GRID, 2 units, in kek_level.h says
+   why); a side takes at most KEK_BRUSH_GRID_LINES lines an axis.
+
+   Every side has vertices of its own, not shared with the brush's other
+   sides, since each faces its own way and is lit as it faces. `shades` is a
+   brightness per vertex in the order the model's vertices come (brush by
+   brush, side by side in the order of the KEK_BRUSH_* bits) and the model
+   is KEK_MODEL_VERTEX_SHADE. KEK_MODEL_HANDLE_INVALID for what
+   kek_brush_model_joined refuses, grid not above 0, a side past
+   KEK_BRUSH_GRID_LINES, or shades_count not the model's vertex count. */
+#define KEK_BRUSH_GRID_LINES 64
+
+KEK_ModelHandle kek_brush_model_lit(KEK_engine* e, const KEK_BrushCutList* brushes, const KEK_BrushCutList* others,
+                                    uint16_t others_count, float grid, const uint8_t* shades,
+                                    uint32_t shades_count, KEK_TextureHandle texture, float repeat);
 
 #ifdef __cplusplus
 }

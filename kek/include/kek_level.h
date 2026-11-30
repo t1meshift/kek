@@ -106,6 +106,115 @@ typedef struct KEK_LevelPortalDesc {
     uint8_t closed;
 } KEK_LevelPortalDesc;
 
+/* ---- Light ----
+
+   A level is lit by point lights baked into its geometry when the map is
+   built, not at run time: kek_level_bake_light traces every light against
+   the level's own brushes and writes a brightness byte per vertex, and the
+   rooms' models carry those bytes (KEK_MODEL_VERTEX_SHADE). Drawing them
+   costs the same with one light as with fifty, shadows included. A level
+   tool (the template's exporter) bakes and writes the result into .klf
+   (kek_file_level.h); a level built in C bakes at load and hands the result
+   to kek_level_build the same way. Without it a level is drawn by the
+   engine's one directional light, as before.
+
+   What a vertex gets, on the scale kek_3d_set_light's ambient is on (0 the
+   darkest row of the shading table, 1 the colour as it is):
+
+       ambient + sum over lights of
+           brightness * (1 - d / radius) * max(0, cos) * seen
+
+   with d the distance to the light, cos the angle between the side's
+   normal and the way to the light, and seen the share of
+   KEK_LEVEL_LIGHT_SAMPLES points on a ball of KEK_LEVEL_LIGHT_SIZE round
+   the light that a straight line from the vertex reaches without passing
+   through a brush (kek_ray_aabbs): soft shadows, the light a small ball
+   rather than a point. Linear falloff, as Quake's lights had: it reaches 0
+   at the radius, so a light costs nothing beyond it, and with four shading
+   levels a gradient steps evenly. No bounced light: with four levels it
+   would mostly move a side by a fraction of one.
+
+   A vertex is shaded once, so a side needs vertices across it for light to
+   vary across it: brush sides are cut on a grid fixed in the world
+   (kek_brush_model_lit), every KEK_LEVEL_GRID units unless the lighting
+   says otherwise. Only a side the light varies across is cut: the bake
+   evaluates every point the cut would have, and when they all come within
+   KEK_LEVEL_EVEN of each other (the same shade at every corner, no shadow
+   across it) the side stays whole. That decision is float arithmetic, which
+   x87 and SSE builds do not agree on to the last bit, so it is made once,
+   by the bake, and stored: the build and the loader read the cuts and never
+   decide them again, so a model's vertex count always matches its bytes.
+
+   Models standing in the level take their room's light: the bake samples
+   the lights in the middle of each box of a room's volume, a unit above its
+   floor where things stand (half way up a lower box), and gives the
+   room a direction (where most of the light comes from), a brightness (the
+   ambient plus all of it, for a face turned to it) and an ambient (for a
+   face turned away), which kek_level_light_room hands to kek_3d_set_light
+   and kek_3d_set_light_brightness; kek_entity_draw_level does it before
+   each entity. */
+
+#define KEK_LEVEL_LIGHTS_MAX 256u
+/* The cut's step, in world units, 2 metres when a unit is a metre: rooms of
+   the template's size (12 x 12) get six cells a side, about 70 triangles a
+   floor; at 1 it is four times that, past the few hundred a frame can draw
+   on the Pentium. Light that changes faster than a cell is lost, but with
+   four shading levels a light of radius 8 or so steps once every two or
+   three units anyway. A multiple of 0.25, so every grid point lands exactly
+   on the same spot in every model. */
+#define KEK_LEVEL_GRID 2.f
+/* How far apart, in brightness out of 255, a side's points may be and the
+   side still count as lit evenly: under a twelfth of a shading level, which
+   the dither cannot show. */
+#define KEK_LEVEL_EVEN 4
+/* The soft shadow: lines to this many points on a ball this wide round each
+   light, for every vertex and light. */
+#define KEK_LEVEL_LIGHT_SAMPLES 14
+#define KEK_LEVEL_LIGHT_SIZE 0.25f
+
+typedef struct KEK_LevelLight {
+    KEK_FVec3 position;          /* in the air, more than KEK_LEVEL_LIGHT_SIZE from any brush */
+    /* What a surface facing it from close by gets: 1 lights it fully on its
+       own, more saturates a wider patch. At least 0. */
+    float brightness;
+    float radius;                /* where it has faded to nothing; above 0 */
+} KEK_LevelLight;
+
+/* What the bake is given besides the geometry. */
+typedef struct KEK_LevelLighting {
+    const KEK_LevelLight* lights;
+    uint16_t lights_count;       /* at most KEK_LEVEL_LIGHTS_MAX */
+    float ambient;               /* 0..1, everywhere, before any light */
+    float grid;                  /* the cut's step; 0 for KEK_LEVEL_GRID */
+} KEK_LevelLighting;
+
+/* A room's light for the models in it, as kek_3d_set_light and
+   kek_3d_set_light_brightness take it. */
+typedef struct KEK_LevelRoomLight {
+    KEK_FVec3 direction;         /* where the light travels; zero for none */
+    float ambient;
+    float brightness;
+} KEK_LevelRoomLight;
+
+/* What the bake makes and kek_level_build takes. Every array is the
+   caller's: a static, the arena's temporaries, a loader's staging.
+   cuts: a byte a brush, every room's groups' brushes in room and group order
+   (as .klf lists them), the sides cut on the grid in KEK_BRUSH_* bits.
+   shades: a brightness a vertex, every room's groups' models' vertices in
+   the same order, each model's in its own order (kek_brush_model_lit).
+   rooms: a light a room.
+   For the bake each count is the room its array has, and comes back as what
+   it used. */
+typedef struct KEK_LevelBaked {
+    float grid;
+    uint8_t* cuts;
+    uint32_t cuts_count;
+    uint8_t* shades;
+    uint32_t shades_count;
+    KEK_LevelRoomLight* rooms;
+    uint16_t rooms_count;
+} KEK_LevelBaked;
+
 typedef struct KEK_LevelDesc {
     const KEK_LevelRoomDesc* rooms;
     uint16_t rooms_count;
@@ -113,6 +222,8 @@ typedef struct KEK_LevelDesc {
     uint16_t portals_count;
     KEK_FVec3 spawn;             /* where the player's feet start */
     float spawn_yaw;
+    /* The bake's result, or null for a level lit by the engine's light. */
+    const KEK_LevelBaked* baked;
 } KEK_LevelDesc;
 
 /* ---- The level ---- */
@@ -131,6 +242,9 @@ typedef struct KEK_LevelRoom {
        them. */
     uint16_t portals_first;
     uint16_t portals_count;
+    /* The baked light for the models in it, when lit is 1. */
+    KEK_LevelRoomLight light;
+    uint8_t lit;
 } KEK_LevelRoom;
 
 typedef struct KEK_LevelPortal {
@@ -202,7 +316,16 @@ typedef enum KEK_LevelError {
     /* A model could not be built: the arena or the handle table is full,
        none of a group's brushes had min below max, or the group passed
        kek_brush_model's other limits. error_index is the room. */
-    KEK_LEVEL_NO_MEMORY
+    KEK_LEVEL_NO_MEMORY,
+    /* Light that does not fit the geometry: for kek_level_build, baked cuts
+       or room lights not one a brush and one a room, a cut past
+       KEK_BRUSH_ALL, a grid not above 0, a room light not finite, or shades
+       not exactly the vertices the cuts make; for the bake, lighting out of
+       range (a light not finite, a radius not above 0, a brightness below 0,
+       an ambient outside 0..1, more than KEK_LEVEL_LIGHTS_MAX), or a side
+       the grid cuts into more than kek_brush_model_lit takes. error_index
+       (or the bake's *out_index) is the room, or the light. */
+    KEK_LEVEL_BAD_LIGHT
 } KEK_LevelError;
 
 /* Checks the whole desc, then builds each room's groups into models in the
@@ -211,8 +334,37 @@ typedef enum KEK_LevelError {
    cost no memory. On failure rooms_count is 0, the level draws nothing and
    error_index says where; models built before an arena ran out stay until
    the caller's arena mark is released. The camera starts lost
-   (KEK_LEVEL_ROOM_NONE), found by the volumes on the first kek_level_see. */
+   (KEK_LEVEL_ROOM_NONE), found by the volumes on the first kek_level_see.
+
+   With desc->baked, every group is built with kek_brush_model_lit, cut as
+   the bake said and shaded with its bytes, and each room takes its light;
+   the counts are checked against the geometry before anything is built. */
 KEK_LevelError kek_level_build(KEK_engine* e, KEK_Level* level, const KEK_LevelDesc* desc);
+
+/* Bakes lighting into desc's geometry: decides which sides are cut, shades
+   every vertex, lights every room (the model at the top of this section).
+   Pure computation, no engine and no I/O, so a level tool runs it as well
+   as a game at load; desc->baked and the portals are not looked at.
+   out's arrays need a byte a brush, a light a room and a byte a vertex of
+   the cut models, counts in, counts out (KEK_LevelBaked); out->grid is
+   set. KEK_LEVEL_TOO_MANY when an array is short (out->shades_count then
+   says how many it needed, when it got that far) or the desc is past the
+   limits; KEK_LEVEL_BAD_ROOM for a room kek_level_build would refuse for
+   its shape; KEK_LEVEL_BAD_LIGHT as that says. *out_index, when given,
+   says which room or light.
+
+   Time: every vertex traces KEK_LEVEL_LIGHT_SAMPLES lines to each light
+   within reach, each against every brush, and every side is shaded once
+   more to decide its cut. The template's level takes well under a second
+   on a desktop; it is the level tool's time, not the game's. */
+KEK_LevelError kek_level_bake_light(const KEK_LevelDesc* desc, const KEK_LevelLighting* lighting,
+                                    KEK_LevelBaked* out, uint16_t* out_index);
+
+/* Sets the engine's light (kek_3d_set_light, kek_3d_set_light_brightness)
+   to the room's baked light. Returns 0, changing nothing, for a room that
+   has none or is out of range: what is drawn there keeps whatever light
+   was set. */
+int kek_level_light_room(KEK_engine* e, const KEK_Level* level, uint16_t room);
 
 /* Adds a solid box, for props that block. Returns 0 when solids is full. */
 int kek_level_add_solid(KEK_Level* level, KEK_AABB box);

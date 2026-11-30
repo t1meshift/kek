@@ -39,6 +39,7 @@ typedef struct KEK_ModelLayout_ {
     size_t events;
     size_t tags;
     size_t tag_frames;
+    size_t shades;
     size_t total;
 } KEK_ModelLayout_;
 
@@ -63,8 +64,9 @@ static void kek_pool_model_layout_(uint16_t verts_count, uint16_t faces_count, u
     out->events = out->clips + kek_pool_array_size_(clips_count, sizeof(KEK_model_clip));
     out->tags = out->events + kek_pool_array_size_(events_count, sizeof(KEK_model_event));
     out->tag_frames = out->tags + kek_pool_array_size_(tags_count, sizeof(KEK_model_tag));
-    out->total = out->tag_frames
-                 + kek_pool_array_size_((size_t)tags_count * frames_count, sizeof(KEK_model_tag_frame));
+    out->shades = out->tag_frames
+                  + kek_pool_array_size_((size_t)tags_count * frames_count, sizeof(KEK_model_tag_frame));
+    out->total = out->shades + ((flags & KEK_MODEL_VERTEX_SHADE) ? kek_pool_array_size_(verts_count, 1u) : 0);
 }
 
 static int kek_pool_free_model_slot_(const KEK_engine* e, uint16_t* out_index) {
@@ -303,6 +305,7 @@ KEK_ModelHandle kek_model_create_animated(KEK_engine* e, uint16_t verts_count, u
     mdl->tags = tags_count ? (KEK_model_tag*)(data + layout.tags) : 0;
     mdl->tag_frames = tags_count ? (KEK_model_tag_frame*)(data + layout.tag_frames) : 0;
     mdl->tags_count = tags_count;
+    mdl->shades = (flags & KEK_MODEL_VERTEX_SHADE) ? data + layout.shades : 0;
     slot->block = block;
     slot->used = 1;
     return kek_pool_make_model_handle(index, slot->generation);
@@ -332,6 +335,9 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
     }
     if (face_uvs_count > 0) {
         flags |= KEK_MODEL_FACE_UVS;
+    }
+    if (source->shades) {
+        flags |= KEK_MODEL_VERTEX_SHADE;
     }
 
     /* A clone has the source's frames, clips and events; a hand-built source
@@ -376,6 +382,9 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
     if (face_uvs_count > 0) {
         memcpy(mdl->uvs, source->uvs, sizeof(mdl->uvs[0]) * uvs_count);
         memcpy(mdl->face_uvs, source->face_uvs, sizeof(mdl->face_uvs[0]) * face_uvs_count);
+    }
+    if (source->shades) {
+        memcpy(mdl->shades, source->shades, source->verts_count);
     }
     mdl->colors_count = colors_count;
     mdl->face_uvs_count = face_uvs_count;

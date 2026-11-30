@@ -793,6 +793,117 @@ static void test_sweep_two_doors(void) {
     sweep(300);
 }
 
+/* ---- Baked light: no cracks ----
+
+   The row lit by a light in each room, so that the bake cuts most of its
+   sides on the grid and leaves some whole, then drawn from cameras all over
+   it with every room drawn: the rooms are closed boxes, so any pixel left
+   at the clear colour leaked between triangles. The shading table is made
+   the identity first, so that no shade turns a brush's colour into index 0.
+
+   The unlit row is not free of them: low cameras see the odd pixel through
+   the concave corners where walls stand on the floor and against each
+   other, which the rasteriser's rounding of each triangle's corners on its
+   own leaves uncovered whatever the triangulation (found by this sweep;
+   BACKLOG, Tier 7). Those are not T-junctions, which test_light checks for
+   directly. What is asserted here is that the cut, with three to four times
+   the triangles, leaks no more than the row did before it, from the same
+   cameras. */
+
+static uint8_t lit_cuts[ROOMS_TEST * BRUSHES_PER_ROOM];
+static uint8_t lit_shades[65536];
+static KEK_LevelRoomLight lit_rooms[ROOMS_TEST];
+static KEK_LevelLight row_lights[3];
+
+static KEK_LevelDesc lit_row_desc(KEK_LevelBaked* baked) {
+    KEK_LevelDesc d = row_desc();
+    KEK_LevelLighting lighting;
+
+    for (int r = 0; r < 3; ++r) {
+        row_lights[r].position = (KEK_FVec3){ROW[r].x0 + 1.f, 2.f, (ROW[r].z0 + ROW[r].z1) * 0.5f};
+        row_lights[r].brightness = 1.5f;
+        row_lights[r].radius = 7.f;
+    }
+    memset(&lighting, 0, sizeof(lighting));
+    lighting.lights = row_lights;
+    lighting.lights_count = 3;
+    lighting.ambient = 0.1f;
+    lighting.grid = 1.f; /* finer than the default, for more cut sides in rooms this small */
+    memset(baked, 0, sizeof(*baked));
+    baked->cuts = lit_cuts;
+    baked->cuts_count = sizeof(lit_cuts);
+    baked->shades = lit_shades;
+    baked->shades_count = sizeof(lit_shades);
+    baked->rooms = lit_rooms;
+    baked->rooms_count = ROOMS_TEST;
+    TEST_ASSERT_EQUAL_INT(KEK_LEVEL_OK, kek_level_bake_light(&d, &lighting, baked, 0));
+    d.baked = baked;
+    return d;
+}
+
+/* Pixels left at the clear colour with every room drawn from c. */
+static int background_pixels(KEK_camera c) {
+    kek_test_frame_clear(&e);
+    level.see_all = 1;
+    TEST_ASSERT_TRUE(kek_3d_begin_view(&e, &c));
+    kek_level_draw(&e, &level);
+    return kek_test_frame_count(&e, 0);
+}
+
+/* Background pixels from `cameras` cameras all over the level, in all;
+   *out_cameras how many cameras saw any. */
+static long crack_sweep(int cameras, int* out_cameras) {
+    long total = 0;
+    *out_cameras = 0;
+    sweep_state = 4242u;
+    for (int i = 0; i < cameras; ++i) {
+        uint16_t r = (uint16_t)(sweep_random() * (float)level.rooms_count);
+        const KEK_LevelRoom* room = &level.rooms[r < level.rooms_count ? r : 0];
+        KEK_AABB v = room->volume[0];
+        float m = 0.15f;
+        KEK_FVec3 p = {lerp(v.min.x + m, v.max.x - m, sweep_random()), lerp(v.min.y + m, v.max.y - m, sweep_random()),
+                       lerp(v.min.z + m, v.max.z - m, sweep_random())};
+        KEK_camera c = camera_at(p, sweep_random() * 2.f * PI_F, (sweep_random() - 0.5f) * 2.4f);
+        int cracks = background_pixels(c);
+        total += cracks;
+        *out_cameras += cracks != 0;
+    }
+    return total;
+}
+
+static void test_lit_sweep_has_no_cracks(void) {
+    static uint8_t identity[256 * KEK_PALETTE_SHADING_LEVELS];
+    KEK_LevelBaked baked;
+    unsigned cut = 0, whole = 0;
+    long unlit, lit;
+    int unlit_cameras, lit_cameras;
+    char message[96];
+
+    for (int i = 0; i < 256 * KEK_PALETTE_SHADING_LEVELS; ++i) {
+        identity[i] = (uint8_t)(i % 256);
+    }
+    kek_set_shading_palette(&e, identity);
+
+    build_ok(row_desc());
+    unlit = crack_sweep(300, &unlit_cameras);
+
+    build_ok(lit_row_desc(&baked));
+    /* Both kinds of side, or the sweep proves less than it says. */
+    for (uint32_t b = 0; b < baked.cuts_count; ++b) {
+        for (int s = 0; s < 6; ++s) {
+            cut += (lit_cuts[b] >> s) & 1u;
+            whole += !((lit_cuts[b] >> s) & 1u);
+        }
+    }
+    TEST_ASSERT_TRUE(cut > 20);
+    TEST_ASSERT_TRUE(whole > 20);
+    lit = crack_sweep(300, &lit_cameras);
+    (void)snprintf(message, sizeof message, "leaked: unlit %ld pixels from %d cameras, lit %ld from %d", unlit,
+                   unlit_cameras, lit, lit_cameras);
+    TEST_MESSAGE(message);
+    TEST_ASSERT_TRUE_MESSAGE(lit <= unlit && lit_cameras <= unlit_cameras, message);
+}
+
 /* ---- Entities ---- */
 
 static void test_entity_starts_in_no_room(void) {
@@ -890,6 +1001,7 @@ int main(void) {
     RUN_TEST(test_sweep_row);
     RUN_TEST(test_sweep_two_doors);
     RUN_TEST(test_sweep_beside_a_portal);
+    RUN_TEST(test_lit_sweep_has_no_cracks);
     RUN_TEST(test_entity_starts_in_no_room);
     RUN_TEST(test_entity_pass_skips_rooms_not_seen);
     RUN_TEST(test_entity_rooms_from_the_level);

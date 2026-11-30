@@ -139,12 +139,32 @@ typedef struct KEK_BrushFan_ {
     int triangles_count, middles_count;
 } KEK_BrushFan_;
 
-/* Where corners come from: the model's own brushes, then the others. */
+/* Where corners come from: the model's own brushes, then the others. grid is
+   the light grid's step for a lit model, whose cut sides' grid points go on
+   edges too, and 0 for one that is not lit. */
 typedef struct KEK_BrushSources_ {
-    KEK_BrushList own;
+    KEK_BrushCutList own;
+    /* One of the two, the second for a lit model. */
     const KEK_BrushList* others;
+    const KEK_BrushCutList* cut_others;
     uint16_t others_count;
+    float grid;
 } KEK_BrushSources_;
+
+/* List l of the sources: the model's own, then the others. */
+static KEK_BrushCutList kek_brush_source_(const KEK_BrushSources_* from, uint32_t l) {
+    KEK_BrushCutList out;
+    if (l == 0) {
+        return from->own;
+    }
+    if (from->cut_others) {
+        return from->cut_others[l - 1u];
+    }
+    out.brushes = from->others[l - 1u].brushes;
+    out.count = from->others[l - 1u].count;
+    out.cuts = 0;
+    return out;
+}
 
 /* Puts the point at `at` along edge e, which starts at `from` and runs along
    `axis` in direction `sign`, into its place in the run; once, since corners
@@ -180,48 +200,141 @@ static int kek_brush_insert_(KEK_BrushJoins_* j, KEK_FVec3 from, int axis, float
     return 1;
 }
 
-/* Side s of b as a polygon: its corners and every drawn corner of the
-   sources' brushes that lies strictly inside one of its edges, put onto the
-   edge exactly. 0 when there are more than KEK_BRUSH_SIDE_JOINS. */
-static int kek_brush_polygon_(const KEK_Brush* b, int s, const KEK_BrushSources_* from,
-                              KEK_BrushPolygon_* poly) {
-    const uint8_t* quad = KEK_BRUSH_SIDE_QUAD_[s];
-    KEK_BrushJoins_ joins;
+/* A side's corners in order round it, and each edge's axis and direction:
+   edge e runs from c[e] to c[e + 1] along axis[e], sign[e] the way it goes. */
+typedef struct KEK_BrushSide_ {
     KEK_FVec3 c[4];
-    KEK_AABB rect;
-    int axis[4], n = 0, i = 0;
+    int axis[4];
     float sign[4];
-
-    joins.count = 0;
-    for (int e = 0; e < 4; ++e) {
-        c[e] = kek_brush_corner_(&b->box, quad[e]);
-    }
-    for (int e = 0; e < 4; ++e) {
-        KEK_FVec3 to = c[(e + 1) & 3];
-        axis[e] = c[e].x != to.x ? 0 : c[e].y != to.y ? 1 : 2;
-        sign[e] = kek_brush_axis_(to, axis[e]) > kek_brush_axis_(c[e], axis[e]) ? 1.f : -1.f;
-    }
     /* The side as a flat box, for a quick no to brushes nowhere near it. */
-    rect.min = rect.max = c[0];
-    for (int e = 1; e < 4; ++e) {
-        rect.min.x = KEK_MIN(rect.min.x, c[e].x);
-        rect.min.y = KEK_MIN(rect.min.y, c[e].y);
-        rect.min.z = KEK_MIN(rect.min.z, c[e].z);
-        rect.max.x = KEK_MAX(rect.max.x, c[e].x);
-        rect.max.y = KEK_MAX(rect.max.y, c[e].y);
-        rect.max.z = KEK_MAX(rect.max.z, c[e].z);
+    KEK_AABB rect;
+} KEK_BrushSide_;
+
+static void kek_brush_side_(const KEK_Brush* b, int s, KEK_BrushSide_* side) {
+    const uint8_t* quad = KEK_BRUSH_SIDE_QUAD_[s];
+
+    for (int e = 0; e < 4; ++e) {
+        side->c[e] = kek_brush_corner_(&b->box, quad[e]);
     }
+    for (int e = 0; e < 4; ++e) {
+        KEK_FVec3 from = side->c[e], to = side->c[(e + 1) & 3];
+        side->axis[e] = from.x != to.x ? 0 : from.y != to.y ? 1 : 2;
+        side->sign[e] = kek_brush_axis_(to, side->axis[e]) > kek_brush_axis_(from, side->axis[e]) ? 1.f : -1.f;
+    }
+    side->rect.min = side->rect.max = side->c[0];
+    for (int e = 1; e < 4; ++e) {
+        side->rect.min.x = KEK_MIN(side->rect.min.x, side->c[e].x);
+        side->rect.min.y = KEK_MIN(side->rect.min.y, side->c[e].y);
+        side->rect.min.z = KEK_MIN(side->rect.min.z, side->c[e].z);
+        side->rect.max.x = KEK_MAX(side->rect.max.x, side->c[e].x);
+        side->rect.max.y = KEK_MAX(side->rect.max.y, side->c[e].y);
+        side->rect.max.z = KEK_MAX(side->rect.max.z, side->c[e].z);
+    }
+}
+
+static int kek_brush_near_(const KEK_Brush* o, const KEK_AABB* rect) {
+    return !(o->box.min.x > rect->max.x + KEK_BRUSH_EPSILON_ || o->box.max.x < rect->min.x - KEK_BRUSH_EPSILON_
+             || o->box.min.y > rect->max.y + KEK_BRUSH_EPSILON_ || o->box.max.y < rect->min.y - KEK_BRUSH_EPSILON_
+             || o->box.min.z > rect->max.z + KEK_BRUSH_EPSILON_ || o->box.max.z < rect->min.z - KEK_BRUSH_EPSILON_);
+}
+
+/* Grid line k: the same float for every side that has it, which is what
+   lets two sides' points meet exactly. */
+static float kek_brush_grid_line_(int32_t k, float grid) {
+    return (float)k * grid;
+}
+
+/* The grid points of every cut side among the sources whose edges lie along
+   one of this side's, onto this side's edges: the points a cut neighbour
+   has on the edge the two share, which this side has to have too or they
+   meet at a T. Its own brush's other sides count: a wall's top meets its
+   cut face. 0 when the side has no room left. */
+static int kek_brush_grid_joins_(const KEK_BrushSide_* side, const KEK_BrushSources_* from, KEK_BrushJoins_* joins) {
+    const float grid = from->grid;
 
     for (uint32_t l = 0; l <= from->others_count; ++l) {
-        const KEK_BrushList* list = l ? &from->others[l - 1u] : &from->own;
-        for (uint16_t k = 0; list->brushes && k < list->count; ++k) {
-            const KEK_Brush* o = &list->brushes[k];
+        const KEK_BrushCutList list = kek_brush_source_(from, l);
+        if (!list.cuts) {
+            continue;
+        }
+        for (uint16_t k = 0; list.brushes && k < list.count; ++k) {
+            const KEK_Brush* o = &list.brushes[k];
+            unsigned cut = list.cuts[k] & kek_brush_sides_(o);
+
+            if (!cut || !kek_brush_valid_(o) || !kek_brush_near_(o, &side->rect)) {
+                continue;
+            }
+            for (int s = 0; s < 6; ++s) {
+                KEK_BrushSide_ other;
+                if (!((cut >> s) & 1u)) {
+                    continue;
+                }
+                kek_brush_side_(o, s, &other);
+                for (int f = 0; f < 4; ++f) {
+                    int a = other.axis[f], u = (a + 1) % 3, v = (a + 2) % 3;
+                    float lo2 = KEK_MIN(kek_brush_axis_(other.c[f], a), kek_brush_axis_(other.c[(f + 1) & 3], a));
+                    float hi2 = KEK_MAX(kek_brush_axis_(other.c[f], a), kek_brush_axis_(other.c[(f + 1) & 3], a));
+                    for (int e = 0; e < 4; ++e) {
+                        const KEK_FVec3 c = side->c[e];
+                        float elo, ehi, lo, hi;
+                        int32_t first, last;
+                        if (side->axis[e] != a
+                            || fabsf(kek_brush_axis_(other.c[f], u) - kek_brush_axis_(c, u)) > KEK_BRUSH_EPSILON_
+                            || fabsf(kek_brush_axis_(other.c[f], v) - kek_brush_axis_(c, v)) > KEK_BRUSH_EPSILON_) {
+                            continue;
+                        }
+                        elo = KEK_MIN(kek_brush_axis_(c, a), kek_brush_axis_(side->c[(e + 1) & 3], a));
+                        ehi = KEK_MAX(kek_brush_axis_(c, a), kek_brush_axis_(side->c[(e + 1) & 3], a));
+                        /* Where the two edges overlap: only there is a point of the other's on this. */
+                        lo = KEK_MAX(elo, lo2 - KEK_BRUSH_EPSILON_);
+                        hi = KEK_MIN(ehi, hi2 + KEK_BRUSH_EPSILON_);
+                        if (!(hi >= lo)) {
+                            continue;
+                        }
+                        if ((hi - lo) / grid > (float)KEK_BRUSH_SIDE_JOINS) {
+                            return 0; /* more points than a side takes, before counting them */
+                        }
+                        first = (int32_t)floorf(lo / grid);
+                        last = (int32_t)ceilf(hi / grid);
+                        for (int32_t g = first; g <= last; ++g) {
+                            float at = kek_brush_grid_line_(g, grid);
+                            if (at >= lo && at <= hi && at > elo + KEK_BRUSH_EPSILON_ && at < ehi - KEK_BRUSH_EPSILON_
+                                && !kek_brush_insert_(joins, c, a, side->sign[e], e, at)) {
+                                return 0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+/* Side s of b as a polygon: its corners and every drawn corner of the
+   sources' brushes that lies strictly inside one of its edges, put onto the
+   edge exactly; on a lit model's side that is not cut itself, the grid
+   points of the cut sides along its edges too. 0 when there are more than
+   KEK_BRUSH_SIDE_JOINS. */
+static int kek_brush_polygon_(const KEK_Brush* b, int s, const KEK_BrushSources_* from, int cut,
+                              KEK_BrushPolygon_* poly) {
+    KEK_BrushJoins_ joins;
+    KEK_BrushSide_ side;
+    const KEK_FVec3* c = side.c;
+    const int* axis = side.axis;
+    const float* sign = side.sign;
+    int n = 0, i = 0;
+
+    joins.count = 0;
+    kek_brush_side_(b, s, &side);
+
+    for (uint32_t l = 0; l <= from->others_count; ++l) {
+        const KEK_BrushCutList list = kek_brush_source_(from, l);
+        for (uint16_t k = 0; list.brushes && k < list.count; ++k) {
+            const KEK_Brush* o = &list.brushes[k];
             unsigned sides;
 
-            if (o == b || !kek_brush_valid_(o)
-                || o->box.min.x > rect.max.x + KEK_BRUSH_EPSILON_ || o->box.max.x < rect.min.x - KEK_BRUSH_EPSILON_
-                || o->box.min.y > rect.max.y + KEK_BRUSH_EPSILON_ || o->box.max.y < rect.min.y - KEK_BRUSH_EPSILON_
-                || o->box.min.z > rect.max.z + KEK_BRUSH_EPSILON_ || o->box.max.z < rect.min.z - KEK_BRUSH_EPSILON_) {
+            if (o == b || !kek_brush_valid_(o) || !kek_brush_near_(o, &side.rect)) {
                 continue;
             }
             sides = kek_brush_sides_(o);
@@ -247,6 +360,10 @@ static int kek_brush_polygon_(const KEK_Brush* b, int s, const KEK_BrushSources_
                 }
             }
         }
+    }
+    /* A cut side has every grid line across it already. */
+    if (from->grid > 0.f && !cut && !kek_brush_grid_joins_(&side, from, &joins)) {
+        return 0;
     }
 
     /* Each corner, then the run of its edge. */
@@ -479,8 +596,11 @@ KEK_ModelHandle kek_brush_model_joined(KEK_engine* e, const KEK_Brush* brushes, 
     }
     from.own.brushes = brushes;
     from.own.count = count;
+    from.own.cuts = 0;
     from.others = others;
+    from.cut_others = 0;
     from.others_count = others_count;
+    from.grid = 0.f;
 
     /* Counted first, since a model's storage is one block sized up front;
        the same walk again below fills it. */
@@ -493,7 +613,7 @@ KEK_ModelHandle kek_brush_model_joined(KEK_engine* e, const KEK_Brush* brushes, 
         ++valid;
         for (int s = 0; s < 6; ++s) {
             if ((sides >> s) & 1u) {
-                if (!kek_brush_polygon_(&brushes[i], s, &from, &poly)) {
+                if (!kek_brush_polygon_(&brushes[i], s, &from, 0, &poly)) {
                     return KEK_MODEL_HANDLE_INVALID;
                 }
                 kek_brush_triangulate_(&poly, &fan);
@@ -540,7 +660,7 @@ KEK_ModelHandle kek_brush_model_joined(KEK_engine* e, const KEK_Brush* brushes, 
             if (!((sides >> s) & 1u)) {
                 continue;
             }
-            (void)kek_brush_polygon_(b, s, &from, &poly);
+            (void)kek_brush_polygon_(b, s, &from, 0, &poly);
             kek_brush_triangulate_(&poly, &fan);
             for (int k = 0; k < poly.count; ++k) {
                 if (poly.corner[k]) {
@@ -575,5 +695,395 @@ KEK_ModelHandle kek_brush_model_joined(KEK_engine* e, const KEK_Brush* brushes, 
     kek_arena_temp_release(&e->arena, mark);
     m->texture = textured ? texture : KEK_TEXTURE_HANDLE_INVALID;
     m->owns_texture = 0;
+    return handle;
+}
+
+/* ---- Lit models: sides cut on the light grid ----
+
+   A cut side is a lattice: the lines across it along each of its two axes
+   (kek_brush_breaks_), every crossing a vertex, and a cell between each two
+   neighbouring lines of each. A cell is a rectangle whose only extra points
+   are those of the side's own edges that fall inside its outer edges, the
+   corners of others and nothing else: the grid points of cut neighbours on
+   a shared edge are on its own grid lines already. So each cell is a polygon
+   of the kind kek_brush_triangulate_ fans, and the cell next to it shares
+   its whole edge, two lattice points, with nothing in between: no T inside
+   the side. */
+
+/* Lines across one cut side along one axis, its two ends included. */
+#define KEK_BRUSH_BREAKS_MAX_ (KEK_BRUSH_GRID_LINES + 2)
+
+typedef struct KEK_BrushWalk_ {
+    const KEK_BrushSink* sink;
+    uint32_t next;
+} KEK_BrushWalk_;
+
+static uint32_t kek_brush_emit_(KEK_BrushWalk_* w, KEK_FVec3 p) {
+    if (w->sink->vertex) {
+        w->sink->vertex(w->sink->context, p);
+    }
+    return w->next++;
+}
+
+static void kek_brush_face_(const KEK_BrushWalk_* w, uint32_t a, uint32_t b, uint32_t c) {
+    if (w->sink->face) {
+        w->sink->face(w->sink->context, a, b, c);
+    }
+}
+
+/* The edge a point of the polygon that is not a corner lies on. */
+static int kek_brush_edge_of_(uint32_t lines) {
+    return (lines & 1u) ? 0 : (lines & 2u) ? 1 : (lines & 4u) ? 2 : 3;
+}
+
+/* The lines across a cut side at places along edge d, 0 or 1, as
+   coordinates on that edge's axis, in order from corner d to corner d + 1:
+   the edge's two ends, every grid line strictly between them, and wherever
+   points on edges d and d + 2 face each other, the cut kek_brush_triangulate_
+   makes across an uncut side, carried through the cells. 0 when there are
+   more than KEK_BRUSH_BREAKS_MAX_. */
+static int kek_brush_breaks_(const KEK_BrushPolygon_* poly, const KEK_BrushSide_* side, int d, float grid,
+                             float* out) {
+    int a = side->axis[d];
+    float start = kek_brush_axis_(side->c[d], a), end = kek_brush_axis_(side->c[d + 1], a), sign = side->sign[d];
+    float lo = KEK_MIN(start, end), hi = KEK_MAX(start, end);
+    float v[KEK_BRUSH_BREAKS_MAX_ + 8 + KEK_BRUSH_SIDE_JOINS];
+    int n = 0, m = 0;
+    int32_t first, last;
+
+    if ((hi - lo) / grid > (float)(KEK_BRUSH_GRID_LINES + 1)) {
+        return 0;
+    }
+    v[n++] = start;
+    v[n++] = end;
+    first = (int32_t)floorf(lo / grid);
+    last = (int32_t)ceilf(hi / grid);
+    for (int32_t g = first; g <= last; ++g) {
+        float at = kek_brush_grid_line_(g, grid);
+        if (at > lo + KEK_BRUSH_EPSILON_ && at < hi - KEK_BRUSH_EPSILON_) {
+            v[n++] = at;
+        }
+    }
+    for (int i = 0; i < poly->count; ++i) {
+        if (poly->corner[i] || poly->lines[i] != 1u << d) {
+            continue;
+        }
+        for (int k = 0; k < poly->count; ++k) {
+            if (!poly->corner[k] && poly->lines[k] == 1u << (d + 2)
+                && fabsf(kek_brush_axis_(poly->points[k], a) - kek_brush_axis_(poly->points[i], a))
+                   <= KEK_BRUSH_EPSILON_) {
+                v[n++] = kek_brush_axis_(poly->points[i], a);
+                break;
+            }
+        }
+    }
+    /* In order along the edge, a handful of values: insertion. */
+    for (int i = 1; i < n; ++i) {
+        float x = v[i];
+        int k = i;
+        while (k > 0 && (v[k - 1] - start) * sign > (x - start) * sign) {
+            v[k] = v[k - 1];
+            --k;
+        }
+        v[k] = x;
+    }
+    for (int i = 0; i < n; ++i) {
+        if (m > 0 && (v[i] - out[m - 1]) * sign <= KEK_BRUSH_EPSILON_) {
+            continue;
+        }
+        if (m == KEK_BRUSH_BREAKS_MAX_) {
+            return 0;
+        }
+        out[m++] = v[i];
+    }
+    return m;
+}
+
+/* Which cell along the lines a point at `at` falls in, i with
+   breaks[i] < at < breaks[i + 1] along the edge, or -1 when it is on a line:
+   then it is a lattice point already. */
+static int kek_brush_column_(const float* breaks, int count, float sign, float at) {
+    for (int i = 0; i < count; ++i) {
+        if (fabsf(at - breaks[i]) <= KEK_BRUSH_EPSILON_) {
+            return -1;
+        }
+    }
+    for (int i = 0; i + 1 < count; ++i) {
+        if ((at - breaks[i]) * sign > 0.f && (breaks[i + 1] - at) * sign > 0.f) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* A cut side: the lattice, row by row, then cell by cell the points of the
+   side's edges inside the cell's, the middles its fan adds and its
+   triangles. */
+static int kek_brush_walk_cut_(const KEK_BrushPolygon_* poly, const KEK_BrushSide_* side, float grid,
+                               KEK_BrushWalk_* w) {
+    float xs[KEK_BRUSH_BREAKS_MAX_], ys[KEK_BRUSH_BREAKS_MAX_];
+    int column[KEK_BRUSH_POLYGON_MAX_];
+    int nx = kek_brush_breaks_(poly, side, 0, grid, xs), ny = kek_brush_breaks_(poly, side, 1, grid, ys);
+    int a0 = side->axis[0], a1 = side->axis[1];
+    uint32_t first = w->next;
+
+    if (!nx || !ny) {
+        return 0;
+    }
+    for (int i = 0; i < nx; ++i) {
+        for (int j = 0; j < ny; ++j) {
+            KEK_FVec3 p = side->c[0];
+            kek_brush_set_axis_(&p, a0, xs[i]);
+            kek_brush_set_axis_(&p, a1, ys[j]);
+            (void)kek_brush_emit_(w, p);
+        }
+    }
+    for (int k = 0; k < poly->count; ++k) {
+        int e = kek_brush_edge_of_(poly->lines[k]);
+        column[k] = poly->corner[k] ? -1
+            : (e & 1) ? kek_brush_column_(ys, ny, side->sign[1], kek_brush_axis_(poly->points[k], a1))
+                      : kek_brush_column_(xs, nx, side->sign[0], kek_brush_axis_(poly->points[k], a0));
+    }
+
+    for (int i = 0; i + 1 < nx; ++i) {
+        for (int j = 0; j + 1 < ny; ++j) {
+            const int at[4][2] = {{i, j}, {i + 1, j}, {i + 1, j + 1}, {i, j + 1}};
+            /* Whether each of the cell's edges is on the side's edge of the
+               same number, and where along it the cell is. */
+            const int outer[4] = {j == 0, i + 2 == nx, j + 2 == ny, i == 0};
+            const int place[4] = {i, j, i, j};
+            KEK_BrushPolygon_ cell;
+            KEK_BrushFan_ fan;
+            uint32_t index[KEK_BRUSH_POLYGON_MAX_ + KEK_BRUSH_MIDDLES_MAX_];
+
+            cell.count = 0;
+            for (int e = 0; e < 4; ++e) {
+                KEK_FVec3 p = side->c[0];
+                kek_brush_set_axis_(&p, a0, xs[at[e][0]]);
+                kek_brush_set_axis_(&p, a1, ys[at[e][1]]);
+                cell.points[cell.count] = p;
+                cell.lines[cell.count] = (1u << e) | (1u << ((e + 3) & 3));
+                cell.corner[cell.count] = (uint8_t)(e + 1);
+                index[cell.count++] = first + (uint32_t)(at[e][0] * ny + at[e][1]);
+                if (!outer[e]) {
+                    continue;
+                }
+                for (int k = 0; k < poly->count; ++k) {
+                    if (!poly->corner[k] && poly->lines[k] == 1u << e && column[k] == place[e]) {
+                        cell.points[cell.count] = poly->points[k];
+                        cell.lines[cell.count] = 1u << e;
+                        cell.corner[cell.count] = 0;
+                        index[cell.count++] = kek_brush_emit_(w, poly->points[k]);
+                    }
+                }
+            }
+            kek_brush_triangulate_(&cell, &fan);
+            for (int k = 0; k < fan.middles_count; ++k) {
+                index[cell.count + k] = kek_brush_emit_(w, fan.middles[k]);
+            }
+            for (int t = 0; t < fan.triangles_count; ++t) {
+                const uint8_t* tri = fan.triangles[t];
+                kek_brush_face_(w, index[tri[0]], index[tri[1]], index[tri[2]]);
+            }
+        }
+    }
+    return 1;
+}
+
+/* A side left whole: its polygon, then its middles, then its triangles. */
+static void kek_brush_walk_whole_(KEK_BrushPolygon_* poly, KEK_BrushWalk_* w) {
+    KEK_BrushFan_ fan;
+    uint32_t index[KEK_BRUSH_POLYGON_MAX_ + KEK_BRUSH_MIDDLES_MAX_];
+
+    kek_brush_triangulate_(poly, &fan);
+    for (int k = 0; k < poly->count; ++k) {
+        index[k] = kek_brush_emit_(w, poly->points[k]);
+    }
+    for (int k = 0; k < fan.middles_count; ++k) {
+        index[poly->count + k] = kek_brush_emit_(w, fan.middles[k]);
+    }
+    for (int t = 0; t < fan.triangles_count; ++t) {
+        const uint8_t* tri = fan.triangles[t];
+        kek_brush_face_(w, index[tri[0]], index[tri[1]], index[tri[2]]);
+    }
+}
+
+static int kek_brush_walk_side_(const KEK_Brush* b, int s, int cut, const KEK_BrushSources_* from,
+                                KEK_BrushWalk_* w) {
+    KEK_BrushPolygon_ poly;
+    KEK_BrushSide_ side;
+
+    if (!kek_brush_polygon_(b, s, from, cut, &poly)) {
+        return 0;
+    }
+    if (!cut) {
+        kek_brush_walk_whole_(&poly, w);
+        return 1;
+    }
+    kek_brush_side_(b, s, &side);
+    return kek_brush_walk_cut_(&poly, &side, from->grid, w);
+}
+
+static int kek_brush_grid_ok_(float grid) {
+    return grid > 0.f && grid <= FLT_MAX;
+}
+
+int kek_brush_walk_lit(const KEK_BrushCutList* brushes, const KEK_BrushCutList* others, uint16_t others_count,
+                       float grid, const KEK_BrushSink* sink) {
+    KEK_BrushSources_ from;
+    KEK_BrushWalk_ w;
+
+    if (!brushes || !sink || (brushes->count && !brushes->brushes) || (others_count && !others)
+        || !kek_brush_grid_ok_(grid)) {
+        return 0;
+    }
+    from.own = *brushes;
+    from.others = 0;
+    from.cut_others = others;
+    from.others_count = others_count;
+    from.grid = grid;
+    w.sink = sink;
+    w.next = 0;
+    for (uint16_t i = 0; i < brushes->count; ++i) {
+        const KEK_Brush* b = &brushes->brushes[i];
+        unsigned sides, cuts;
+        if (!kek_brush_valid_(b)) {
+            continue;
+        }
+        sides = kek_brush_sides_(b);
+        cuts = brushes->cuts ? brushes->cuts[i] : 0u;
+        for (int s = 0; s < 6; ++s) {
+            if (!((sides >> s) & 1u)) {
+                continue;
+            }
+            if (sink->side) {
+                sink->side(sink->context, i, s);
+            }
+            if (!kek_brush_walk_side_(b, s, (int)((cuts >> s) & 1u), &from, &w)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+int kek_brush_walk_lit_side(const KEK_Brush* brush, int side, int cut, float grid, const KEK_BrushSink* sink) {
+    KEK_BrushSources_ from;
+    KEK_BrushWalk_ w;
+
+    if (!brush || !sink || side < 0 || side > 5 || !kek_brush_valid_(brush) || !kek_brush_grid_ok_(grid)) {
+        return 0;
+    }
+    from.own.brushes = brush;
+    from.own.count = 1;
+    from.own.cuts = 0;
+    from.others = 0;
+    from.cut_others = 0;
+    from.others_count = 0;
+    from.grid = grid;
+    w.sink = sink;
+    w.next = 0;
+    if (sink->side) {
+        sink->side(sink->context, 0, side);
+    }
+    return kek_brush_walk_side_(brush, side, cut, &from, &w);
+}
+
+/* The lit model as the walk goes: counted with m null, then filled. */
+typedef struct KEK_BrushBuild_ {
+    KEK_model* m;
+    KEK_FVec3* positions;
+    const KEK_Brush* brushes;
+    uint32_t verts, faces;
+    int side;
+    uint8_t color;
+    int textured;
+    float repeat;
+} KEK_BrushBuild_;
+
+static void kek_brush_build_side_(void* context, uint16_t brush, int side) {
+    KEK_BrushBuild_* b = (KEK_BrushBuild_*)context;
+    b->side = side;
+    b->color = b->brushes[brush].color;
+}
+
+static void kek_brush_build_vertex_(void* context, KEK_FVec3 p) {
+    KEK_BrushBuild_* b = (KEK_BrushBuild_*)context;
+    if (b->positions && b->verts < b->m->verts_count) {
+        b->positions[b->verts] = p;
+    }
+    ++b->verts;
+}
+
+static void kek_brush_build_face_(void* context, uint32_t a, uint32_t c, uint32_t d) {
+    KEK_BrushBuild_* b = (KEK_BrushBuild_*)context;
+    if (b->m && b->faces < b->m->faces_count) {
+        KEK_model* m = b->m;
+        uint16_t f = (uint16_t)b->faces;
+        m->faces[f] = (KEK_model_face){(uint16_t)a, (uint16_t)c, (uint16_t)d};
+        m->face_colors[f] = b->color;
+        if (b->textured) {
+            uint16_t uv = (uint16_t)(f * 3u);
+            m->uvs[uv] = kek_brush_uv_(b->positions[a], b->side, b->repeat);
+            m->uvs[uv + 1] = kek_brush_uv_(b->positions[c], b->side, b->repeat);
+            m->uvs[uv + 2] = kek_brush_uv_(b->positions[d], b->side, b->repeat);
+            m->face_uvs[f] = (KEK_model_face_uv){uv, (uint16_t)(uv + 1u), (uint16_t)(uv + 2u)};
+        }
+    }
+    ++b->faces;
+}
+
+KEK_ModelHandle kek_brush_model_lit(KEK_engine* e, const KEK_BrushCutList* brushes, const KEK_BrushCutList* others,
+                                    uint16_t others_count, float grid, const uint8_t* shades,
+                                    uint32_t shades_count, KEK_TextureHandle texture, float repeat) {
+    KEK_BrushBuild_ build;
+    KEK_BrushSink sink;
+    KEK_ModelHandle handle;
+    unsigned flags;
+    size_t mark;
+
+    if (!e || !brushes || !brushes->brushes || brushes->count == 0 || brushes->count > KEK_BRUSH_MODEL_MAX
+        || !shades) {
+        return KEK_MODEL_HANDLE_INVALID;
+    }
+    memset(&build, 0, sizeof(build));
+    build.brushes = brushes->brushes;
+    build.textured = kek_texture_get(e, texture) != 0;
+    build.repeat = repeat;
+    if (build.textured && !(repeat > 0.f && repeat <= FLT_MAX)) {
+        return KEK_MODEL_HANDLE_INVALID;
+    }
+    sink.context = &build;
+    sink.side = kek_brush_build_side_;
+    sink.vertex = kek_brush_build_vertex_;
+    sink.face = kek_brush_build_face_;
+
+    /* Counted first, as kek_brush_model_joined counts. */
+    if (!kek_brush_walk_lit(brushes, others, others_count, grid, &sink) || build.verts == 0
+        || build.verts > 65535u || build.faces == 0 || build.faces > 65535u / 3u || build.verts != shades_count) {
+        return KEK_MODEL_HANDLE_INVALID;
+    }
+    flags = KEK_MODEL_WIDE_VERTS | KEK_MODEL_FACE_COLORS | KEK_MODEL_VERTEX_SHADE
+          | (build.textured ? KEK_MODEL_FACE_UVS : 0u);
+    handle = kek_model_create(e, (uint16_t)build.verts, (uint16_t)build.faces,
+                              (uint16_t)(build.textured ? build.faces * 3u : 0u), flags);
+    build.m = kek_model_get(e, handle);
+    if (!build.m) {
+        return KEK_MODEL_HANDLE_INVALID;
+    }
+    mark = kek_arena_temp_mark(&e->arena);
+    build.positions = (KEK_FVec3*)kek_arena_temp(&e->arena, (size_t)build.verts * sizeof(KEK_FVec3));
+    if (!build.positions) {
+        kek_model_destroy(e, handle);
+        return KEK_MODEL_HANDLE_INVALID;
+    }
+    build.verts = 0;
+    build.faces = 0;
+    (void)kek_brush_walk_lit(brushes, others, others_count, grid, &sink);
+    kek_brush_quantise_(build.m, build.positions);
+    kek_arena_temp_release(&e->arena, mark);
+    memcpy(build.m->shades, shades, shades_count);
+    build.m->texture = build.textured ? texture : KEK_TEXTURE_HANDLE_INVALID;
+    build.m->owns_texture = 0;
     return handle;
 }

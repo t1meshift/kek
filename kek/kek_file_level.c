@@ -8,8 +8,9 @@
 #include "kek_file_model.h"
 #include "kek_internal.h"
 
-/* The sections version 1 knows, in the order the writer writes them and the
-   loader reads them. */
+/* The sections this loader knows, in the order the writer writes them and
+   the loader reads them: the eight every file has, then baked light's,
+   which only a lit level has. */
 enum {
     KLF_STRS_,
     KLF_TEXS_,
@@ -19,6 +20,12 @@ enum {
     KLF_PORT_,
     KLF_SPWN_,
     KLF_INST_,
+    KLF_BASE_,
+    KLF_LITE_ = KLF_BASE_,
+    KLF_BAKE_,
+    KLF_CUTS_,
+    KLF_SHAD_,
+    KLF_RLIT_,
     KLF_KNOWN_
 };
 
@@ -36,7 +43,18 @@ static const KEK_FileLevelKnown_ KEK_FILE_LEVEL_KNOWN_[KLF_KNOWN_] = {
     {{'P', 'O', 'R', 'T'}, (uint32_t)sizeof(KEK_FileLevel_Portal)},
     {{'S', 'P', 'W', 'N'}, (uint32_t)sizeof(KEK_FileLevel_Spawn)},
     {{'I', 'N', 'S', 'T'}, (uint32_t)sizeof(KEK_FileLevel_Instance)},
+    {{'L', 'I', 'T', 'E'}, (uint32_t)sizeof(KEK_FileLevel_Light)},
+    {{'B', 'A', 'K', 'E'}, (uint32_t)sizeof(KEK_FileLevel_Bake)},
+    {{'C', 'U', 'T', 'S'}, 1u},
+    {{'S', 'H', 'A', 'D'}, 1u},
+    {{'R', 'L', 'I', 'T'}, (uint32_t)sizeof(KEK_FileLevel_RoomLight)},
 };
+
+/* Sections whose records are bytes, read in one go: their record size has
+   to be exactly one, as there is nothing to step over. */
+static int kek_file_level_bytes_(int k) {
+    return k == KLF_STRS_ || k == KLF_CUTS_ || k == KLF_SHAD_;
+}
 
 /* ---- Record checks, shared by the loader and the writer ---- */
 
@@ -104,6 +122,43 @@ static int kek_file_level_instance_ok_(const KEK_FileLevel_Instance* in, uint32_
         }
     }
     return 1;
+}
+
+static int kek_file_level_light_ok_(const KEK_FileLevel_Light* l) {
+    return kek_file_level_finite_(l->position[0]) && kek_file_level_finite_(l->position[1])
+        && kek_file_level_finite_(l->position[2]) && l->brightness >= 0.f && l->brightness <= FLT_MAX
+        && l->radius > 0.f && l->radius <= FLT_MAX;
+}
+
+static int kek_file_level_bake_ok_(const KEK_FileLevel_Bake* b) {
+    return b->grid > 0.f && b->grid <= FLT_MAX && b->ambient >= 0.f && b->ambient <= 1.f;
+}
+
+static int kek_file_level_room_light_ok_(const KEK_FileLevel_RoomLight* l) {
+    return kek_file_level_finite_(l->direction[0]) && kek_file_level_finite_(l->direction[1])
+        && kek_file_level_finite_(l->direction[2]) && l->ambient >= 0.f && l->ambient <= 1.f
+        && l->brightness >= 0.f && l->brightness <= 1.f;
+}
+
+static KEK_FileLevel_Light kek_file_level_light_record_(const KEK_LevelLight* in) {
+    KEK_FileLevel_Light out;
+    memset(&out, 0, sizeof(out));
+    out.position[0] = in->position.x;
+    out.position[1] = in->position.y;
+    out.position[2] = in->position.z;
+    out.brightness = in->brightness;
+    out.radius = in->radius;
+    return out;
+}
+
+static KEK_FileLevel_RoomLight kek_file_level_room_light_record_(const KEK_LevelRoomLight* in) {
+    KEK_FileLevel_RoomLight out;
+    out.direction[0] = in->direction.x;
+    out.direction[1] = in->direction.y;
+    out.direction[2] = in->direction.z;
+    out.ambient = in->ambient;
+    out.brightness = in->brightness;
+    return out;
 }
 
 static KEK_FileLevel_Box kek_file_level_box_(KEK_AABB b) {
@@ -181,6 +236,9 @@ typedef struct KEK_FileLevelStage_ {
     KEK_LevelRoomDesc* rooms;
     KEK_LevelPortalDesc* portals;
     KEK_FileLevel_Spawn spawn;
+    /* Baked light, when the file has BAKE: what kek_level_build takes. */
+    int lit;
+    KEK_LevelBaked baked;
 } KEK_FileLevelStage_;
 
 static KEK_FileLevelError kek_file_level_fail_(KEK_Level* level, KEK_FileLevelError error, uint32_t index) {
@@ -199,7 +257,8 @@ static KEK_FileLevelError kek_file_level_directory_(KEK_FileLevelStage_* st, con
                                                     uint32_t* out_index) {
     static const uint32_t limits[KLF_KNOWN_] = {
         KEK_FILE_LEVEL_STRINGS_MAX, KEK_FILE_LEVEL_TEXTURES_MAX, KEK_FILE_LEVEL_MODELS_MAX,
-        KEK_LEVEL_ROOMS_MAX, KEK_LEVEL_SOLIDS_MAX, KEK_LEVEL_PORTALS_MAX, 1u, 0u
+        KEK_LEVEL_ROOMS_MAX, KEK_LEVEL_SOLIDS_MAX, KEK_LEVEL_PORTALS_MAX, 1u, 0u,
+        KEK_LEVEL_LIGHTS_MAX, 1u, KEK_LEVEL_SOLIDS_MAX, KEK_FILE_LEVEL_SHADES_MAX, KEK_LEVEL_ROOMS_MAX
     };
 
     for (uint16_t i = 0; i < count; ++i) {
@@ -220,7 +279,8 @@ static KEK_FileLevelError kek_file_level_directory_(KEK_FileLevelStage_* st, con
             continue;
         }
         if (st->known[k] || s->record_size < KEK_FILE_LEVEL_KNOWN_[k].record_size
-            || (k == KLF_STRS_ && s->record_size != 1u) || (k == KLF_SPWN_ && s->count != 1u)) {
+            || (kek_file_level_bytes_(k) && s->record_size != 1u)
+            || ((k == KLF_SPWN_ || k == KLF_BAKE_) && s->count != 1u)) {
             return KEK_FILE_LEVEL_BAD_SECTION;
         }
         if (s->count > (k == KLF_INST_ ? capacity : limits[k])) {
@@ -407,6 +467,133 @@ static KEK_FileLevelError kek_file_level_read_instances_(KEK_AssetStream* stream
     return KEK_FILE_LEVEL_OK;
 }
 
+/* One section of bytes into a temporary, in one read. */
+static uint8_t* kek_file_level_read_bytes_(KEK_engine* e, KEK_AssetStream* stream, const KEK_FileLevel_Section* s,
+                                           KEK_FileLevelError* error) {
+    uint8_t* bytes = (uint8_t*)kek_arena_temp(&e->arena, s->count);
+    if (!bytes) {
+        *error = KEK_FILE_LEVEL_NO_MEMORY;
+        return 0;
+    }
+    if (s->count > 0 && (!kek_asset_seek(stream, s->offset) || !kek_file_level_exact_(stream, bytes, s->count))) {
+        *error = KEK_FILE_LEVEL_BAD_SECTION;
+        return 0;
+    }
+    return bytes;
+}
+
+static KEK_FileLevelError kek_file_level_from_level_(KEK_LevelError error);
+
+/* The shades against the geometry, now rather than in kek_level_build, so
+   that a file whose SHAD does not fit costs no texture or model loads
+   either. The room's group textures are not looked at. */
+static KEK_FileLevelError kek_file_level_check_light_(KEK_engine* e, const KEK_FileLevelStage_* st,
+                                                      uint32_t* out_index) {
+    KEK_LevelDesc desc;
+    KEK_BrushCutList* lists;
+    KEK_LevelError error;
+    uint16_t index = 0;
+
+    lists = (KEK_BrushCutList*)kek_arena_temp(
+        &e->arena, (size_t)KEK_LEVEL_ROOM_MODELS * st->counts[KLF_ROOM_] * sizeof(KEK_BrushCutList));
+    if (!lists) {
+        return KEK_FILE_LEVEL_NO_MEMORY;
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.rooms = st->rooms;
+    desc.rooms_count = (uint16_t)st->counts[KLF_ROOM_];
+    error = kek_level_check_baked(&desc, desc.rooms_count, kek_level_room_of, &st->baked, lists, 0, &index);
+    *out_index = index;
+    return kek_file_level_from_level_(error);
+}
+
+/* Baked light: the lights checked and let go, then, when there is a BAKE,
+   the cuts, the shades and the rooms' lights staged for kek_level_build,
+   which checks the shades against the geometry. */
+static KEK_FileLevelError kek_file_level_read_light_(KEK_engine* e, KEK_AssetStream* stream,
+                                                     KEK_FileLevelStage_* st, uint32_t* out_index) {
+    KEK_FileLevelReader_ r;
+    KEK_FileLevel_Bake bake;
+    KEK_FileLevelError error = KEK_FILE_LEVEL_OK;
+    KEK_LevelRoomLight* rooms;
+
+    *out_index = 0;
+    if (st->counts[KLF_LITE_]
+        && !kek_file_level_begin_(&r, stream, st->known[KLF_LITE_], (uint32_t)sizeof(KEK_FileLevel_Light))) {
+        return KEK_FILE_LEVEL_BAD_SECTION;
+    }
+    for (uint32_t i = 0; i < st->counts[KLF_LITE_]; ++i) {
+        KEK_FileLevel_Light l;
+        *out_index = i;
+        if (!kek_file_level_next_(&r, &l)) {
+            return KEK_FILE_LEVEL_BAD_SECTION;
+        }
+        if (!kek_file_level_light_ok_(&l)) {
+            return KEK_FILE_LEVEL_BAD_LIGHT;
+        }
+    }
+    *out_index = 0;
+    if (!st->known[KLF_BAKE_]) {
+        /* Unlit, as a file written before light; half of a bake is broken. */
+        return st->known[KLF_CUTS_] || st->known[KLF_SHAD_] || st->known[KLF_RLIT_] ? KEK_FILE_LEVEL_BAD_LIGHT
+                                                                                    : KEK_FILE_LEVEL_OK;
+    }
+    if (!st->known[KLF_CUTS_] || !st->known[KLF_SHAD_] || !st->known[KLF_RLIT_]
+        || st->counts[KLF_CUTS_] != st->counts[KLF_BRSH_] || st->counts[KLF_RLIT_] != st->counts[KLF_ROOM_]) {
+        return KEK_FILE_LEVEL_BAD_LIGHT;
+    }
+    if (!kek_file_level_begin_(&r, stream, st->known[KLF_BAKE_], (uint32_t)sizeof(KEK_FileLevel_Bake))
+        || !kek_file_level_next_(&r, &bake)) {
+        return KEK_FILE_LEVEL_BAD_SECTION;
+    }
+    if (!kek_file_level_bake_ok_(&bake)) {
+        return KEK_FILE_LEVEL_BAD_LIGHT;
+    }
+
+    st->baked.grid = bake.grid;
+    st->baked.cuts = kek_file_level_read_bytes_(e, stream, st->known[KLF_CUTS_], &error);
+    st->baked.cuts_count = st->counts[KLF_CUTS_];
+    if (!st->baked.cuts) {
+        return error;
+    }
+    for (uint32_t i = 0; i < st->baked.cuts_count; ++i) {
+        if (st->baked.cuts[i] > KEK_BRUSH_ALL) {
+            *out_index = i;
+            return KEK_FILE_LEVEL_BAD_LIGHT;
+        }
+    }
+    st->baked.shades = kek_file_level_read_bytes_(e, stream, st->known[KLF_SHAD_], &error);
+    st->baked.shades_count = st->counts[KLF_SHAD_];
+    if (!st->baked.shades) {
+        return error;
+    }
+    rooms = (KEK_LevelRoomLight*)kek_arena_temp(&e->arena, sizeof(KEK_LevelRoomLight) * st->counts[KLF_RLIT_]);
+    if (!rooms) {
+        return KEK_FILE_LEVEL_NO_MEMORY;
+    }
+    if (st->counts[KLF_RLIT_]
+        && !kek_file_level_begin_(&r, stream, st->known[KLF_RLIT_], (uint32_t)sizeof(KEK_FileLevel_RoomLight))) {
+        return KEK_FILE_LEVEL_BAD_SECTION;
+    }
+    for (uint32_t i = 0; i < st->counts[KLF_RLIT_]; ++i) {
+        KEK_FileLevel_RoomLight l;
+        *out_index = i;
+        if (!kek_file_level_next_(&r, &l)) {
+            return KEK_FILE_LEVEL_BAD_SECTION;
+        }
+        if (!kek_file_level_room_light_ok_(&l)) {
+            return KEK_FILE_LEVEL_BAD_LIGHT;
+        }
+        rooms[i].direction = (KEK_FVec3){l.direction[0], l.direction[1], l.direction[2]};
+        rooms[i].ambient = l.ambient;
+        rooms[i].brightness = l.brightness;
+    }
+    st->baked.rooms = rooms;
+    st->baked.rooms_count = (uint16_t)st->counts[KLF_RLIT_];
+    st->lit = 1;
+    return kek_file_level_check_light_(e, st, out_index);
+}
+
 static KEK_FileLevelError kek_file_level_from_level_(KEK_LevelError error) {
     switch (error) {
     case KEK_LEVEL_OK:
@@ -417,6 +604,8 @@ static KEK_FileLevelError kek_file_level_from_level_(KEK_LevelError error) {
         return KEK_FILE_LEVEL_BAD_ROOM;
     case KEK_LEVEL_BAD_PORTAL:
         return KEK_FILE_LEVEL_BAD_PORTAL;
+    case KEK_LEVEL_BAD_LIGHT:
+        return KEK_FILE_LEVEL_BAD_LIGHT;
     case KEK_LEVEL_NO_MEMORY:
     default:
         return KEK_FILE_LEVEL_NO_MEMORY;
@@ -456,6 +645,7 @@ static KEK_FileLevelError kek_file_level_build_(KEK_engine* e, KEK_FileLevelStag
     desc.portals_count = (uint16_t)st->counts[KLF_PORT_];
     desc.spawn = (KEK_FVec3){st->spawn.position[0], st->spawn.position[1], st->spawn.position[2]};
     desc.spawn_yaw = st->spawn.yaw;
+    desc.baked = st->lit ? &st->baked : 0;
     error = kek_level_build(e, level, &desc);
     if (error != KEK_LEVEL_OK) {
         *out_index = level->error_index;
@@ -501,6 +691,9 @@ static KEK_FileLevelError kek_file_level_read_(KEK_engine* e, KEK_AssetStream* s
     }
     if (error == KEK_FILE_LEVEL_OK) {
         error = kek_file_level_read_instances_(stream, st, instances, out_index);
+    }
+    if (error == KEK_FILE_LEVEL_OK) {
+        error = kek_file_level_read_light_(e, stream, st, out_index);
     }
     return error;
 }
@@ -674,6 +867,76 @@ static uint32_t kek_file_level_strings_size_(const KEK_FileLevelDesc* desc, KEK_
     return total;
 }
 
+static void kek_file_level_room_of_(const void* desc, uint16_t r, KEK_LevelBakeRoom* out) {
+    const KEK_FileLevelRoom* room = &((const KEK_FileLevelDesc*)desc)->rooms[r];
+    for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
+        out->groups[g].brushes = room->models[g].brushes;
+        out->groups[g].count = room->models[g].count;
+    }
+    out->volume = room->volume;
+    out->volume_count = room->volume_count;
+}
+
+KEK_LevelError kek_file_level_bake(const KEK_FileLevelDesc* desc, const KEK_LevelLighting* lighting,
+                                   KEK_LevelBaked* out, uint16_t* out_index) {
+    if (out_index) {
+        *out_index = 0;
+    }
+    if (!desc || (desc->rooms_count && !desc->rooms)) {
+        return KEK_LEVEL_TOO_MANY;
+    }
+    return kek_level_bake_rooms(desc, desc->rooms_count, kek_file_level_room_of_, lighting, out, out_index);
+}
+
+/* The lights and the bake through the loader's checks, the shades counted
+   against the geometry as kek_level_build will count them. */
+static KEK_FileLevelError kek_file_level_check_light_desc_(const KEK_FileLevelDesc* desc, uint16_t* index) {
+    KEK_BrushCutList lists[KEK_LEVEL_ROOMS_MAX * KEK_LEVEL_ROOM_MODELS];
+    const KEK_LevelLighting* lighting = desc->lighting;
+    KEK_FileLevel_Bake bake;
+
+    *index = 0;
+    if (lighting) {
+        if (lighting->lights_count > KEK_LEVEL_LIGHTS_MAX) {
+            return KEK_FILE_LEVEL_TOO_MANY;
+        }
+        if (lighting->lights_count && !lighting->lights) {
+            return KEK_FILE_LEVEL_BAD_LIGHT;
+        }
+        for (uint16_t i = 0; i < lighting->lights_count; ++i) {
+            KEK_FileLevel_Light l = kek_file_level_light_record_(&lighting->lights[i]);
+            *index = i;
+            if (!kek_file_level_light_ok_(&l)) {
+                return KEK_FILE_LEVEL_BAD_LIGHT;
+            }
+        }
+        *index = 0;
+    }
+    if (desc->baked) {
+        KEK_LevelError error;
+        memset(&bake, 0, sizeof(bake));
+        bake.grid = desc->baked->grid;
+        bake.ambient = lighting ? lighting->ambient : 0.f;
+        if (!kek_file_level_bake_ok_(&bake) || desc->baked->shades_count > KEK_FILE_LEVEL_SHADES_MAX) {
+            return KEK_FILE_LEVEL_BAD_LIGHT;
+        }
+        error = kek_level_check_baked(desc, desc->rooms_count, kek_file_level_room_of_, desc->baked, lists, 0,
+                                      index);
+        if (error != KEK_LEVEL_OK) {
+            return error == KEK_LEVEL_TOO_MANY ? KEK_FILE_LEVEL_TOO_MANY : KEK_FILE_LEVEL_BAD_LIGHT;
+        }
+        for (uint16_t r = 0; r < desc->rooms_count; ++r) {
+            KEK_FileLevel_RoomLight l = kek_file_level_room_light_record_(&desc->baked->rooms[r]);
+            *index = r;
+            if (!kek_file_level_room_light_ok_(&l)) {
+                return KEK_FILE_LEVEL_BAD_LIGHT;
+            }
+        }
+        *index = 0;
+    }
+    return KEK_FILE_LEVEL_OK;
+}
+
 /* Every record through the loader's checks, before the file is opened, so a
    refused desc leaves no file behind. */
 static KEK_FileLevelError kek_file_level_check_desc_(const KEK_FileLevelDesc* desc, uint32_t* out_brushes,
@@ -736,27 +999,42 @@ static KEK_FileLevelError kek_file_level_check_desc_(const KEK_FileLevelDesc* de
         }
     }
     *index = 0;
-    return KEK_FILE_LEVEL_OK;
+    return kek_file_level_check_light_desc_(desc, index);
 }
 
-/* All eight sections, empty ones too, in the order of KLF_*: the offsets are
-   known before anything is written, since every size is. */
+/* The eight sections every file has, empty ones too, then LITE when there
+   are lights and the four of a bake when there is one, in the order of
+   KLF_*: the offsets are known before anything is written, since every size
+   is. */
 static void kek_file_level_write_body_(KEK_FileLevelWriter_* w, const KEK_FileLevelDesc* desc, uint32_t strings,
                                        uint32_t brushes) {
+    const KEK_LevelBaked* baked = desc->baked;
+    const uint16_t lights = desc->lighting ? desc->lighting->lights_count : 0u;
     const uint32_t counts[KLF_KNOWN_] = {strings, desc->textures_count, desc->models_count, desc->rooms_count,
-                                         brushes, desc->portals_count, 1u, desc->instances_count};
+                                         brushes, desc->portals_count, 1u, desc->instances_count,
+                                         lights, 1u, baked ? baked->cuts_count : 0u,
+                                         baked ? baked->shades_count : 0u, desc->rooms_count};
+    int written[KLF_KNOWN_];
     KEK_FileLevel_Header hdr;
-    uint32_t offset = (uint32_t)(sizeof(hdr) + KLF_KNOWN_ * sizeof(KEK_FileLevel_Section));
-    uint32_t first = 0, string_at = 0;
+    uint32_t offset, first = 0, string_at = 0;
+    uint16_t sections = 0;
     KEK_FileLevel_Spawn spawn;
 
+    for (int k = 0; k < KLF_KNOWN_; ++k) {
+        written[k] = k < KLF_BASE_ || (k == KLF_LITE_ && lights > 0) || (k > KLF_LITE_ && baked);
+        sections = (uint16_t)(sections + written[k]);
+    }
+    offset = (uint32_t)(sizeof(hdr) + sections * sizeof(KEK_FileLevel_Section));
     memset(&hdr, 0, sizeof(hdr));
     memcpy(hdr.magic, "KLVL", 4);
     hdr.version = KEK_FILE_LEVEL_VERSION;
-    hdr.sections_count = KLF_KNOWN_;
+    hdr.sections_count = sections;
     kek_file_level_put_(w, &hdr, sizeof(hdr));
     for (int k = 0; k < KLF_KNOWN_; ++k) {
         KEK_FileLevel_Section s;
+        if (!written[k]) {
+            continue;
+        }
         memcpy(s.tag, KEK_FILE_LEVEL_KNOWN_[k].tag, 4);
         s.offset = offset;
         s.count = counts[k];
@@ -813,6 +1091,23 @@ static void kek_file_level_write_body_(KEK_FileLevelWriter_* w, const KEK_FileLe
     for (uint16_t i = 0; i < desc->instances_count; ++i) {
         KEK_FileLevel_Instance in = kek_file_level_instance_record_(&desc->instances[i]);
         kek_file_level_put_(w, &in, sizeof(in));
+    }
+    for (uint16_t i = 0; i < lights; ++i) {
+        KEK_FileLevel_Light l = kek_file_level_light_record_(&desc->lighting->lights[i]);
+        kek_file_level_put_(w, &l, sizeof(l));
+    }
+    if (baked) {
+        KEK_FileLevel_Bake bake;
+        memset(&bake, 0, sizeof(bake));
+        bake.grid = baked->grid;
+        bake.ambient = desc->lighting ? desc->lighting->ambient : 0.f;
+        kek_file_level_put_(w, &bake, sizeof(bake));
+        kek_file_level_put_(w, baked->cuts, baked->cuts_count);
+        kek_file_level_put_(w, baked->shades, baked->shades_count);
+        for (uint16_t r = 0; r < desc->rooms_count; ++r) {
+            KEK_FileLevel_RoomLight l = kek_file_level_room_light_record_(&baked->rooms[r]);
+            kek_file_level_put_(w, &l, sizeof(l));
+        }
     }
 }
 

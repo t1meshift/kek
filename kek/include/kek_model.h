@@ -153,6 +153,14 @@ struct KEK_model {
     KEK_model_tag* tags;
     KEK_model_tag_frame* tag_frames;
     uint16_t tags_count;
+    /* Under KEK_MODEL_VERTEX_SHADE, a brightness per vertex, verts_count of
+       them, shared by every frame: 255 is the colour as it is and 0 the
+       darkest row of the shading table, the scale kek_3d_set_light's ambient
+       is on. The model is then drawn with these instead of the engine's
+       light: no Lambert, nothing per face, the shade interpolated across each
+       triangle and dithered as fog is. Null without the flag. Baked level
+       light is what fills it (kek_level.h). */
+    uint8_t* shades;
 };
 
 /* Which per-face arrays a model has beyond vertices and faces. */
@@ -161,12 +169,16 @@ struct KEK_model {
 /* verts_wide instead of verts: two bytes an axis. Not a per-face array, but
    it is chosen at creation like them. */
 #define KEK_MODEL_WIDE_VERTS 4u
+/* shades: a brightness per vertex, which the draw takes instead of the
+   engine's light. */
+#define KEK_MODEL_VERTEX_SHADE 8u
 
 /* A model with room for exactly this many vertices, faces and, under
    KEK_MODEL_FACE_UVS, UVs, zeroed, its counts set to the sizes asked for:
    colors_count and face_uvs_count are faces_count when the flag is there and
    0, with a null array, when it is not; uvs_count is 0 without the flag.
-   Under KEK_MODEL_WIDE_VERTS verts is null and verts_wide is set. The
+   Under KEK_MODEL_WIDE_VERTS verts is null and verts_wide is set; under
+   KEK_MODEL_VERTEX_SHADE shades has verts_count bytes, zeroed. The
    storage comes from the engine's arena, all of it in one block, so the sizes
    have to be known up front — there is no growing a model later.
    KEK_MODEL_HANDLE_INVALID when the arena or the handle table is full. */

@@ -107,6 +107,8 @@ static void good_desc(void) {
     desc.instances_count = 3;
     desc.spawn = (KEK_FVec3){2.f, 0.f, 1.f};
     desc.spawn_yaw = 0.5f;
+    desc.lighting = 0;
+    desc.baked = 0;
 }
 
 /* ---- Files ---- */
@@ -216,8 +218,8 @@ static void parse(void) {
     kek_test_file_clear(&level_file);
     kek_test_file_bytes(&level_file, written[0].bytes, written[0].size);
     memcpy(source, level_file.bytes, level_file.size);
-    sections_count = SECTIONS;
-    for (unsigned k = 0; k < SECTIONS; ++k) {
+    sections_count = (unsigned)source[6] | (unsigned)source[7] << 8;
+    for (unsigned k = 0; k < sections_count; ++k) {
         size_t entry = HEADER_SIZE + k * ENTRY_SIZE;
         memcpy(sections[k].tag, source + entry, 4);
         sections[k].data = source + get_u32(entry + 4);
@@ -441,12 +443,12 @@ void test_a_level_without_instances_or_textures_loads(void) {
 }
 
 void test_an_unknown_section_is_skipped(void) {
-    static const uint8_t light[15] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    static const uint8_t extra[15] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
 
     parse();
     /* First and last, so that it is skipped wherever it is. */
     memmove(&sections[1], &sections[0], sizeof(sections[0]) * sections_count);
-    sections[0] = (Section){light, 5, 3, 5, {'L', 'I', 'T', 'E'}};
+    sections[0] = (Section){extra, 5, 3, 5, {'X', 'T', 'R', 'A'}};
     sections[sections_count + 1] = (Section){0, 0, 0, 0, {'l', 'i', 't', 'e'}};
     sections_count += 2;
     relayout();
@@ -797,6 +799,222 @@ void test_a_short_write_is_reported(void) {
     TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, write_level());
 }
 
+/* ---- Baked light ----
+
+   The good level lit by one light in the first room and baked; the five
+   sections it adds after the eight (LITE, BAKE, CUTS, SHAD, RLIT). */
+
+enum { LITE = SECTIONS, BAKE, CUTS, SHAD, RLIT };
+#define LIT_SECTIONS 13u
+
+static KEK_LevelLight lit_light;
+static KEK_LevelLighting lighting;
+static uint8_t lit_cuts[8];
+static uint8_t lit_shades[4096];
+static KEK_LevelRoomLight lit_rooms[2];
+static KEK_LevelBaked baked;
+
+static void lit_desc(void) {
+    lit_light.position = (KEK_FVec3){2.f, 2.f, 2.f};
+    lit_light.brightness = 1.5f;
+    lit_light.radius = 5.f;
+    memset(&lighting, 0, sizeof(lighting));
+    lighting.lights = &lit_light;
+    lighting.lights_count = 1;
+    lighting.ambient = 0.2f;
+    lighting.grid = 1.f;
+    memset(&baked, 0, sizeof(baked));
+    baked.cuts = lit_cuts;
+    baked.cuts_count = sizeof(lit_cuts);
+    baked.shades = lit_shades;
+    baked.shades_count = sizeof(lit_shades);
+    baked.rooms = lit_rooms;
+    baked.rooms_count = 2;
+    TEST_ASSERT_EQUAL_INT(KEK_LEVEL_OK, kek_file_level_bake(&desc, &lighting, &baked, 0));
+    desc.lighting = &lighting;
+    desc.baked = &baked;
+}
+
+static void write_lit(void) {
+    lit_desc();
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, write_level());
+}
+
+void test_a_lit_level_round_trips(void) {
+    static const char* const tags[LIT_SECTIONS - SECTIONS] = {"LITE", "BAKE", "CUTS", "SHAD", "RLIT"};
+    static const uint32_t sizes[LIT_SECTIONS - SECTIONS] = {24, 12, 1, 1, 20};
+    uint32_t shade_at = 0;
+
+    write_lit();
+    TEST_ASSERT_EQUAL_UINT8(LIT_SECTIONS, level_file.bytes[6]);
+    for (unsigned k = SECTIONS; k < LIT_SECTIONS; ++k) {
+        TEST_ASSERT_EQUAL_MEMORY(tags[k - SECTIONS], level_file.bytes + HEADER_SIZE + (size_t)k * ENTRY_SIZE, 4);
+        TEST_ASSERT_EQUAL_UINT32(sizes[k - SECTIONS], get_u32(HEADER_SIZE + k * ENTRY_SIZE + 12));
+    }
+    TEST_ASSERT_EQUAL_UINT32(3, get_u32(HEADER_SIZE + CUTS * ENTRY_SIZE + 8));
+    TEST_ASSERT_EQUAL_UINT32(baked.shades_count, get_u32(HEADER_SIZE + SHAD * ENTRY_SIZE + 8));
+    {
+        float grid, radius;
+        memcpy(&grid, level_file.bytes + at(BAKE, 0, 0), 4);
+        memcpy(&radius, level_file.bytes + at(LITE, 0, 16), 4);
+        TEST_ASSERT_EQUAL_FLOAT(1.f, grid);
+        TEST_ASSERT_EQUAL_FLOAT(5.f, radius);
+    }
+
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
+    assert_good_level();
+    for (uint16_t r = 0; r < 2; ++r) {
+        TEST_ASSERT_EQUAL_UINT8(1, level.rooms[r].lit);
+        TEST_ASSERT_EQUAL_MEMORY(&lit_rooms[r], &level.rooms[r].light, sizeof(KEK_LevelRoomLight));
+        for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
+            KEK_model* m = kek_model_get(&e, level.rooms[r].models[g]);
+            if (!m) {
+                continue;
+            }
+            TEST_ASSERT_NOT_NULL(m->shades);
+            TEST_ASSERT_EQUAL_MEMORY(lit_shades + shade_at, m->shades, m->verts_count);
+            shade_at += m->verts_count;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(baked.shades_count, shade_at);
+    /* The floor under the light is cut, something to load. */
+    TEST_ASSERT_TRUE((lit_cuts[1] & KEK_BRUSH_POS_Y) != 0);
+}
+
+void test_a_level_without_light_loads_unlit(void) {
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
+    for (uint16_t r = 0; r < 2; ++r) {
+        TEST_ASSERT_EQUAL_UINT8(0, level.rooms[r].lit);
+        TEST_ASSERT_NULL(kek_model_get(&e, level.rooms[r].models[0])->shades);
+    }
+    /* Lights alone, never baked: written, checked, and the level unlit. */
+    lit_desc();
+    desc.baked = 0;
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, write_level());
+    TEST_ASSERT_EQUAL_UINT8(SECTIONS + 1, level_file.bytes[6]);
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
+    TEST_ASSERT_EQUAL_UINT8(0, level.rooms[0].lit);
+}
+
+void test_every_truncation_of_a_lit_level_is_rejected(void) {
+    size_t full;
+    write_lit();
+    full = level_file.size;
+    for (size_t size = 0; size < full; ++size) {
+        KEK_FileLevelError error;
+        assets[0].size = size;
+        error = load();
+        TEST_ASSERT_NOT_EQUAL_INT(KEK_FILE_LEVEL_OK, error);
+        assert_rejected(error, error);
+    }
+}
+
+/* One field of a good lit file changed at a time. */
+static void reject_patched(size_t at_byte, float value, KEK_FileLevelError expected, uint16_t index) {
+    write_lit();
+    put_f32(at_byte, value);
+    reject(expected, index);
+}
+
+void test_bad_light_is_rejected(void) {
+    write_lit();
+    reject_patched(at(LITE, 0, 16), 0.f, KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    reject_patched(at(LITE, 0, 12), -1.f, KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    reject_patched(at(LITE, 0, 4), NAN, KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    reject_patched(at(BAKE, 0, 0), 0.f, KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    reject_patched(at(BAKE, 0, 0), INFINITY, KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    reject_patched(at(BAKE, 0, 4), 1.5f, KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    reject_patched(at(RLIT, 1, 12), 2.f, KEK_FILE_LEVEL_BAD_LIGHT, 1);
+    reject_patched(at(RLIT, 1, 16), -0.5f, KEK_FILE_LEVEL_BAD_LIGHT, 1);
+    reject_patched(at(RLIT, 0, 0), NAN, KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    /* A cut past the six sides; a cut taken away, which leaves SHAD the
+       wrong length for the geometry. */
+    write_lit();
+    put_u8(at(CUTS, 2, 0), 64);
+    reject(KEK_FILE_LEVEL_BAD_LIGHT, 2);
+    write_lit();
+    put_u8(at(CUTS, 1, 0), 0);
+    assert_rejected(KEK_FILE_LEVEL_BAD_LIGHT, load());
+    /* A grid of another step cuts differently: the shades do not fit. */
+    reject_patched(at(BAKE, 0, 0), 2.f, KEK_FILE_LEVEL_BAD_LIGHT, 0);
+}
+
+void test_light_sections_that_do_not_fit_are_rejected(void) {
+    /* Counts off by one: fewer shades, cuts or room lights than there are
+       vertices, brushes or rooms. */
+    static const unsigned which[3] = {SHAD, CUTS, RLIT};
+    for (int i = 0; i < 3; ++i) {
+        write_lit();
+        parse();
+        --sections[which[i]].count;
+        relayout();
+        assert_rejected(KEK_FILE_LEVEL_BAD_LIGHT, load());
+    }
+    /* Half a bake: BAKE without the rest, the rest without BAKE. */
+    for (unsigned k = BAKE; k <= RLIT; ++k) {
+        write_lit();
+        parse();
+        memcpy(sections[k].tag, "XXXX", 4);
+        relayout();
+        assert_rejected(KEK_FILE_LEVEL_BAD_LIGHT, load());
+    }
+    /* Two bakes; byte sections of records that are not a byte; records
+       smaller than this loader's. */
+    write_lit();
+    parse();
+    sections[BAKE].count = 2;
+    relayout();
+    reject(KEK_FILE_LEVEL_BAD_SECTION, BAKE);
+    for (unsigned k = LITE; k <= RLIT; ++k) {
+        write_lit();
+        parse();
+        sections[k].record_size = (k == CUTS || k == SHAD) ? 2u : sections[k].record_size - 4u;
+        relayout();
+        reject(KEK_FILE_LEVEL_BAD_SECTION, (uint16_t)k);
+    }
+    /* More lights than the limit. */
+    write_lit();
+    parse();
+    sections[LITE].count = KEK_LEVEL_LIGHTS_MAX + 1;
+    sections[LITE].data = 0;
+    relayout();
+    reject(KEK_FILE_LEVEL_TOO_MANY, LITE);
+    /* Larger records are read for what is known. */
+    write_lit();
+    parse();
+    sections[LITE].record_size += 8;
+    sections[BAKE].record_size += 8;
+    sections[RLIT].record_size += 8;
+    relayout();
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
+    TEST_ASSERT_EQUAL_UINT8(1, level.rooms[1].lit);
+}
+
+void test_the_writer_refuses_light_the_loader_would(void) {
+    KEK_LevelLight bad;
+
+    lit_desc();
+    --baked.shades_count;
+    refuse_to_write(KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    lit_desc();
+    lit_cuts[0] = 64;
+    refuse_to_write(KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    lit_desc();
+    lit_rooms[1].brightness = 2.f;
+    refuse_to_write(KEK_FILE_LEVEL_BAD_LIGHT, 1);
+    lit_desc();
+    baked.grid = 0.f;
+    refuse_to_write(KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    lit_desc();
+    bad = lit_light;
+    bad.radius = -1.f;
+    lighting.lights = &bad;
+    refuse_to_write(KEK_FILE_LEVEL_BAD_LIGHT, 0);
+    lit_desc();
+    lighting.lights_count = KEK_LEVEL_LIGHTS_MAX + 1;
+    refuse_to_write(KEK_FILE_LEVEL_TOO_MANY, 0);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_header_and_directory_are_as_documented);
@@ -824,5 +1042,11 @@ int main(void) {
     RUN_TEST(test_the_writer_refuses_what_the_loader_would);
     RUN_TEST(test_a_writer_without_somewhere_to_write_fails);
     RUN_TEST(test_a_short_write_is_reported);
+    RUN_TEST(test_a_lit_level_round_trips);
+    RUN_TEST(test_a_level_without_light_loads_unlit);
+    RUN_TEST(test_every_truncation_of_a_lit_level_is_rejected);
+    RUN_TEST(test_bad_light_is_rejected);
+    RUN_TEST(test_light_sections_that_do_not_fit_are_rejected);
+    RUN_TEST(test_the_writer_refuses_light_the_loader_would);
     return UNITY_END();
 }

@@ -84,6 +84,7 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
        and the top and left read differently from the sides. */
     result.light.direction = kek_normalize_fvec3_copy((KEK_FVec3){ 1.f, -2.f, 2.f });
     result.light.ambient = 0.25f;
+    result.light.brightness = 1.f;
     result.light.fog_start = 0.f;
     result.light.fog_end = 0.f;
     result.light.fog_color = 0;

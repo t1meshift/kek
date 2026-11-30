@@ -72,6 +72,12 @@ void kek_3d_blit_vertex(KEK_engine* engine, KEK_3D_ProjectedVertex vertex, uint8
    at end. Model fog is off unless end > start; direct triangle callers supply
    coverage in each vertex. The default fog colour is palette index 0. */
 void kek_3d_set_light(KEK_engine* engine, KEK_FVec3 direction, float ambient);
+/* How bright a face turned straight at the light is, 0..1 (NaN to 1), 1 at
+   init: below 1 every face of a model is that much darker, for a model in a
+   dim room. kek_3d_set_light leaves it alone. A face of brightness b is
+   drawn at shade (1 - b) * (KEK_PALETTE_SHADING_LEVELS - 1), so 0 is the
+   darkest row of the table, not black. */
+void kek_3d_set_light_brightness(KEK_engine* engine, float brightness);
 void kek_3d_set_fog(KEK_engine* engine, float start, float end);
 void kek_3d_set_fog_color(KEK_engine* engine, uint8_t color);
 /* Prepare a view after binding its render target, before drawing models.
@@ -81,7 +87,15 @@ int kek_3d_begin_view(KEK_engine* e, const KEK_camera* camera);
 /* Transform.scale is component-wise in model space, before rotation. A
    negative component mirrors the model. Invalid transforms and non-finite
    transformed vertices draw nothing. Far-plane rejection drops only faces
-   wholly beyond far. */
+   wholly beyond far.
+
+   A model with shades (KEK_MODEL_VERTEX_SHADE) takes each vertex's shade
+   from them instead of a face's from the light: shade (255 - byte) / 255 *
+   (KEK_PALETTE_SHADING_LEVELS - 1) at each corner, interpolated across the
+   triangle as fog is, clipped faces included. The light is not looked at,
+   so baked level light costs nothing per light; a triangle whose corners
+   differ takes the rasteriser's stepped-shade spans, a little dearer a pixel
+   than a uniform shade. */
 void kek_3d_draw_model(KEK_engine* e, KEK_model* model, KEK_Transform3D transform);
 /* One frame of an animated model, 0 to frames_count - 1; kek_3d_draw_model
    is frame 0. A frame the model does not have draws nothing.

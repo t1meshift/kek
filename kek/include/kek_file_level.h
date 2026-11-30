@@ -23,8 +23,8 @@ extern "C" {
    where each one starts, how many records it has and how large one record
    is. That is what lets the format grow without breaking a reader:
    - A section whose tag the loader does not know is skipped. Baked light
-     (each brush side's cut, a shade byte per vertex) arrives that way, as
-     new sections, without a version bump.
+     (each brush side's cut, a shade byte per vertex, each room's light)
+     arrived that way, as new sections, without a version bump.
    - A record larger than this loader's is read for the fields it knows and
      the rest skipped: a later version appends fields to the end of a record
      and this one still reads the file.
@@ -186,6 +186,57 @@ KEK_STATIC_ASSERT_DECL(klf_instance_model, offsetof(KEK_FileLevel_Instance, mode
 KEK_STATIC_ASSERT_DECL(klf_instance_room, offsetof(KEK_FileLevel_Instance, room) == 54);
 KEK_STATIC_ASSERT_DECL(klf_instance_params, offsetof(KEK_FileLevel_Instance, params) == 56);
 
+/* ---- Baked light (kek_level.h), five sections a lit level adds ----
+
+   All of them or none: BAKE says the level is lit, and then CUTS, SHAD and
+   RLIT have to be there; a file without BAKE loads unlit, as one written
+   before light did. LITE may come without the rest, lights that were never
+   baked. A loader that predates them skips them all. */
+
+/* "LITE": the lights the bake was given, so that a tool can bake again.
+   The loader checks them and does not keep them: the level's light is the
+   bake's result, not its lights. */
+typedef struct KEK_FileLevel_Light {
+    float position[3];
+    float brightness;        /* at least 0 */
+    float radius;            /* above 0 */
+    uint32_t reserved;
+} KEK_FileLevel_Light;
+
+KEK_STATIC_ASSERT_DECL(klf_light_size, sizeof(KEK_FileLevel_Light) == 24);
+KEK_STATIC_ASSERT_DECL(klf_light_brightness, offsetof(KEK_FileLevel_Light, brightness) == 12);
+KEK_STATIC_ASSERT_DECL(klf_light_radius, offsetof(KEK_FileLevel_Light, radius) == 16);
+
+/* "BAKE": exactly one record in a lit level. */
+typedef struct KEK_FileLevel_Bake {
+    float grid;              /* the cut's step; above 0 */
+    float ambient;           /* what the bake was given, 0..1; for a tool */
+    uint32_t reserved;
+} KEK_FileLevel_Bake;
+
+KEK_STATIC_ASSERT_DECL(klf_bake_size, sizeof(KEK_FileLevel_Bake) == 12);
+KEK_STATIC_ASSERT_DECL(klf_bake_ambient, offsetof(KEK_FileLevel_Bake, ambient) == 4);
+
+/* "CUTS": a byte a brush, as many as BRSH has and in its order: the sides
+   cut on the grid, KEK_BRUSH_* bits. "SHAD": a byte a vertex of the rooms'
+   models, in the order kek_level_build makes them. Records of one byte, as
+   STRS. */
+
+/* "RLIT": KEK_LevelRoomLight, one a room. */
+typedef struct KEK_FileLevel_RoomLight {
+    float direction[3];
+    float ambient;           /* 0..1 */
+    float brightness;        /* 0..1 */
+} KEK_FileLevel_RoomLight;
+
+KEK_STATIC_ASSERT_DECL(klf_room_light_size, sizeof(KEK_FileLevel_RoomLight) == 20);
+KEK_STATIC_ASSERT_DECL(klf_room_light_ambient, offsetof(KEK_FileLevel_RoomLight, ambient) == 12);
+KEK_STATIC_ASSERT_DECL(klf_room_light_brightness, offsetof(KEK_FileLevel_RoomLight, brightness) == 16);
+
+/* Most bytes of SHAD: a few hundred thousand vertices is far past what a
+   level's rooms draw, and this bounds the staging. */
+#define KEK_FILE_LEVEL_SHADES_MAX 1048576u
+
 /* ---- In memory ---- */
 
 /* A thing placed in the level, as the loader hands it to the game. What it
@@ -236,6 +287,11 @@ typedef struct KEK_FileLevelDesc {
     uint16_t instances_count;
     KEK_FVec3 spawn;
     float spawn_yaw;
+    /* The lights, written as LITE and the ambient into BAKE; null for none. */
+    const KEK_LevelLighting* lighting;
+    /* What kek_file_level_bake made of them, written as BAKE, CUTS, SHAD and
+       RLIT; null for a level that loads unlit. */
+    const KEK_LevelBaked* baked;
 } KEK_FileLevelDesc;
 
 /* Why a load or a write stopped. Where it says so, the index of what it
@@ -250,8 +306,8 @@ typedef enum KEK_FileLevelError {
     KEK_FILE_LEVEL_BAD_HEADER,
     /* A section that runs past the end of the file, or one this loader
        knows given twice, with records smaller than its own, a string table
-       whose records are not one byte, or a spawn section without exactly
-       one record. The index is the directory entry; the number of entries
+       (or CUTS or SHAD) whose records are not one byte, or a spawn (or BAKE)
+       section without exactly one record. The index is the directory entry; the number of entries
        when there is no spawn section at all. */
     KEK_FILE_LEVEL_BAD_SECTION,
     /* More than a limit: rooms, portals, brushes (each is a solid), textures,
@@ -286,7 +342,14 @@ typedef enum KEK_FileLevelError {
     KEK_FILE_LEVEL_NO_MEMORY,
     /* Writing only: a write came up short or the flush failed. What is left
        at the path is the provider's (kek_asset.h). */
-    KEK_FILE_LEVEL_WRITE_FAILED
+    KEK_FILE_LEVEL_WRITE_FAILED,
+    /* Baked light that does not fit: BAKE without CUTS, SHAD or RLIT, or
+       those without BAKE; CUTS not one a brush or RLIT not one a room; a
+       grid not above 0 or an ambient outside 0..1; a light, a cut or a room
+       light out of range; or SHAD not exactly the vertices the cuts make
+       (kek_level_build's KEK_LEVEL_BAD_LIGHT). The index is the directory
+       entry, the light, or the room. */
+    KEK_FILE_LEVEL_BAD_LIGHT
 } KEK_FileLevelError;
 
 /* Loads a .klf: its textures and models into the arena, its level built
@@ -321,6 +384,12 @@ KEK_FileLevelError kek_file_level_load(KEK_engine* e, const char* path, KEK_Leve
    is about. Needs no engine: a level tool can run without one. */
 KEK_FileLevelError kek_file_level_write(KEK_AssetProvider* provider, const char* path,
                                         const KEK_FileLevelDesc* desc, uint16_t* out_index);
+
+/* kek_level_bake_light over a writer's desc, for a level tool: bake, point
+   desc->baked at the result, write. Its errors are kek_level_bake_light's
+   (kek_level.h), *out_index the room or light. */
+KEK_LevelError kek_file_level_bake(const KEK_FileLevelDesc* desc, const KEK_LevelLighting* lighting,
+                                   KEK_LevelBaked* out, uint16_t* out_index);
 
 #ifdef __cplusplus
 }

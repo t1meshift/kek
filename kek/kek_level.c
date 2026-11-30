@@ -198,11 +198,447 @@ static uint16_t kek_level_joined_(const KEK_LevelDesc* desc, KEK_BrushList* out)
     return n;
 }
 
+/* ---- Baked light ---- */
+
+/* How far off its side a vertex's lines to a light start, so that its own
+   brush does not stop them. A start inside a brush by more than half of it
+   is buried, a floor running under a wall, and dark; one on a brush's face
+   only touches it, a floor's corner at the foot of a wall, and that brush
+   is passed over. */
+#define KEK_LEVEL_LIFT_ (1.f / 64.f)
+
+/* Where on its ball each of a light's samples is: the six axes and the
+   eight diagonals, the same on every build. */
+static const float KEK_LEVEL_SAMPLES_[KEK_LEVEL_LIGHT_SAMPLES][3] = {
+    {1.f, 0.f, 0.f}, {-1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, -1.f, 0.f}, {0.f, 0.f, 1.f}, {0.f, 0.f, -1.f},
+    {0.57735f, 0.57735f, 0.57735f}, {0.57735f, 0.57735f, -0.57735f}, {0.57735f, -0.57735f, 0.57735f},
+    {0.57735f, -0.57735f, -0.57735f}, {-0.57735f, 0.57735f, 0.57735f}, {-0.57735f, 0.57735f, -0.57735f},
+    {-0.57735f, -0.57735f, 0.57735f}, {-0.57735f, -0.57735f, -0.57735f},
+};
+
+void kek_level_room_of(const void* desc, uint16_t r, KEK_LevelBakeRoom* out) {
+    const KEK_LevelRoomDesc* room = &((const KEK_LevelDesc*)desc)->rooms[r];
+    for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
+        out->groups[g].brushes = room->models[g].brushes;
+        out->groups[g].count = room->models[g].count;
+    }
+    out->volume = room->volume;
+    out->volume_count = room->volume_count;
+}
+
+/* Every non-empty group of every room as a list, with its cuts from `cuts`
+   (a byte a brush in the same order) when given; and the room each list is
+   in. The count of lists; *out_brushes the brushes. */
+static uint16_t kek_level_cut_lists_(const void* desc, uint16_t rooms_count, KEK_LevelBakeRoomFn room_of,
+                                     const uint8_t* cuts, KEK_BrushCutList* lists, uint16_t* list_rooms,
+                                     uint32_t* out_brushes) {
+    uint16_t n = 0;
+    uint32_t brushes = 0;
+
+    for (uint16_t r = 0; r < rooms_count; ++r) {
+        KEK_LevelBakeRoom room;
+        room_of(desc, r, &room);
+        for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
+            if (room.groups[g].count == 0) {
+                continue;
+            }
+            lists[n].brushes = room.groups[g].brushes;
+            lists[n].count = room.groups[g].count;
+            lists[n].cuts = cuts ? cuts + brushes : 0;
+            if (list_rooms) {
+                list_rooms[n] = r;
+            }
+            brushes += room.groups[g].count;
+            ++n;
+        }
+    }
+    *out_brushes = brushes;
+    return n;
+}
+
+/* The shades one side's walk makes, counted. */
+static void kek_level_count_vertex_(void* context, KEK_FVec3 p) {
+    (void)p;
+    ++*(uint32_t*)context;
+}
+
+KEK_LevelError kek_level_check_baked(const void* desc, uint16_t rooms_count, KEK_LevelBakeRoomFn room_of,
+                                     const KEK_LevelBaked* baked, KEK_BrushCutList* lists, uint32_t* group_shades,
+                                     uint16_t* out_index) {
+    uint16_t list_rooms[KEK_LEVEL_ROOMS_MAX * KEK_LEVEL_ROOM_MODELS];
+    uint32_t brushes, total = 0;
+    uint16_t n;
+    KEK_BrushSink sink;
+
+    *out_index = 0;
+    if (rooms_count > KEK_LEVEL_ROOMS_MAX) {
+        return KEK_LEVEL_TOO_MANY;
+    }
+    n = kek_level_cut_lists_(desc, rooms_count, room_of, baked->cuts, lists, list_rooms, &brushes);
+    if (brushes > KEK_LEVEL_SOLIDS_MAX) {
+        return KEK_LEVEL_TOO_MANY;
+    }
+    if (!(baked->grid > 0.f && baked->grid <= FLT_MAX) || baked->cuts_count != brushes
+        || (brushes && !baked->cuts) || baked->rooms_count != rooms_count || (rooms_count && !baked->rooms)
+        || (baked->shades_count && !baked->shades)) {
+        return KEK_LEVEL_BAD_LIGHT;
+    }
+    for (uint32_t i = 0; i < brushes; ++i) {
+        if (baked->cuts[i] > KEK_BRUSH_ALL) {
+            return KEK_LEVEL_BAD_LIGHT;
+        }
+    }
+    for (uint16_t r = 0; r < rooms_count; ++r) {
+        const KEK_LevelRoomLight* l = &baked->rooms[r];
+        *out_index = r;
+        if (!kek_level_finite_(l->direction) || !(l->ambient >= 0.f && l->ambient <= 1.f)
+            || !(l->brightness >= 0.f && l->brightness <= 1.f)) {
+            return KEK_LEVEL_BAD_LIGHT;
+        }
+    }
+    memset(&sink, 0, sizeof(sink));
+    sink.vertex = kek_level_count_vertex_;
+    for (uint16_t l = 0; l < n; ++l) {
+        uint32_t count = 0;
+        sink.context = &count;
+        *out_index = list_rooms[l];
+        if (!kek_brush_walk_lit(&lists[l], lists, n, baked->grid, &sink)) {
+            return KEK_LEVEL_BAD_LIGHT;
+        }
+        if (group_shades) {
+            group_shades[l] = count;
+        }
+        total += count;
+    }
+    *out_index = 0;
+    return total == baked->shades_count ? KEK_LEVEL_OK : KEK_LEVEL_BAD_LIGHT;
+}
+
+/* What the bake traces against and with. */
+typedef struct KEK_LevelBake_ {
+    const KEK_BrushCutList* lists;
+    uint16_t lists_count;
+    const KEK_LevelLighting* lighting;
+    /* The side being walked, and what its points came to. */
+    KEK_FVec3 normal;
+    int least, most;
+    uint32_t count;
+    uint8_t* shades;
+    uint32_t capacity;
+} KEK_LevelBake_;
+
+/* Whether the straight line from `from` to `to` passes through a brush,
+   any brush of the level, built sides or not: the boxes are the solids. */
+static int kek_level_blocked_(const KEK_LevelBake_* b, KEK_FVec3 from, KEK_FVec3 to) {
+    const float buried = KEK_LEVEL_LIFT_ * 0.5f;
+    KEK_FVec3 dir = {to.x - from.x, to.y - from.y, to.z - from.z};
+
+    for (uint16_t l = 0; l < b->lists_count; ++l) {
+        for (uint16_t i = 0; i < b->lists[l].count; ++i) {
+            const KEK_AABB* box = &b->lists[l].brushes[i].box;
+            KEK_RayHit hit;
+            if (from.x > box->min.x + buried && from.x < box->max.x - buried && from.y > box->min.y + buried
+                && from.y < box->max.y - buried && from.z > box->min.z + buried && from.z < box->max.z - buried) {
+                return 1;
+            }
+            if (kek_level_box_holds_(*box, from)) {
+                continue;
+            }
+            if (kek_ray_aabbs(box, 1u, from, dir, 1.f, &hit)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* How much of light l a point at `from` sees, 0..1: the share of its
+   samples nothing stands in front of. */
+static float kek_level_seen_(const KEK_LevelBake_* b, const KEK_LevelLight* light, KEK_FVec3 from) {
+    int seen = 0;
+    for (int s = 0; s < KEK_LEVEL_LIGHT_SAMPLES; ++s) {
+        KEK_FVec3 to = {light->position.x + KEK_LEVEL_SAMPLES_[s][0] * KEK_LEVEL_LIGHT_SIZE,
+                        light->position.y + KEK_LEVEL_SAMPLES_[s][1] * KEK_LEVEL_LIGHT_SIZE,
+                        light->position.z + KEK_LEVEL_SAMPLES_[s][2] * KEK_LEVEL_LIGHT_SIZE};
+        seen += !kek_level_blocked_(b, from, to);
+    }
+    return (float)seen / (float)KEK_LEVEL_LIGHT_SAMPLES;
+}
+
+/* The brightness of a point of a side facing `normal`, as the top of
+   kek_level.h's light section says, as a byte. */
+static uint8_t kek_level_shade_at_(const KEK_LevelBake_* b, KEK_FVec3 p, KEK_FVec3 normal) {
+    const KEK_LevelLighting* lighting = b->lighting;
+    KEK_FVec3 from = {p.x + normal.x * KEK_LEVEL_LIFT_, p.y + normal.y * KEK_LEVEL_LIFT_,
+                      p.z + normal.z * KEK_LEVEL_LIFT_};
+    float total = lighting->ambient;
+
+    for (uint16_t i = 0; i < lighting->lights_count && total < 1.f; ++i) {
+        const KEK_LevelLight* light = &lighting->lights[i];
+        KEK_FVec3 d = {light->position.x - p.x, light->position.y - p.y, light->position.z - p.z};
+        float distance = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+        float facing, reach;
+
+        if (!(distance > 0.f) || distance >= light->radius) {
+            continue;
+        }
+        facing = (d.x * normal.x + d.y * normal.y + d.z * normal.z) / distance;
+        reach = light->brightness * (1.f - distance / light->radius) * facing;
+        /* Less than a dither step cannot show: not worth fourteen lines. */
+        if (reach * 255.f < 0.5f) {
+            continue;
+        }
+        total += reach * kek_level_seen_(b, light, from);
+    }
+    return total >= 1.f ? 255u : total > 0.f ? (uint8_t)lroundf(total * 255.f) : 0u;
+}
+
+static void kek_level_bake_side_(void* context, uint16_t brush, int side) {
+    KEK_LevelBake_* b = (KEK_LevelBake_*)context;
+    float sign = (side & 1) ? -1.f : 1.f;
+    (void)brush;
+    b->normal = (KEK_FVec3){side / 2 == 0 ? sign : 0.f, side / 2 == 1 ? sign : 0.f, side / 2 == 2 ? sign : 0.f};
+}
+
+/* A point of a side the bake is deciding the cut of. */
+static void kek_level_bake_probe_(void* context, KEK_FVec3 p) {
+    KEK_LevelBake_* b = (KEK_LevelBake_*)context;
+    int shade = kek_level_shade_at_(b, p, b->normal);
+    b->least = b->count == 0 || shade < b->least ? shade : b->least;
+    b->most = b->count == 0 || shade > b->most ? shade : b->most;
+    ++b->count;
+}
+
+/* A vertex of a cut model, shaded for good. */
+static void kek_level_bake_vertex_(void* context, KEK_FVec3 p) {
+    KEK_LevelBake_* b = (KEK_LevelBake_*)context;
+    if (b->count < b->capacity) {
+        b->shades[b->count] = kek_level_shade_at_(b, p, b->normal);
+    }
+    ++b->count;
+}
+
+/* Which sides of a brush the light varies across: each side's points as
+   the cut would have them, shaded, and cut when they differ by more than
+   KEK_LEVEL_EVEN. A side the grid has no line across has nothing to gain. */
+static uint8_t kek_level_bake_cuts_(KEK_LevelBake_* b, const KEK_Brush* brush, float grid) {
+    KEK_BrushSink sink;
+    unsigned sides = brush->sides ? (brush->sides & KEK_BRUSH_ALL) : KEK_BRUSH_ALL;
+    uint8_t cuts = 0;
+
+    sink.context = b;
+    sink.side = kek_level_bake_side_;
+    sink.vertex = kek_level_bake_probe_;
+    sink.face = 0;
+    for (int s = 0; s < 6; ++s) {
+        if (!((sides >> s) & 1u)) {
+            continue;
+        }
+        b->count = 0;
+        if (kek_brush_walk_lit_side(brush, s, 1, grid, &sink) && b->count > 4u
+            && b->most - b->least > KEK_LEVEL_EVEN) {
+            cuts = (uint8_t)(cuts | (1u << s));
+        }
+    }
+    return cuts;
+}
+
+/* Where above a volume box's floor its models are sampled: what stands in a
+   room stands on its floor, and a light under a high ceiling would light
+   it from below if the box's middle were taken. */
+#define KEK_LEVEL_MODEL_HEIGHT_ 1.f
+
+/* The light a room's models take: the lights at the middle of each box of
+   its volume, KEK_LEVEL_MODEL_HEIGHT_ above its floor, weighted by the
+   box's size. */
+static void kek_level_bake_room_(const KEK_LevelBake_* b, const KEK_LevelBakeRoom* room, KEK_LevelRoomLight* out) {
+    const KEK_LevelLighting* lighting = b->lighting;
+    KEK_FVec3 flow = {0.f, 0.f, 0.f};
+    float total = 0.f, weights = 0.f, length, top, bottom;
+
+    for (uint8_t v = 0; v < room->volume_count; ++v) {
+        KEK_AABB box = room->volume[v];
+        float up = (box.max.y - box.min.y) * 0.5f;
+        KEK_FVec3 at = {(box.min.x + box.max.x) * 0.5f,
+                        box.min.y + (up < KEK_LEVEL_MODEL_HEIGHT_ ? up : KEK_LEVEL_MODEL_HEIGHT_),
+                        (box.min.z + box.max.z) * 0.5f};
+        /* A doorway's sliver of a box counts for little, not nothing. */
+        float weight = (box.max.x - box.min.x) * (box.max.y - box.min.y) * (box.max.z - box.min.z) + 1e-3f;
+
+        for (uint16_t i = 0; i < lighting->lights_count; ++i) {
+            const KEK_LevelLight* light = &lighting->lights[i];
+            KEK_FVec3 d = {at.x - light->position.x, at.y - light->position.y, at.z - light->position.z};
+            float distance = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z), reach;
+
+            if (distance >= light->radius) {
+                continue;
+            }
+            reach = light->brightness * (1.f - distance / light->radius) * kek_level_seen_(b, light, at) * weight;
+            total += reach;
+            if (distance > 0.f) {
+                flow.x += d.x / distance * reach;
+                flow.y += d.y / distance * reach;
+                flow.z += d.z / distance * reach;
+            }
+        }
+        weights += weight;
+    }
+    total /= weights;
+    flow = (KEK_FVec3){flow.x / weights, flow.y / weights, flow.z / weights};
+    length = sqrtf(flow.x * flow.x + flow.y * flow.y + flow.z * flow.z);
+    /* Turned to the light, a face gets the ambient and all of it; turned
+       away, the ambient and half of what does not come from that way. */
+    top = lighting->ambient + total;
+    top = top < 1.f ? top : 1.f;
+    bottom = lighting->ambient + 0.5f * (total - length);
+    bottom = bottom < top ? bottom : top;
+    out->direction = length > 0.f ? (KEK_FVec3){flow.x / length, flow.y / length, flow.z / length}
+                                  : (KEK_FVec3){0.f, 0.f, 0.f};
+    out->brightness = top;
+    /* kek_3d_set_light's ambient is the far side's brightness with the near
+       side's at 1: shifted up by what brightness takes off both. */
+    out->ambient = 1.f - top + bottom;
+}
+
+KEK_LevelError kek_level_bake_rooms(const void* desc, uint16_t rooms_count, KEK_LevelBakeRoomFn room_of,
+                                    const KEK_LevelLighting* lighting, KEK_LevelBaked* out, uint16_t* out_index) {
+    KEK_BrushCutList lists[KEK_LEVEL_ROOMS_MAX * KEK_LEVEL_ROOM_MODELS];
+    uint16_t list_rooms[KEK_LEVEL_ROOMS_MAX * KEK_LEVEL_ROOM_MODELS];
+    KEK_LevelLighting light;
+    KEK_LevelBake_ b;
+    KEK_BrushSink sink;
+    uint32_t brushes, offset = 0;
+    uint16_t n, index = 0;
+
+    if (!out_index) {
+        out_index = &index;
+    }
+    *out_index = 0;
+    if (!desc || !lighting || !out || rooms_count > KEK_LEVEL_ROOMS_MAX) {
+        return KEK_LEVEL_TOO_MANY;
+    }
+    light = *lighting;
+    if (light.grid == 0.f) {
+        light.grid = KEK_LEVEL_GRID;
+    }
+    if (light.lights_count > KEK_LEVEL_LIGHTS_MAX || (light.lights_count && !light.lights)
+        || !(light.grid > 0.f && light.grid <= FLT_MAX) || !(light.ambient >= 0.f && light.ambient <= 1.f)) {
+        return KEK_LEVEL_BAD_LIGHT;
+    }
+    for (uint16_t i = 0; i < light.lights_count; ++i) {
+        const KEK_LevelLight* l = &light.lights[i];
+        *out_index = i;
+        if (!kek_level_finite_(l->position) || !(l->brightness >= 0.f && l->brightness <= FLT_MAX)
+            || !(l->radius > 0.f && l->radius <= FLT_MAX)) {
+            return KEK_LEVEL_BAD_LIGHT;
+        }
+    }
+    for (uint16_t r = 0; r < rooms_count; ++r) {
+        KEK_LevelBakeRoom room;
+        room_of(desc, r, &room);
+        *out_index = r;
+        if (room.volume_count == 0 || room.volume_count > KEK_LEVEL_ROOM_BOXES) {
+            return KEK_LEVEL_BAD_ROOM;
+        }
+        for (uint8_t v = 0; v < room.volume_count; ++v) {
+            if (!kek_level_box_valid_(room.volume[v])) {
+                return KEK_LEVEL_BAD_ROOM;
+            }
+        }
+        for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
+            if (room.groups[g].count && (!room.groups[g].brushes || room.groups[g].count > KEK_BRUSH_MODEL_MAX)) {
+                return KEK_LEVEL_BAD_ROOM;
+            }
+        }
+    }
+    *out_index = 0;
+    n = kek_level_cut_lists_(desc, rooms_count, room_of, out->cuts, lists, list_rooms, &brushes);
+    if (brushes > KEK_LEVEL_SOLIDS_MAX || out->cuts_count < brushes || (brushes && !out->cuts)
+        || out->rooms_count < rooms_count || (rooms_count && !out->rooms)) {
+        return KEK_LEVEL_TOO_MANY;
+    }
+
+    memset(&b, 0, sizeof(b));
+    b.lists = lists;
+    b.lists_count = n;
+    b.lighting = &light;
+
+    /* Which sides are cut, all of them before any is shaded for good: a
+       side's vertices depend on its neighbours' cuts. */
+    for (uint16_t l = 0; l < n; ++l) {
+        for (uint16_t i = 0; i < lists[l].count; ++i) {
+            const KEK_Brush* brush = &lists[l].brushes[i];
+            int valid = brush->box.min.x < brush->box.max.x && brush->box.min.y < brush->box.max.y
+                     && brush->box.min.z < brush->box.max.z && kek_level_box_valid_(brush->box);
+            out->cuts[offset + i] = valid ? kek_level_bake_cuts_(&b, brush, light.grid) : 0u;
+        }
+        offset += lists[l].count;
+    }
+
+    /* Every vertex, model by model, in the order the build makes them. */
+    sink.context = &b;
+    sink.side = kek_level_bake_side_;
+    sink.vertex = kek_level_bake_vertex_;
+    sink.face = 0;
+    b.count = 0;
+    b.shades = out->shades;
+    b.capacity = out->shades ? out->shades_count : 0u;
+    for (uint16_t l = 0; l < n; ++l) {
+        *out_index = list_rooms[l];
+        if (!kek_brush_walk_lit(&lists[l], lists, n, light.grid, &sink)) {
+            return KEK_LEVEL_BAD_LIGHT;
+        }
+    }
+    *out_index = 0;
+    if (b.count > b.capacity) {
+        out->shades_count = b.count;
+        return KEK_LEVEL_TOO_MANY;
+    }
+
+    for (uint16_t r = 0; r < rooms_count; ++r) {
+        KEK_LevelBakeRoom room;
+        room_of(desc, r, &room);
+        kek_level_bake_room_(&b, &room, &out->rooms[r]);
+    }
+    out->grid = light.grid;
+    out->cuts_count = brushes;
+    out->shades_count = b.count;
+    out->rooms_count = rooms_count;
+    return KEK_LEVEL_OK;
+}
+
+KEK_LevelError kek_level_bake_light(const KEK_LevelDesc* desc, const KEK_LevelLighting* lighting,
+                                    KEK_LevelBaked* out, uint16_t* out_index) {
+    if (out_index) {
+        *out_index = 0;
+    }
+    if (!desc || (desc->rooms_count && !desc->rooms)) {
+        return KEK_LEVEL_TOO_MANY;
+    }
+    return kek_level_bake_rooms(desc, desc->rooms_count, kek_level_room_of, lighting, out, out_index);
+}
+
+int kek_level_light_room(KEK_engine* e, const KEK_Level* level, uint16_t room) {
+    const KEK_LevelRoom* r;
+
+    if (!e || !level || room >= level->rooms_count || !level->rooms[room].lit) {
+        return 0;
+    }
+    r = &level->rooms[room];
+    kek_3d_set_light(e, r->light.direction, r->light.ambient);
+    kek_3d_set_light_brightness(e, r->light.brightness);
+    return 1;
+}
+
 KEK_LevelError kek_level_build(KEK_engine* e, KEK_Level* level, const KEK_LevelDesc* desc) {
-    uint32_t solids = 0;
-    uint16_t next = 0, joined_count;
+    uint32_t solids = 0, shade_at = 0;
+    uint16_t next = 0, joined_count, next_group = 0;
     size_t mark;
     KEK_BrushList* joined;
+    /* With baked light: every group with its cuts, and its count of shades. */
+    const KEK_LevelBaked* baked = desc ? desc->baked : 0;
+    KEK_BrushCutList* lit = 0;
+    uint32_t* group_shades = 0;
 
     if (!level) {
         return KEK_LEVEL_TOO_MANY;
@@ -253,10 +689,26 @@ KEK_LevelError kek_level_build(KEK_engine* e, KEK_Level* level, const KEK_LevelD
     mark = kek_arena_temp_mark(&e->arena);
     joined = (KEK_BrushList*)kek_arena_temp(
         &e->arena, (size_t)KEK_LEVEL_ROOM_MODELS * desc->rooms_count * sizeof(KEK_BrushList));
-    if (!joined) {
+    if (baked) {
+        lit = (KEK_BrushCutList*)kek_arena_temp(
+            &e->arena, (size_t)KEK_LEVEL_ROOM_MODELS * desc->rooms_count * sizeof(KEK_BrushCutList));
+        group_shades = (uint32_t*)kek_arena_temp(
+            &e->arena, (size_t)KEK_LEVEL_ROOM_MODELS * desc->rooms_count * sizeof(uint32_t));
+    }
+    if (!joined || (baked && (!lit || !group_shades))) {
+        kek_arena_temp_release(&e->arena, mark);
         return kek_level_fail_(level, KEK_LEVEL_NO_MEMORY, 0);
     }
     joined_count = kek_level_joined_(desc, joined);
+    if (baked) {
+        uint16_t index = 0;
+        KEK_LevelError error =
+            kek_level_check_baked(desc, desc->rooms_count, kek_level_room_of, baked, lit, group_shades, &index);
+        if (error != KEK_LEVEL_OK) {
+            kek_arena_temp_release(&e->arena, mark);
+            return kek_level_fail_(level, error, index);
+        }
+    }
     for (uint16_t r = 0; r < desc->rooms_count; ++r) {
         const KEK_LevelRoomDesc* src = &desc->rooms[r];
         KEK_LevelRoom* room = &level->rooms[r];
@@ -265,14 +717,26 @@ KEK_LevelError kek_level_build(KEK_engine* e, KEK_Level* level, const KEK_LevelD
         for (uint8_t i = 0; i < src->volume_count; ++i) {
             room->volume[i] = src->volume[i];
         }
+        if (baked) {
+            room->light = baked->rooms[r];
+            room->lit = 1;
+        }
         for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
             const KEK_LevelBrushes* group = &src->models[g];
             room->models[g] = KEK_MODEL_HANDLE_INVALID;
             if (group->count == 0) {
                 continue;
             }
-            room->models[g] = kek_brush_model_joined(e, group->brushes, group->count, joined, joined_count,
-                                                     group->texture, group->repeat);
+            if (baked) {
+                /* The lists are the non-empty groups in this same order. */
+                room->models[g] = kek_brush_model_lit(e, &lit[next_group], lit, joined_count, baked->grid,
+                                                      baked->shades + shade_at, group_shades[next_group],
+                                                      group->texture, group->repeat);
+                shade_at += group_shades[next_group++];
+            } else {
+                room->models[g] = kek_brush_model_joined(e, group->brushes, group->count, joined, joined_count,
+                                                         group->texture, group->repeat);
+            }
             if (room->models[g] == KEK_MODEL_HANDLE_INVALID) {
                 kek_arena_temp_release(&e->arena, mark);
                 return kek_level_fail_(level, KEK_LEVEL_NO_MEMORY, r);

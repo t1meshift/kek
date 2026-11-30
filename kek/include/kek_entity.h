@@ -8,6 +8,7 @@ extern "C" {
 #include <stdint.h>
 #include "kek_3d.h"
 #include "kek_anim.h"
+#include "kek_level.h"
 #include "kek_model.h"
 
 /* The entity pass: things in the world that are a model at a transform,
@@ -104,6 +105,14 @@ void kek_entity_draw(KEK_engine* e, const KEK_Entity* entities, uint16_t count);
    knowing where it is is no reason to lose it. A null seen draws them all. */
 void kek_entity_draw_seen(KEK_engine* e, const KEK_Entity* entities, uint16_t count, const uint8_t* seen,
                           uint16_t rooms);
+
+/* kek_entity_draw_seen with the level's seen rooms, each entity and what it
+   holds lit by its room's baked light (kek_level_light_room): a grunt in a
+   dark corridor is dark. An entity in no room, or in a room without baked
+   light, is drawn with the light as it was set; the engine's light is put
+   back as it was afterwards. A null level draws them all, as
+   kek_entity_draw. */
+void kek_entity_draw_level(KEK_engine* e, const KEK_Entity* entities, uint16_t count, const KEK_Level* level);
 
 #ifdef __cplusplus
 }

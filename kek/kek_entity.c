@@ -9,6 +9,7 @@ void kek_entity_init(KEK_Entity* entity, KEK_ModelHandle model, KEK_Transform3D 
     memset(entity, 0, sizeof(*entity));
     entity->model = model;
     entity->transform = transform;
+    entity->room = KEK_ENTITY_NO_ROOM;
     kek_anim_play(&entity->anim, 0);
     for (int i = 0; i < KEK_ENTITY_ATTACHMENTS; ++i) {
         entity->attached[i].model = KEK_MODEL_HANDLE_INVALID;
@@ -106,6 +107,11 @@ int kek_entity_step(KEK_engine* e, KEK_Entity* entities, uint16_t count, float d
 }
 
 void kek_entity_draw(KEK_engine* e, const KEK_Entity* entities, uint16_t count) {
+    kek_entity_draw_seen(e, entities, count, 0, 0);
+}
+
+void kek_entity_draw_seen(KEK_engine* e, const KEK_Entity* entities, uint16_t count, const uint8_t* seen,
+                          uint16_t rooms) {
     if (!entities) {
         return;
     }
@@ -114,7 +120,8 @@ void kek_entity_draw(KEK_engine* e, const KEK_Entity* entities, uint16_t count) 
         KEK_model* m;
         uint16_t frame;
 
-        if (ent->model == KEK_MODEL_HANDLE_INVALID || (ent->flags & KEK_ENTITY_HIDDEN) != 0) {
+        if (ent->model == KEK_MODEL_HANDLE_INVALID || (ent->flags & KEK_ENTITY_HIDDEN) != 0
+            || (seen && ent->room < rooms && !seen[ent->room])) {
             continue;
         }
         m = kek_model_get(e, ent->model);

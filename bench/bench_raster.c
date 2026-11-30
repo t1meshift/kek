@@ -21,6 +21,7 @@
 
    frames per round, default 100. */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +31,7 @@
 #include "kek_3d.h"
 #include "kek_asset_memory.h"
 #include "kek_file_model.h"
+#include "kek_level.h"
 #include "kek_model.h"
 #include "kek_texture.h"
 
@@ -341,6 +343,130 @@ static void scene_room_hidden(int frame) {
                       (KEK_Transform3D){{0.f, 0.f, 16.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}});
 }
 
+/* A level of rooms one behind another (kek_level.h), for what the portals
+   save: eight rooms 10 x 3 x 8 in a row along z, each a closed box of
+   textured brushes with four pillars, its walls back to back with the next
+   room's and a doorway through both. The doorways alternate from one side to
+   the other, so that looking down the row from the first room the second
+   shows through its door and nothing further does, as in a real level; then
+   up against the first room's far wall, where only that room can show.
+   Each is timed with the portals walked and with every room drawn
+   (KEK_Level.see_all), the way the level was drawn before rooms had portals.
+   The two draw the same frame, so the checksums agree. */
+#define ROW_ROOMS 8
+#define ROW_WALL 0.25f
+#define ROW_LENGTH 8.f
+#define ROW_BRUSHES 18
+
+static KEK_Level row_level;
+static KEK_Brush row_brushes[ROW_ROOMS][ROW_BRUSHES];
+static int row_built;
+
+static KEK_AABB row_box(float x0, float y0, float z0, float x1, float y1, float z1) {
+    KEK_AABB b;
+    b.min = (KEK_FVec3){x0, y0, z0};
+    b.max = (KEK_FVec3){x1, y1, z1};
+    return b;
+}
+
+/* The doorway out of room r's north wall: x from door to door + 2. */
+static float row_door(int r) {
+    return r % 2 == 0 ? -3.5f : 1.5f;
+}
+
+/* The wall across the row at z0..z1, with a doorway from x = door, or
+   without one for door > 5. */
+static int row_wall(KEK_Brush* b, int n, float z0, float z1, float door) {
+    if (door > 5.f) {
+        b[n++].box = row_box(-5.f - ROW_WALL, 0.f, z0, 5.f + ROW_WALL, 3.f, z1);
+        return n;
+    }
+    b[n++].box = row_box(-5.f - ROW_WALL, 0.f, z0, door, 3.f, z1);
+    b[n++].box = row_box(door + 2.f, 0.f, z0, 5.f + ROW_WALL, 3.f, z1);
+    b[n++].box = row_box(door, 2.f, z0, door + 2.f, 3.f, z1);
+    return n;
+}
+
+static void build_row(KEK_TextureHandle texture) {
+    KEK_LevelRoomDesc rooms[ROW_ROOMS];
+    KEK_LevelPortalDesc portals[ROW_ROOMS - 1];
+    KEK_LevelDesc desc;
+    int r, i;
+
+    memset(rooms, 0, sizeof(rooms));
+    for (r = 0; r < ROW_ROOMS; ++r) {
+        KEK_Brush* b = row_brushes[r];
+        float z0 = (float)r * (ROW_LENGTH + 2.f * ROW_WALL), z1 = z0 + ROW_LENGTH;
+        int n = 0;
+
+        b[n++].box = row_box(-5.f - ROW_WALL, -ROW_WALL, z0 - ROW_WALL, 5.f + ROW_WALL, 0.f, z1 + ROW_WALL);
+        b[n++].box = row_box(-5.f - ROW_WALL, 3.f, z0 - ROW_WALL, 5.f + ROW_WALL, 3.f + ROW_WALL, z1 + ROW_WALL);
+        b[n++].box = row_box(-5.f - ROW_WALL, 0.f, z0, -5.f, 3.f, z1);
+        b[n++].box = row_box(5.f, 0.f, z0, 5.f + ROW_WALL, 3.f, z1);
+        n = row_wall(b, n, z0 - ROW_WALL, z0, r > 0 ? row_door(r - 1) : 9.f);
+        n = row_wall(b, n, z1, z1 + ROW_WALL, r + 1 < ROW_ROOMS ? row_door(r) : 9.f);
+        for (i = 0; i < 4; ++i) {
+            float x = i % 2 ? 2.5f : -2.5f, z = z0 + (i < 2 ? 2.5f : 5.5f);
+            b[n++].box = row_box(x - 0.25f, 0.f, z - 0.25f, x + 0.25f, 3.f, z + 0.25f);
+        }
+        for (i = 0; i < n; ++i) {
+            b[i].color = 7;
+            b[i].sides = 0;
+        }
+        rooms[r].models[0] = (KEK_LevelBrushes){b, (uint16_t)n, texture, 2.f};
+        rooms[r].volume[0] = row_box(-5.f, 0.f, z0, 5.f, 3.f, z1);
+        rooms[r].volume_count = 1;
+        if (r > 0) {
+            rooms[r].volume[rooms[r].volume_count++] =
+                row_box(row_door(r - 1), 0.f, z0 - ROW_WALL, row_door(r - 1) + 2.f, 2.f, z0);
+        }
+        if (r + 1 < ROW_ROOMS) {
+            rooms[r].volume[rooms[r].volume_count++] =
+                row_box(row_door(r), 0.f, z1, row_door(r) + 2.f, 2.f, z1 + ROW_WALL);
+            portals[r].rect = row_box(row_door(r), 0.f, z1 + ROW_WALL, row_door(r) + 2.f, 2.f, z1 + ROW_WALL);
+            portals[r].rooms[0] = (uint16_t)r;
+            portals[r].rooms[1] = (uint16_t)(r + 1);
+            portals[r].closed = 0;
+        }
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.rooms = rooms;
+    desc.rooms_count = ROW_ROOMS;
+    desc.portals = portals;
+    desc.portals_count = ROW_ROOMS - 1;
+    row_built = kek_level_build(&e, &row_level, &desc) == KEK_LEVEL_OK;
+}
+
+/* From the first room, looking down the row and swinging a little either
+   way: from the middle of it, or from close to its far wall, beside the
+   door, where the rooms behind are in the frustum and wholly hidden. */
+static void draw_row(int frame, int at_wall, int see_all) {
+    KEK_camera camera = KEK_DEFAULT_CAMERA;
+
+    camera.position = at_wall ? (KEK_FVec3){ 3.f, 1.5f, 6.5f } : (KEK_FVec3){ 0.f, 1.5f, 1.f };
+    camera.rotation.y = 0.2f * sinf((float)frame * 0.05f);
+    camera.far_plane = 100.f;
+    kek_3d_begin_view(&e, &camera);
+    row_level.see_all = (uint8_t)see_all;
+    kek_level_draw(&e, &row_level);
+}
+
+static void scene_row_down(int frame) {
+    draw_row(frame, 0, 0);
+}
+
+static void scene_row_down_all(int frame) {
+    draw_row(frame, 0, 1);
+}
+
+static void scene_row_wall(int frame) {
+    draw_row(frame, 1, 0);
+}
+
+static void scene_row_wall_all(int frame) {
+    draw_row(frame, 1, 1);
+}
+
 typedef struct Scene {
     const char* name;
     void (*draw)(int frame);
@@ -363,7 +489,11 @@ static const Scene SCENES[] = {
     { "cat, close up", scene_cat_close, 1 },
     { "room, 300 triangles", scene_room_small, 0 },
     { "room, 2700 triangles", scene_room_big, 0 },
-    { "room and a hidden one", scene_room_hidden, 0 }
+    { "room and a hidden one", scene_room_hidden, 0 },
+    { "rooms in a row", scene_row_down, 0 },
+    { "rooms in a row, all", scene_row_down_all, 0 },
+    { "rooms, facing a wall", scene_row_wall, 0 },
+    { "rooms, wall, all drawn", scene_row_wall_all, 0 }
 };
 
 static uint32_t checksum(void) {
@@ -434,6 +564,11 @@ int main(int argc, char** argv) {
     flat_cube.face_uvs_count = 0;
     build_room(&room_small, 5, kek_default_texture_handle(&e));
     build_room(&room_big, 15, kek_default_texture_handle(&e));
+    build_row(kek_default_texture_handle(&e));
+    if (!row_built) {
+        (void)fprintf(stderr, "the rooms in a row do not fit\n");
+        return 1;
+    }
     if (assets_dir) {
         load_cat(assets_dir);
         if (!cat) {

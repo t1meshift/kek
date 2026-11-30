@@ -123,6 +123,7 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_brush.h
   kek/include/kek_collide.h
   kek/include/kek_entity.h
+  kek/include/kek_level.h
   kek/include/kek_keyboard.h
   kek/include/kek_light.h
   kek/include/kek_macro.h
@@ -145,6 +146,7 @@ set(KEK_ENGINE_SOURCES
   kek/kek_collide.c
   kek/kek_default_font.c
   kek/kek_entity.c
+  kek/kek_level.c
   kek/kek_model.c
   kek/kek_palette.c
   kek/kek_math.c

@@ -7,7 +7,7 @@ KEK is a 2D/3D software renderer/engine written in pure C99 with no dynamic allo
 
 ## Structure
 The library is the product; everything else consumes it.
-- `kek/` — the library: rasterization (2D and 3D), math, an arena for assets, model/image/palette/font handling, animated models (clips, events, tags) and an entity pass over them. No platform code and no dependencies
+- `kek/` — the library: rasterization (2D and 3D), math, an arena for assets, model/image/palette/font handling, animated models (clips, events, tags) and an entity pass over them, brushes and box collision, and levels of rooms and portals drawn only as far as the camera can see. No platform code and no dependencies
 - `demo/` — a demo scene, its assets and the platform layers that run it: SDL3 on Windows, Linux and, through Emscripten, the browser; DOS; and a headless runner that writes frames as PNG. None of it is part of the library
 - `template/` — the starting point for a game: one scene, the SDL3 and headless platform layers, and a CMake project that builds against kek's source tree or its installed package. A game starts as a copy of it, in a repository of its own; [template/AGENTS.md](template/AGENTS.md) explains the engine from the game's side
 - `tools/kek_editor/` — an editor built on Dear ImGui (C++20) that links against the library. The shell and the tool-plugin architecture work; the scene and model tools are still stubs.

@@ -7,7 +7,9 @@ engine's entity pass (enemy.c), 3D then a 2D HUD, and everything loaded after
 an arena mark and freed at exit — so replace it piece by piece rather than
 starting from nothing.
 
-Controls: W/A/S/D walk, Shift runs, Space jumps, arrows look, F strikes.
+Controls: W/A/S/D walk, Shift runs, Space jumps, arrows look, F strikes, Tab
+shows which rooms the portals let through (and, pressed again, draws them
+all).
 */
 #include <math.h>
 #include <stdio.h>
@@ -31,12 +33,25 @@ typedef struct GAME_Pickup {
     KEK_FVec3 position;
     float spin;
     int taken;
+    uint16_t room; /* drawn only when the level saw it */
 } GAME_Pickup;
+
+/* Tab cycles through these: what the portals let through, as outlines of
+   where each room can show and a line of numbers; then the same with every
+   room drawn, to see what was left out. */
+typedef enum GAME_Debug {
+    GAME_DEBUG_OFF,
+    GAME_DEBUG_ROOMS,
+    GAME_DEBUG_ALL_ROOMS,
+    GAME_DEBUG_COUNT
+} GAME_Debug;
 
 typedef struct GAME_MainScene {
     KEK_scene base; /* first, so a KEK_scene* is a GAME_MainScene* */
     KEK_ArenaMark mark;
-    GAME_Level level;
+    KEK_Level level;
+    KEK_LevelError level_error;
+    GAME_Debug debug;
     GAME_Player player;
     KEK_ModelHandle pyramid;
     KEK_Transform3D pyramid_transform;
@@ -92,9 +107,7 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
 
     /* A level that does not fit is a bug to see at once, not to play around:
        the HUD says so. */
-    if (!game_level_build(&s->level, e)) {
-        s->level.models_count = 0;
-    }
+    s->level_error = game_level_build(&s->level, e);
     game_player_spawn(&s->player, s->level.spawn, s->level.spawn_yaw);
 
     /* Assets from files go the same way, through the asset provider:
@@ -103,7 +116,7 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     s->pyramid = game_make_pyramid_(e);
     s->pyramid_transform = (KEK_Transform3D){{0.f, 0.f, 0.f}, {0.f, GAME_PI / 4.f, 0.f}, {1.5f, 2.f, 1.5f}};
     /* It blocks as the box around it, turned or not. */
-    (void)game_level_add_solid(&s->level, (KEK_AABB){{-1.06f, 0.f, -1.06f}, {1.06f, 2.f, 1.06f}});
+    (void)kek_level_add_solid(&s->level, (KEK_AABB){{-1.06f, 0.f, -1.06f}, {1.06f, 2.f, 1.06f}});
 
     /* A grunt pacing the far side of the hall, another across the second
        room. Without assets/grunt.kmf and club.kmf there are none. */
@@ -116,7 +129,10 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
         s->pickups[i].position = GAME_PICKUP_PLACES[i];
         s->pickups[i].spin = 1.f + 0.3f * (float)i;
         s->pickups[i].taken = 0;
+        /* They do not move, so their rooms are found once. */
+        s->pickups[i].room = kek_level_locate(&s->level, GAME_PICKUP_PLACES[i], KEK_LEVEL_ROOM_NONE);
     }
+    s->debug = GAME_DEBUG_OFF;
     s->taken = 0;
     s->elapsed = 0.f;
     s->aim = -1.f;
@@ -125,7 +141,7 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
 static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
     kek_arena_release(e, s->mark);
-    s->level.models_count = 0;
+    s->level.rooms_count = 0;
     s->pyramid = KEK_MODEL_HANDLE_INVALID;
 }
 
@@ -153,11 +169,57 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
     if (kek_key_pressed(e, KEK_SCANCODE_F)) {
         (void)game_enemies_strike(&s->enemies, e, game_player_eye(&s->player), game_player_forward(&s->player));
     }
-    game_enemies_update(&s->enemies, e, s->level.solids, s->level.solids_count, game_player_feet(&s->player), t);
+    game_enemies_update(&s->enemies, e, &s->level, game_player_feet(&s->player), t);
+
+    if (kek_key_pressed(e, KEK_SCANCODE_TAB)) {
+        s->debug = (GAME_Debug)((s->debug + 1) % GAME_DEBUG_COUNT);
+        s->level.see_all = s->debug == GAME_DEBUG_ALL_ROOMS;
+    }
 
     s->aim = kek_ray_aabbs(s->level.solids, s->level.solids_count, game_player_eye(&s->player),
                            game_player_forward(&s->player), 50.f, &hit) ? hit.t : -1.f;
     s->elapsed += t;
+}
+
+/* Whether something in the room is worth drawing this frame. Outside every
+   room (KEK_LEVEL_ROOM_NONE) it is: better drawn for nothing than lost. */
+static int game_level_seen_(const KEK_Level* level, uint16_t room) {
+    return room >= level->rooms_count || level->seen[room];
+}
+
+/* Tab's overlay: where each room seen through a portal can show, outlined in
+   its own colour, and a line saying which rooms were drawn. */
+static void game_debug_rooms_(const GAME_MainScene* s, KEK_engine* e) {
+    static const uint8_t colors[] = {14, 10, 12, 11, 13, 9};
+    const KEK_Level* level = &s->level;
+    char line[96];
+    int n;
+
+    for (uint16_t r = 0; r < level->rooms_count; ++r) {
+        KEK_LevelRect q = level->rects[r];
+        uint8_t c = colors[r % sizeof colors];
+        int x0, y0, x1, y1;
+
+        if (!level->seen[r] || r == level->camera_room) {
+            continue;
+        }
+        x0 = q.x0 < 0 ? 0 : q.x0;
+        y0 = q.y0 < 0 ? 0 : q.y0;
+        x1 = (q.x1 > e->w ? e->w : q.x1) - 1;
+        y1 = (q.y1 > e->h ? e->h : q.y1) - 1;
+        kek_2d_line(e, (KEK_IVec2){x0, y0}, (KEK_IVec2){x1, y0}, c);
+        kek_2d_line(e, (KEK_IVec2){x0, y1}, (KEK_IVec2){x1, y1}, c);
+        kek_2d_line(e, (KEK_IVec2){x0, y0}, (KEK_IVec2){x0, y1}, c);
+        kek_2d_line(e, (KEK_IVec2){x1, y0}, (KEK_IVec2){x1, y1}, c);
+    }
+    n = snprintf(line, sizeof line, "%sin room %d, drawn", level->see_all ? "all rooms; " : "",
+                 level->camera_room == KEK_LEVEL_ROOM_NONE ? -1 : (int)level->camera_room);
+    for (uint16_t r = 0; r < level->rooms_count && n > 0 && (size_t)n < sizeof line - 8; ++r) {
+        if (level->seen[r]) {
+            n += snprintf(line + n, sizeof line - (size_t)n, " %u", (unsigned)r);
+        }
+    }
+    kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 14}, line, 14);
 }
 
 /* The frame arrives cleared to palette index 0 with an empty depth buffer.
@@ -174,14 +236,16 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){e->w, e->h}, GAME_SKY_COLOR);
 
     if (kek_3d_begin_view(e, &camera)) {
-        game_level_draw(&s->level, e);
-        if (pyramid) {
+        /* The rooms the portals let the camera see, and only those: after
+           this, level.seen says which, for everything else in them. */
+        kek_level_draw(e, &s->level);
+        if (pyramid && game_level_seen_(&s->level, GAME_ROOM_HALL)) {
             kek_3d_draw_model(e, pyramid, s->pyramid_transform);
         }
         for (int i = 0; cube && i < GAME_PICKUPS; ++i) {
             const GAME_Pickup* p = &s->pickups[i];
             KEK_FVec3 at = p->position;
-            if (p->taken) {
+            if (p->taken || !game_level_seen_(&s->level, p->room)) {
                 continue;
             }
             at.y += 0.1f * sinf(2.f * s->elapsed + (float)i);
@@ -189,7 +253,7 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
                 at, {0.3f, p->spin * s->elapsed, 0.f},
                 {GAME_PICKUP_SIZE, GAME_PICKUP_SIZE, GAME_PICKUP_SIZE}});
         }
-        game_enemies_draw(&s->enemies, e);
+        game_enemies_draw(&s->enemies, e, &s->level);
     }
 
     /* A blow landed: the edges of the screen go red for a moment. */
@@ -203,8 +267,13 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     kek_2d_line(e, (KEK_IVec2){cx - 3, cy}, (KEK_IVec2){cx + 3, cy}, 15);
     kek_2d_line(e, (KEK_IVec2){cx, cy - 3}, (KEK_IVec2){cx, cy + 3}, 15);
 
-    if (s->level.models_count == 0) {
-        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 20}, "level did not fit the arena", 12);
+    if (s->level_error != KEK_LEVEL_OK) {
+        (void)snprintf(hud, sizeof hud, "level not built: error %d at %u", (int)s->level_error,
+                       (unsigned)s->level.error_index);
+        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 20}, hud, 12);
+    }
+    if (s->debug != GAME_DEBUG_OFF) {
+        game_debug_rooms_(s, e);
     }
     (void)snprintf(hud, sizeof hud, "cubes %d/%d  hits taken %d", s->taken, GAME_PICKUPS, s->enemies.hits);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, s->taken == GAME_PICKUPS ? 14 : 15);

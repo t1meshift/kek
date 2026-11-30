@@ -125,8 +125,10 @@ static float game_flat_distance_(KEK_FVec3 a, KEK_FVec3 b) {
     return sqrtf(dx * dx + dz * dz);
 }
 
-void game_enemies_update(GAME_Enemies* g, KEK_engine* e, const KEK_AABB* solids, uint32_t count,
-                         KEK_FVec3 player_feet, float t) {
+void game_enemies_update(GAME_Enemies* g, KEK_engine* e, const KEK_Level* level, KEK_FVec3 player_feet,
+                         float t) {
+    const KEK_AABB* solids = level->solids;
+    uint32_t count = level->solids_count;
     KEK_EntityEvent events[8];
     int n;
 
@@ -175,6 +177,16 @@ void game_enemies_update(GAME_Enemies* g, KEK_engine* e, const KEK_AABB* solids,
         }
         if (en->state == GAME_ENEMY_PATROL || en->state == GAME_ENEMY_CHASE) {
             game_enemy_play_(e, ent, "walk");
+        }
+    }
+
+    /* The room each one stands in, with the one it was in as the hint: what
+       lets the entity pass skip grunts behind a wall. The dead too, since a
+       fresh entity is in no room, which is always drawn. */
+    for (int i = 0; i < GAME_ENEMIES_MAX; ++i) {
+        KEK_Entity* ent = &g->entities[i];
+        if (ent->model != KEK_MODEL_HANDLE_INVALID) {
+            ent->room = kek_level_locate(level, ent->transform.position, ent->room);
         }
     }
 
@@ -233,10 +245,10 @@ int game_enemies_strike(GAME_Enemies* g, KEK_engine* e, KEK_FVec3 eye, KEK_FVec3
     return 1;
 }
 
-void game_enemies_draw(const GAME_Enemies* g, KEK_engine* e) {
+void game_enemies_draw(const GAME_Enemies* g, KEK_engine* e, const KEK_Level* level) {
     KEK_model* puff = kek_model_get(e, g->puff);
 
-    kek_entity_draw(e, g->entities, GAME_ENEMIES_MAX);
+    kek_entity_draw_seen(e, g->entities, GAME_ENEMIES_MAX, level->seen, level->rooms_count);
     for (int i = 0; puff && i < GAME_PUFFS_MAX; ++i) {
         const GAME_Puff* p = &g->puffs[i];
         float s = GAME_PUFF_SIZE * (1.f - p->age / GAME_PUFF_LIFE);

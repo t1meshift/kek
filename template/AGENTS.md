@@ -39,7 +39,7 @@ After any change that affects what is drawn, take a shot and look at it.
 | --- | --- |
 | `src/game.h` | Frame size, asset memory budget, `game_init()` |
 | `src/game.c` | The starting scene: walk the level, collect cubes. Replace it; keep the patterns |
-| `src/level.c` | The level as rooms of brushes (boxes): drawn and solid at once |
+| `src/level.c` | The level: rooms of brushes (boxes), drawn and solid at once, joined by portals |
 | `src/player.c` | First-person player: walk, run, jump, climb steps, camera |
 | `src/enemy.c` | Grunts with clubs through the entity pass: patrol, chase, swing, die |
 | `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
@@ -133,7 +133,8 @@ end)` and `kek_3d_set_fog_color(e, index)` fade by view depth.
   an axis, a thousandth of a unit across 64. Brush models always are.
 - A model wholly outside the view is dropped before its vertices are
   transformed, but only one with 16 vertices or more: a room is, a crate is
-  not. That is why the level is one model per room, not per box.
+  not. A room inside the view but behind a wall is the level's to drop,
+  through its portals (below).
 - `kek_default_cube_model_handle(e)` is a unit cube with the default texture,
   never destroyed.
 
@@ -171,17 +172,56 @@ colour and which `sides` to build (0 = all six; a floor needs only
 makes one model out of a list of them: textured with UVs in world space, one
 repeat every `repeat` units, so neighbouring walls line up; draw it under
 `KEK_TEXTURE_WARP_REPEAT`. With `KEK_TEXTURE_HANDLE_INVALID` each brush is
-its flat colour. `level.c` builds each room as two models, textured walls and
-plain floors, and copies every brush's box into `level.solids`.
+its flat colour.
+
+**The level** (`kek_level.h`) is rooms joined by portals, and the engine
+draws only what the camera can see through them. `level.c` describes it in
+a `KEK_LevelDesc` and `kek_level_build(e, &level, &desc)` builds it into a
+`KEK_Level` the scene owns (about 50 KB: a member of the scene struct, never
+a local):
+
+- A **room** (`KEK_LevelRoomDesc`) is up to four brush lists, each one model
+  (`models[i]`: brushes, count, texture or `KEK_TEXTURE_HANDLE_INVALID`,
+  repeat), and its **volume**: one to four boxes of the air inside it
+  (`volume`, `volume_count`). An L-shaped room is two boxes; a doorway's
+  tunnel is a box of the room that owns it. The volumes say which room the
+  camera, an enemy or a pickup is in.
+- A **portal** (`KEK_LevelPortalDesc`) is a rectangle, flat on one axis
+  (`min` equals `max` there), between two rooms: `rect`, `rooms`, `closed`.
+  It has to lie on a face of a box of each room's volume, one on each side;
+  otherwise the build fails with `KEK_LEVEL_BAD_PORTAL` and
+  `level.error_index` says which portal. The HUD shows the error.
+- **What is drawn**: `kek_level_draw(e, &level)` after `kek_3d_begin_view`
+  walks from the camera's room through every open portal on screen, and
+  draws those rooms only; `level.seen[room]` then says which were. A room
+  that cannot be seen through a portal costs nothing. Nothing inside a room
+  hides anything: a pillar does not.
+- **Closed doors**: `level.portals[GAME_PORTAL_HALL].closed = 1` and the
+  rooms behind are not drawn. The door itself is yours, a model drawn there
+  and a box in `level.solids` you move.
+- **The rule** for whoever edits `level.c`: everything visible from inside a
+  room is that room's own or is seen through one of its portals; anything
+  else can vanish when its portal leaves the screen. The simplest way: give
+  each room walls of its own, back to back with the neighbour's, cut a hole
+  through both and put the portal where the walls meet. Where one wall is
+  shared, as in `level.c`, the doorway's tunnel (jambs, lintel and floor)
+  belongs to the room whose wall it is, its floor is cut out of the floor
+  that runs under it, and the portal sits at the tunnel's far end, as large
+  as the opening of the room beyond. `kek_level.h` has the details.
+- **Seeing what was culled**: Tab outlines where each room behind a portal
+  can show and lists the rooms drawn; Tab again draws every room
+  (`level.see_all`), to tell a missing room from a visibility bug.
+- `kek_level_add_solid(&level, box)` adds a box that blocks, for props.
 
 Things to know when editing `level.c`:
 - Brushes that only touch leave no gap; brushes that stop short do, and
   you see the sky through it. Run floors under doorways.
 - Coordinates are best kept on a grid of 0.25; corners land within a
   thousandth of where they are put.
-- Watch the counts: `GAME_LEVEL_MAX_SOLIDS`, `GAME_LEVEL_MAX_MODELS`, the
-  engine's model table (64 by default, `KEK_desc.models`) and
-  `GAME_ASSET_BUDGET`. When a room does not fit, the HUD says so.
+- Watch the counts: `KEK_LEVEL_ROOMS_MAX` (128), `KEK_LEVEL_PORTALS_MAX`
+  (256), `KEK_LEVEL_SOLIDS_MAX` (1024), the engine's model table (64 by
+  default, `KEK_desc.models`) and `GAME_ASSET_BUDGET`. When a room does not
+  fit, the HUD says so.
 
 **Collision** (`kek_collide.h`), all against an array of `KEK_AABB` the game
 owns, so a door is a box the game moves:
@@ -198,6 +238,8 @@ owns, so a door is a box the game moves:
   overlapping.
 - Boxes do not rotate: a turned prop collides as the box around it (see the
   pyramid in `game.c`).
+
+Collision is a pass over every box, `level.solids` and `level.solids_count`.
 
 **The player** (`player.c`) is a 0.6 × 1.6 × 0.6 box with gravity, a jump
 of about 1.05 and a 0.35 step, moved through `level.solids` every update. Its
@@ -233,13 +275,27 @@ kek_entity_play(e, &ents[0], "walk");
 /* render: */ kek_entity_draw(e, ents, 4);
 ```
 
+In a level, an entity carries the room it stands in, `ent.room`, and the
+pass skips those in rooms the camera cannot see. Keep the room up to date
+as it moves, with the room it was in as the hint, and draw after the level:
+
+```c
+/* update: */ ents[i].room = kek_level_locate(&level, ents[i].transform.position, ents[i].room);
+/* render: */ kek_level_draw(e, &level);
+              kek_entity_draw_seen(e, ents, 4, level.seen, level.rooms_count);
+```
+
+An entity in no room (`KEK_ENTITY_NO_ROOM`, what `kek_entity_init` gives)
+is always drawn. Things that are not entities can check `level.seen[room]`
+themselves, as the pickups in `game.c` do.
+
 Each `KEK_EntityEvent` says which entity's clip passed which event, so
 `hit` lands a blow on the right frame without frame numbers in game code.
 A clip that does not loop sets `anim.finished` on its last frame and holds
 it: what follows (back to walking, staying dead) is the game's to decide.
 What an entity *is* to the game — health, state, where it walks — goes in
 the game's own struct at the same index; `src/enemy.c` is the example, two
-grunts that patrol, chase, swing and die (F strikes). For one model without
+grunts that patrol, chase, swing and die (F strikes), each in its room. For one model without
 the entity pass, `kek_anim.h` has the pieces: `kek_anim_step`,
 `kek_anim_frame`, `kek_3d_draw_model_frame`, and `kek_anim_tag` for where
 to draw a held model.

@@ -5,6 +5,7 @@
 #include <kek.h>
 #include <kek_collide.h>
 #include <kek_entity.h>
+#include <kek_level.h>
 
 /* Enemies: grunts with a club, through the engine's entity pass. The engine
    keeps what is drawn — model, transform, clip, what hangs on which tag — in
@@ -56,16 +57,17 @@ int game_enemies_load(GAME_Enemies* g, KEK_engine* e);
    there is no slot or no grunt. */
 int game_enemies_spawn(GAME_Enemies* g, KEK_engine* e, KEK_FVec3 from, KEK_FVec3 to);
 
-/* One update: decisions, movement through solids, clips and their events.
-   t is seconds. */
-void game_enemies_update(GAME_Enemies* g, KEK_engine* e, const KEK_AABB* solids, uint32_t count,
-                         KEK_FVec3 player_feet, float t);
+/* One update: decisions, movement through the level's solids, the room each
+   grunt is in, clips and their events. t is seconds. */
+void game_enemies_update(GAME_Enemies* g, KEK_engine* e, const KEK_Level* level, KEK_FVec3 player_feet,
+                         float t);
 
 /* The player's blow from eye along forward: the nearest living grunt within
    reach and in front dies. Returns 1 if one did. */
 int game_enemies_strike(GAME_Enemies* g, KEK_engine* e, KEK_FVec3 eye, KEK_FVec3 forward);
 
-/* Grunts, clubs and dust. Needs a view begun. */
-void game_enemies_draw(const GAME_Enemies* g, KEK_engine* e);
+/* Grunts and their clubs in the rooms the level saw this frame, and dust.
+   Needs a view begun and kek_level_draw (or kek_level_see) done. */
+void game_enemies_draw(const GAME_Enemies* g, KEK_engine* e, const KEK_Level* level);
 
 #endif // GAME_ENEMY_H

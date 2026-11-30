@@ -1,7 +1,7 @@
 # A game on kek
 
-The starting point for a game: a level of three rooms built from boxes, a
-first-person player that collides, climbs stairs and jumps, five cubes to
+The starting point for a game: a level of three rooms built from boxes and
+joined by portals, so only what can be seen is drawn, a first-person player that collides, climbs stairs and jumps, five cubes to
 collect and a HUD; a window build (SDL3, desktop and browser) and a headless
 build that writes frames as PNG.
 
@@ -18,7 +18,7 @@ cmake --build build
 SDL3 is taken from the system or fetched.
 
 W/A/S/D walk, Shift runs, Space jumps, arrows look, F strikes a grunt in
-front of you.
+front of you, Tab shows which rooms are drawn (twice: draws them all).
 
 [AGENTS.md](AGENTS.md) explains the headless runner, the layout and the
 engine; it is written for coding agents and works as well for people.

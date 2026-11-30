@@ -27,6 +27,9 @@ extern "C" {
        ...per render, after kek_3d_begin_view:
        kek_entity_draw(e, enemies, 8);
 
+   In a level (kek_level.h) an entity carries the room it is in, and
+   kek_entity_draw_seen leaves out those in rooms the camera cannot see.
+
    An entity whose model is KEK_MODEL_HANDLE_INVALID is an empty slot, and
    both passes skip it, so a fixed array can have holes. */
 
@@ -40,11 +43,19 @@ typedef struct KEK_EntityAttachment {
 /* Drawn by nobody: kept in the array, stepped, not drawn. */
 #define KEK_ENTITY_HIDDEN 1u
 
+/* In no room: drawn whatever the level saw. KEK_LEVEL_ROOM_NONE is the same
+   value, so what kek_level_locate returns can go straight in. */
+#define KEK_ENTITY_NO_ROOM 0xFFFFu
+
 typedef struct KEK_Entity {
     KEK_ModelHandle model;
     KEK_Transform3D transform;
     KEK_AnimState anim;
     uint8_t flags;           /* KEK_ENTITY_* */
+    /* The level room it stands in (kek_level.h), kept up to date by the game
+       with kek_level_locate as it moves; KEK_ENTITY_NO_ROOM after init. Only
+       kek_entity_draw_seen reads it. */
+    uint16_t room;
     KEK_EntityAttachment attached[KEK_ENTITY_ATTACHMENTS];
 } KEK_Entity;
 
@@ -84,6 +95,15 @@ int kek_entity_step(KEK_engine* e, KEK_Entity* entities, uint16_t count, float d
    what hangs on its tags, frame 0 of each, at the tag on that frame. A stale
    handle draws nothing. */
 void kek_entity_draw(KEK_engine* e, const KEK_Entity* entities, uint16_t count);
+
+/* kek_entity_draw, skipping every entity whose room was not seen: seen is a
+   byte per room, rooms of them, as kek_level_see fills KEK_Level.seen.
+       kek_level_draw(e, &level);
+       kek_entity_draw_seen(e, ents, 4, level.seen, level.rooms_count);
+   An entity in KEK_ENTITY_NO_ROOM, or in a room past rooms, is drawn: not
+   knowing where it is is no reason to lose it. A null seen draws them all. */
+void kek_entity_draw_seen(KEK_engine* e, const KEK_Entity* entities, uint16_t count, const uint8_t* seen,
+                          uint16_t rooms);
 
 #ifdef __cplusplus
 }

@@ -39,7 +39,8 @@ After any change that affects what is drawn, take a shot and look at it.
 | --- | --- |
 | `src/game.h` | Frame size, asset memory budget, `game_init()` |
 | `src/game.c` | The starting scene: walk the level, collect cubes. Replace it; keep the patterns |
-| `src/level.c` | The level: rooms of brushes (boxes), drawn and solid at once, joined by portals |
+| `src/level.c` | The level: rooms of brushes (boxes), drawn and solid at once, joined by portals, and the instances placed in it. Not part of the game: the source of `game_level_export`, which the build runs to write `level.klf` |
+| `src/level.h` | What the game and the exporter agree on: room and portal indices, instance class names and what their params mean |
 | `src/player.c` | First-person player: walk, run, jump, climb steps, camera |
 | `src/enemy.c` | Grunts with clubs through the entity pass: patrol, chase, swing, die |
 | `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
@@ -50,7 +51,7 @@ After any change that affects what is drawn, take a shot and look at it.
 | `ART_DIRECTION.md` | The game's look: palette roles, budgets, shapes. Fill it in before making models |
 | `.claude/skills/kek-models/` | How to make a model in Blender (through its MCP server) and get it into the game |
 | `art/` | Sources: `.blend` files, kept next to the game (create it) |
-| `assets/` | Copied next to the executables on every build |
+| `assets/` | Copied next to the executables on every build, with the `level.klf` the build wrote |
 
 New `.c` files go into `game_core` in `CMakeLists.txt`. Nothing under `src/`
 may include SDL or anything platform-specific: both executables link the same
@@ -189,22 +190,55 @@ repeat every `repeat` units, so neighbouring walls line up; draw it under
 its flat colour.
 
 **The level** (`kek_level.h`) is rooms joined by portals, and the engine
-draws only what the camera can see through them. `level.c` describes it in
-a `KEK_LevelDesc` and `kek_level_build(e, &level, &desc)` builds it into a
-`KEK_Level` the scene owns (about 50 KB: a member of the scene struct, never
-a local):
+draws only what the camera can see through them. It lives in
+`assets/level.klf` (`kek_file_level.h`), which the game loads in `enter`:
 
-- A **room** (`KEK_LevelRoomDesc`) is up to four brush lists, each one model
-  (`models[i]`: brushes, count, texture or `KEK_TEXTURE_HANDLE_INVALID`,
-  repeat), and its **volume**: one to four boxes of the air inside it
-  (`volume`, `volume_count`). An L-shaped room is two boxes; a doorway's
-  tunnel is a box of the room that owns it. The volumes say which room the
-  camera, an enemy or a pickup is in.
+```c
+err = kek_file_level_load(e, "level.klf", &level, instances, 32, &instances_count);
+```
+
+That loads the textures and models the file names, builds the rooms as
+`kek_level_build` does into a `KEK_Level` the scene owns (about 50 KB: a
+member of the scene struct, never a local), and fills `instances`. Take the
+arena mark before it, as `game.c` does. A failure is a
+`KEK_FileLevelError` and `level.error_index` says where; the HUD shows both.
+
+**Making a level**: edit `src/level.c` and build. It is not compiled into
+the game but into `game_level_export`, which the build runs to write
+`level.klf` into the assets next to the game (in the browser build too:
+the exporter runs under node and the file is embedded in the page). It
+fills a `KEK_FileLevelDesc` and calls `kek_file_level_write`, which refuses
+an index past its table, a non-finite box and the like with an error and
+fails the build. What it cannot check without an engine (a portal off its
+rooms' volumes, the arena) shows on the HUD when the game loads the file.
+In it:
+
+- **Tables of paths**: `GAME_TEXTURES` (`.kif`) and `GAME_MODELS` (`.kmf`),
+  relative to `assets/`. Groups and instances refer to them by index, or
+  `KEK_FILE_LEVEL_NONE`. Each is loaded once, however many refer to it.
+- A **room** (`KEK_FileLevelRoom`) is up to four brush lists, each one model
+  (`models[i]`: brushes, count, texture index or `NO_TEXTURE`, repeat), and
+  its **volume**: one to four boxes of the air inside it (`volume`,
+  `volume_count`). An L-shaped room is two boxes; a doorway's tunnel is a
+  box of the room that owns it. The volumes say which room the camera, an
+  enemy or a pickup is in.
 - A **portal** (`KEK_LevelPortalDesc`) is a rectangle, flat on one axis
   (`min` equals `max` there), between two rooms: `rect`, `rooms`, `closed`.
   It has to lie on a face of a box of each room's volume, one on each side;
-  otherwise the build fails with `KEK_LEVEL_BAD_PORTAL` and
-  `level.error_index` says which portal. The HUD shows the error.
+  otherwise the load fails with `KEK_FILE_LEVEL_BAD_PORTAL` and
+  `level.error_index` says which portal.
+- The **spawn**: where the player's feet start, and the yaw.
+- **Instances** (`KEK_FileLevelInstance`): everything placed in the level.
+  A class name of up to 15 characters, a model index or none, a transform,
+  the room it is in (or `KEK_LEVEL_ROOM_NONE`) and two integers, `params`.
+  What an instance *is* is the game's business: the engine loads its model
+  and hands the game a `KEK_LevelInstance` (the same, with a model handle);
+  `game_main_enter_` in `game.c` goes through them and makes a grunt, a
+  pickup or a pyramid of each by `class_name`, and ignores classes it does
+  not know. A new kind of thing is a new class name in `level.h`, instances
+  of it in `level.c` and a branch in `game.c`. Params are integers, so a
+  coordinate in one is in steps of a quarter (`GAME_LEVEL_STEPS_PER_UNIT`):
+  a grunt's are the far end of its patrol.
 - **What is drawn**: `kek_level_draw(e, &level)` after `kek_3d_begin_view`
   walks from the camera's room through every open portal on screen, and
   draws those rooms only; `level.seen[room]` then says which were. A room
@@ -240,8 +274,10 @@ Things to know when editing `level.c`:
   exactly the same spot in every room's model.
 - Watch the counts: `KEK_LEVEL_ROOMS_MAX` (128), `KEK_LEVEL_PORTALS_MAX`
   (256), `KEK_LEVEL_SOLIDS_MAX` (1024), the engine's model table (64 by
-  default, `KEK_desc.models`) and `GAME_ASSET_BUDGET`. When a room does not
-  fit, the HUD says so.
+  default, `KEK_desc.models`), `GAME_ASSET_BUDGET`, and the instances
+  `game.c` has room for (`GAME_INSTANCES_MAX`, 32; more and the load fails
+  with `KEK_FILE_LEVEL_TOO_MANY`). When a room does not fit, the HUD says
+  so.
 
 **Collision** (`kek_collide.h`), all against an array of `KEK_AABB` the game
 owns, so a door is a box the game moves:
@@ -322,7 +358,8 @@ to draw a held model.
 
 ## What the engine does not have yet
 
-- **A level file format.** Levels are C in `level.c` for now.
+- **A level editor.** A level is written in C (`level.c`) and exported to
+  `.klf` by the build.
 - **Audio, mouse, gamepad.** None. They will come as engine interfaces that
   each platform implements, SDL and DOS alike, so do not wire them to SDL in
   `platform/` on your own.

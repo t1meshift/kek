@@ -3,7 +3,9 @@
 The starting point for a game: a level of three rooms built from boxes and
 joined by portals, so only what can be seen is drawn, a first-person player that collides, climbs stairs and jumps, five cubes to
 collect and a HUD; a window build (SDL3, desktop and browser) and a headless
-build that writes frames as PNG.
+build that writes frames as PNG. The level is `src/level.c`, which the build
+compiles into `game_level_export` and runs to write `level.klf` next to the
+game's assets.
 
 Copy this directory into a new repository, then:
 
@@ -30,3 +32,6 @@ emcmake cmake -B build-web -DKEK_DIR=/path/to/kek -DCMAKE_BUILD_TYPE=Release
 cmake --build build-web
 python3 -m http.server -d build-web/Release
 ```
+
+The level exporter is built with `emcc` too and run with node, which emsdk
+ships; the level is written on the host and embedded in the page.

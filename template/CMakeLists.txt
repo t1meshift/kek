@@ -9,6 +9,8 @@
 #   game_sdl       the game in a window (SDL3), or as a page under Emscripten
 #   game_headless  the game with no window: scripted keys in, PNG frames out
 #   game_core      the game itself, linked into both
+#   game_level_export  writes the level, src/level.c, to level.klf; the build
+#                  runs it and puts the file with the assets
 cmake_minimum_required(VERSION 3.20)
 
 project(game VERSION 0.1.0 LANGUAGES C)
@@ -90,7 +92,6 @@ add_library(game_core STATIC
   src/game.h
   src/game.c
   src/level.h
-  src/level.c
   src/player.h
   src/player.c
   src/enemy.h
@@ -100,6 +101,49 @@ set_target_properties(game_core PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON 
 game_warnings(game_core)
 target_include_directories(game_core PUBLIC src)
 target_link_libraries(game_core PUBLIC kek::kek)
+
+######## The level ########
+# src/level.c is the level as data and a program that writes it to
+# level.klf, which the game loads from its assets. The build runs it, so
+# editing level.c and building is all a new level takes. It is built with
+# the game's compiler and has to run where the build does: under Emscripten
+# the toolchain runs it with node (CMAKE_CROSSCOMPILING_EMULATOR), reaching
+# the real file system through NODERAWFS; a cross build with no emulator
+# (DJGPP) needs one built for the host, named in GAME_LEVEL_EXPORTER.
+set(GAME_LEVEL_EXPORTER "" CACHE FILEPATH
+    "game_level_export built for the machine the build runs on, for a cross build that cannot run its own")
+add_executable(game_level_export
+  src/level.h
+  src/level.c
+  platform/platform_assets_fs.h
+  platform/platform_assets_fs.c
+)
+set_target_properties(game_level_export PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+game_warnings(game_level_export)
+target_include_directories(game_level_export PRIVATE src platform)
+target_link_libraries(game_level_export PRIVATE kek::kek)
+if(EMSCRIPTEN)
+  target_link_options(game_level_export PRIVATE "-sNODERAWFS=1")
+endif()
+
+if(GAME_LEVEL_EXPORTER)
+  set(GAME_LEVEL_EXPORT_COMMAND "${GAME_LEVEL_EXPORTER}")
+elseif(CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
+  message(FATAL_ERROR "game_level_export cannot run on this machine: build the template natively once "
+                      "and pass its game_level_export as -DGAME_LEVEL_EXPORTER=<path>")
+else()
+  # A target name: CMake runs it through the emulator when there is one.
+  set(GAME_LEVEL_EXPORT_COMMAND game_level_export)
+endif()
+set(GAME_LEVEL_FILE "${CMAKE_CURRENT_BINARY_DIR}/level.klf")
+add_custom_command(
+  OUTPUT "${GAME_LEVEL_FILE}"
+  COMMAND ${GAME_LEVEL_EXPORT_COMMAND} "${GAME_LEVEL_FILE}"
+  DEPENDS game_level_export
+  COMMENT "Writing level.klf from src/level.c"
+  VERBATIM
+)
+add_custom_target(game_level DEPENDS "${GAME_LEVEL_FILE}")
 
 ######## Headless ########
 if(NOT EMSCRIPTEN)
@@ -129,12 +173,15 @@ if(NOT EMSCRIPTEN)
   target_include_directories(game_model_view PRIVATE platform)
   target_link_libraries(game_model_view PRIVATE kek::kek)
 
-  # Both executables read "./assets/", so the assets go next to them. One
-  # target copies them for both; two post-build steps would race.
+  # Both executables read "./assets/", so the assets go next to them, the
+  # level with them. One target copies them for both; two post-build steps
+  # would race.
   add_custom_target(game_assets
     COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:game_headless>/assets"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:game_headless>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy "${GAME_LEVEL_FILE}" "$<TARGET_FILE_DIR:game_headless>/assets/level.klf"
+    DEPENDS "${GAME_LEVEL_FILE}"
     COMMENT "Replacing assets directory next to the game executables"
   )
   add_dependencies(game_headless game_assets)
@@ -170,16 +217,21 @@ if(TARGET SDL3::SDL3)
 
   if(EMSCRIPTEN)
     # One self-contained page: index.html + .js + .wasm, assets embedded and
-    # mounted at /assets, so "./assets/" keeps working.
+    # mounted at /assets, so "./assets/" keeps working. The level is
+    # written into the build tree, so it is embedded on its own.
     set(GAME_WEB_SHELL "${CMAKE_CURRENT_SOURCE_DIR}/platform/web/shell.html")
     file(GLOB_RECURSE GAME_WEB_ASSET_FILES "${CMAKE_CURRENT_SOURCE_DIR}/assets/*")
     set_target_properties(game_sdl PROPERTIES
       OUTPUT_NAME "index"
       SUFFIX ".html"
-      LINK_DEPENDS "${GAME_WEB_SHELL};${GAME_WEB_ASSET_FILES}"
+      LINK_DEPENDS "${GAME_WEB_SHELL};${GAME_WEB_ASSET_FILES};${GAME_LEVEL_FILE}"
     )
+    add_dependencies(game_sdl game_level)
+    # SHELL: keeps the two --embed-file together with their arguments;
+    # CMake would otherwise drop the second as a duplicate option.
     target_link_options(game_sdl PRIVATE
-      "--embed-file" "${CMAKE_CURRENT_SOURCE_DIR}/assets@/assets"
+      "SHELL:--embed-file ${CMAKE_CURRENT_SOURCE_DIR}/assets@/assets"
+      "SHELL:--embed-file ${GAME_LEVEL_FILE}@/assets/level.klf"
       "--shell-file" "${GAME_WEB_SHELL}"
       "-sINITIAL_MEMORY=33554432"
       "-sALLOW_MEMORY_GROWTH=0"

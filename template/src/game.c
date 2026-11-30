@@ -1,8 +1,10 @@
 /*
-The starting scene: walk the level, pick up the five spinning cubes, mind the
-grunts. It shows each part of a scene once — the level and the player from
-their own files, props drawn from an array, a prop that blocks, overlap tests
-for pickups, a ray for what the crosshair is on, animated enemies through the
+The starting scene: walk the level, pick up the spinning cubes, mind the
+grunts. It shows each part of a scene once — the level loaded from
+assets/level.klf and what is placed in it made from its instances by class
+name, the player from its own file, props drawn from an array, a prop that
+blocks, overlap tests for pickups, a ray for what the crosshair is on,
+animated enemies through the
 engine's entity pass (enemy.c), 3D then a 2D HUD, and everything loaded after
 an arena mark and freed at exit — so replace it piece by piece rather than
 starting from nothing.
@@ -18,16 +20,21 @@ all).
 #include <kek_3d.h>
 #include <kek_arena.h>
 #include <kek_collide.h>
+#include <kek_file_level.h>
 #include <kek_model.h>
+#include <string.h>
 #include "enemy.h"
 #include "game.h"
 #include "level.h"
 #include "player.h"
 
 #define GAME_SKY_COLOR 77u
-#define GAME_PICKUPS 5
+/* What the scene keeps of the level's instances, by class: more in the file
+   are left out. */
+#define GAME_INSTANCES_MAX 32
+#define GAME_PICKUPS_MAX 8
+#define GAME_PYRAMIDS_MAX 4
 #define GAME_PICKUP_SIZE 0.5f
-#define GAME_PI 3.14159265f
 
 typedef struct GAME_Pickup {
     KEK_FVec3 position;
@@ -50,12 +57,19 @@ typedef struct GAME_MainScene {
     KEK_scene base; /* first, so a KEK_scene* is a GAME_MainScene* */
     KEK_ArenaMark mark;
     KEK_Level level;
-    KEK_LevelError level_error;
+    KEK_FileLevelError level_error;
+    /* The level's instances as the loader gave them; enter() makes grunts,
+       pickups and pyramids of them by class. */
+    KEK_LevelInstance instances[GAME_INSTANCES_MAX];
+    uint16_t instances_count;
     GAME_Debug debug;
     GAME_Player player;
     KEK_ModelHandle pyramid;
-    KEK_Transform3D pyramid_transform;
-    GAME_Pickup pickups[GAME_PICKUPS];
+    KEK_Transform3D pyramids[GAME_PYRAMIDS_MAX];
+    uint16_t pyramid_rooms[GAME_PYRAMIDS_MAX];
+    int pyramids_count;
+    GAME_Pickup pickups[GAME_PICKUPS_MAX];
+    int pickups_count;
     GAME_Enemies enemies;
     int taken;
     float elapsed;
@@ -64,10 +78,6 @@ typedef struct GAME_MainScene {
 } GAME_MainScene;
 
 static GAME_MainScene GAME_MAIN;
-
-static const KEK_FVec3 GAME_PICKUP_PLACES[GAME_PICKUPS] = {
-    {3.f, 1.f, 3.f}, {-3.f, 1.f, 3.f}, {0.f, 2.f, 13.f}, {5.f, 2.6f, 22.5f}, {-6.f, 2.f, 24.f}
-};
 
 /* A square pyramid with a palette colour per face and no texture. Faces wind
    clockwise as seen from outside; the other side is culled. */
@@ -105,32 +115,49 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     kek_3d_set_fog(e, 15.f, 40.f);
     kek_3d_set_fog_color(e, GAME_SKY_COLOR);
 
-    /* A level that does not fit is a bug to see at once, not to play around:
-       the HUD says so. */
-    s->level_error = game_level_build(&s->level, e);
+    /* The level, its textures and the models its instances use, all after
+       the mark. A level that does not load is a bug to see at once, not to
+       play around: the HUD says so, and the scene runs empty. */
+    s->level_error = kek_file_level_load(e, GAME_LEVEL_FILE, &s->level, s->instances, GAME_INSTANCES_MAX,
+                                         &s->instances_count);
     game_player_spawn(&s->player, s->level.spawn, s->level.spawn_yaw);
 
-    /* Assets from files go the same way, through the asset provider:
+    /* Other assets from files go the same way, through the asset provider:
          KEK_ModelHandle cat = kek_file_model_load(e, "cat.kmf");
        An invalid handle means the file is missing or broken. */
     s->pyramid = game_make_pyramid_(e);
-    s->pyramid_transform = (KEK_Transform3D){{0.f, 0.f, 0.f}, {0.f, GAME_PI / 4.f, 0.f}, {1.5f, 2.f, 1.5f}};
-    /* It blocks as the box around it, turned or not. */
-    (void)kek_level_add_solid(&s->level, (KEK_AABB){{-1.06f, 0.f, -1.06f}, {1.06f, 2.f, 1.06f}});
+    s->pyramids_count = 0;
+    s->pickups_count = 0;
+    /* The grunts' clubs and dust. Without assets/club.kmf there are no
+       grunts. */
+    (void)game_enemies_load(&s->enemies, e);
 
-    /* A grunt pacing the far side of the hall, another across the second
-       room. Without assets/grunt.kmf and club.kmf there are none. */
-    if (game_enemies_load(&s->enemies, e)) {
-        (void)game_enemies_spawn(&s->enemies, e, (KEK_FVec3){-4.f, 0.f, 4.5f}, (KEK_FVec3){4.f, 0.f, 4.5f});
-        (void)game_enemies_spawn(&s->enemies, e, (KEK_FVec3){6.f, 1.f, 16.f}, (KEK_FVec3){-6.f, 1.f, 16.f});
-    }
+    /* What each instance is, by its class; the file says where. */
+    for (uint16_t i = 0; i < s->instances_count; ++i) {
+        const KEK_LevelInstance* in = &s->instances[i];
+        KEK_Transform3D t = in->transform;
 
-    for (int i = 0; i < GAME_PICKUPS; ++i) {
-        s->pickups[i].position = GAME_PICKUP_PLACES[i];
-        s->pickups[i].spin = 1.f + 0.3f * (float)i;
-        s->pickups[i].taken = 0;
-        /* They do not move, so their rooms are found once. */
-        s->pickups[i].room = kek_level_locate(&s->level, GAME_PICKUP_PLACES[i], KEK_LEVEL_ROOM_NONE);
+        if (strcmp(in->class_name, GAME_CLASS_GRUNT) == 0) {
+            KEK_FVec3 to = {(float)in->params[0] / GAME_LEVEL_STEPS_PER_UNIT, t.position.y,
+                            (float)in->params[1] / GAME_LEVEL_STEPS_PER_UNIT};
+            (void)game_enemies_spawn(&s->enemies, e, in->model, t.position, to);
+        } else if (strcmp(in->class_name, GAME_CLASS_PICKUP) == 0 && s->pickups_count < GAME_PICKUPS_MAX) {
+            GAME_Pickup* p = &s->pickups[s->pickups_count];
+            p->position = t.position;
+            p->spin = 1.f + 0.3f * (float)s->pickups_count;
+            p->taken = 0;
+            p->room = in->room;
+            ++s->pickups_count;
+        } else if (strcmp(in->class_name, GAME_CLASS_PYRAMID) == 0 && s->pyramids_count < GAME_PYRAMIDS_MAX) {
+            /* It blocks as the box around its base turned by its yaw. */
+            float c = fabsf(cosf(t.rotation.y)), sn = fabsf(sinf(t.rotation.y));
+            float hx = 0.5f * (t.scale.x * c + t.scale.z * sn), hz = 0.5f * (t.scale.x * sn + t.scale.z * c);            s->pyramids[s->pyramids_count] = t;
+            s->pyramid_rooms[s->pyramids_count] = in->room;
+            ++s->pyramids_count;
+            (void)kek_level_add_solid(&s->level, (KEK_AABB){{t.position.x - hx, t.position.y, t.position.z - hz},
+                                                            {t.position.x + hx, t.position.y + t.scale.y,
+                                                             t.position.z + hz}});
+        }
     }
     s->debug = GAME_DEBUG_OFF;
     s->taken = 0;
@@ -142,6 +169,7 @@ static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
     kek_arena_release(e, s->mark);
     s->level.rooms_count = 0;
+    s->instances_count = 0;
     s->pyramid = KEK_MODEL_HANDLE_INVALID;
 }
 
@@ -158,7 +186,7 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
 
     game_player_update(&s->player, e, s->level.solids, s->level.solids_count, t);
 
-    for (int i = 0; i < GAME_PICKUPS; ++i) {
+    for (int i = 0; i < s->pickups_count; ++i) {
         GAME_Pickup* p = &s->pickups[i];
         if (!p->taken && kek_aabb_overlap(s->player.body, game_pickup_box_(p))) {
             p->taken = 1;
@@ -239,10 +267,12 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
         /* The rooms the portals let the camera see, and only those: after
            this, level.seen says which, for everything else in them. */
         kek_level_draw(e, &s->level);
-        if (pyramid && game_level_seen_(&s->level, GAME_ROOM_HALL)) {
-            kek_3d_draw_model(e, pyramid, s->pyramid_transform);
+        for (int i = 0; pyramid && i < s->pyramids_count; ++i) {
+            if (game_level_seen_(&s->level, s->pyramid_rooms[i])) {
+                kek_3d_draw_model(e, pyramid, s->pyramids[i]);
+            }
         }
-        for (int i = 0; cube && i < GAME_PICKUPS; ++i) {
+        for (int i = 0; cube && i < s->pickups_count; ++i) {
             const GAME_Pickup* p = &s->pickups[i];
             KEK_FVec3 at = p->position;
             if (p->taken || !game_level_seen_(&s->level, p->room)) {
@@ -267,16 +297,17 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     kek_2d_line(e, (KEK_IVec2){cx - 3, cy}, (KEK_IVec2){cx + 3, cy}, 15);
     kek_2d_line(e, (KEK_IVec2){cx, cy - 3}, (KEK_IVec2){cx, cy + 3}, 15);
 
-    if (s->level_error != KEK_LEVEL_OK) {
-        (void)snprintf(hud, sizeof hud, "level not built: error %d at %u", (int)s->level_error,
+    if (s->level_error != KEK_FILE_LEVEL_OK) {
+        /* KEK_FileLevelError, and what it stopped at (kek_file_level.h). */
+        (void)snprintf(hud, sizeof hud, GAME_LEVEL_FILE " not loaded: error %d at %u", (int)s->level_error,
                        (unsigned)s->level.error_index);
         kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 20}, hud, 12);
     }
     if (s->debug != GAME_DEBUG_OFF) {
         game_debug_rooms_(s, e);
     }
-    (void)snprintf(hud, sizeof hud, "cubes %d/%d  hits taken %d", s->taken, GAME_PICKUPS, s->enemies.hits);
-    kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, s->taken == GAME_PICKUPS ? 14 : 15);
+    (void)snprintf(hud, sizeof hud, "cubes %d/%d  hits taken %d", s->taken, s->pickups_count, s->enemies.hits);
+    kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, s->taken == s->pickups_count ? 14 : 15);
     (void)snprintf(hud, sizeof hud, "%.1f %.1f %.1f %s aim %.1f", feet.x, feet.y, feet.z,
                    s->player.on_ground ? "ground" : "air", s->aim);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, e->h - 12}, hud, 15);

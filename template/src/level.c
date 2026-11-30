@@ -1,7 +1,14 @@
 /*
-The level: a hall, a corridor with stairs up, and a second room with pillars,
-a box to step onto and a platform to jump onto. Y is up, a unit is about a
-metre, the player is 1.6 tall and steps up 0.35.
+The level, and the program that writes it: game_level_export, run by the
+build, writes everything below to assets/level.klf, which the game loads.
+Edit this file and build; the game picks the new level up without being
+rebuilt itself.
+
+    game_level_export <path/to/level.klf>
+
+A hall, a corridor with stairs up, and a second room with pillars, a box to
+step onto and a platform to jump onto. Y is up, a unit is about a metre, the
+player is 1.6 tall and steps up 0.35.
 
 Every room is lists of brushes, each list one model: walls, drawn with a
 texture mapped in world space, and plain brushes (floors, ceilings, stairs,
@@ -17,9 +24,20 @@ list of its own, cut from the corridor's floor that runs under it. The portal
 is at the tunnel's corridor end and as large as the corridor's opening, so
 nothing of one room is seen from the other except through it (kek_level.h
 has the rule).
+
+Then the instances: whatever the game places in the level, by class name
+(level.h says what each class means to the game), with a model from the
+file's table of paths or none, a transform, the room it is in and two
+integers for the game.
+
+Textures and models are named by path, as the asset provider resolves them:
+the file stores paths, not handles, and the loader loads each once.
 */
-#include <kek_texture.h>
+#include <stdio.h>
+#include <string.h>
+#include <kek_file_level.h>
 #include "level.h"
+#include "platform_assets_fs.h"
 
 /* A brush from its two corners, its colour and the sides to build. */
 #define BRUSH(x0, y0, z0, x1, y1, z1, color, sides) \
@@ -32,8 +50,17 @@ has the rule).
 #define BOX(x0, y0, z0, x1, y1, z1) {{(x0), (y0), (z0)}, {(x1), (y1), (z1)}}
 
 #define GAME_WALL_REPEAT 2.f /* world units per repeat of the wall texture */
+#define GAME_PI 3.14159265f
 
 #define COUNT(a) (uint16_t)(sizeof(a) / sizeof((a)[0]))
+
+/* The tables of paths, and indices into them. */
+static const char* const GAME_TEXTURES[] = {"wall.kif"};
+#define TEXTURE_WALL 0u
+#define NO_TEXTURE KEK_FILE_LEVEL_NONE
+static const char* const GAME_MODELS[] = {"grunt.kmf"};
+#define MODEL_GRUNT 0u
+#define NO_MODEL KEK_FILE_LEVEL_NONE
 
 /* The hall: 12 x 12, 4 high, a doorway in the north (+z) wall. */
 static const KEK_Brush HALL_WALLS[] = {
@@ -94,21 +121,22 @@ static const KEK_Brush ROOM_DOORWAY[] = {
 };
 
 /* Rooms in the order of GAME_ROOM_*: walls, plain brushes, the doorway's
-   floor, then the volume. The wall texture is filled in at build. */
-static const KEK_LevelRoomDesc GAME_ROOMS[] = {
-    {{{HALL_WALLS, COUNT(HALL_WALLS), KEK_TEXTURE_HANDLE_INVALID, GAME_WALL_REPEAT},
-      {HALL_PLAIN, COUNT(HALL_PLAIN), KEK_TEXTURE_HANDLE_INVALID, 0.f},
-      {HALL_DOORWAY, COUNT(HALL_DOORWAY), KEK_TEXTURE_HANDLE_INVALID, 0.f}},
+   floor, then the volume. A group is brushes, a count, a texture from
+   GAME_TEXTURES or NO_TEXTURE, and the texture's repeat. */
+static const KEK_FileLevelRoom GAME_ROOMS[] = {
+    {{{HALL_WALLS, COUNT(HALL_WALLS), TEXTURE_WALL, GAME_WALL_REPEAT},
+      {HALL_PLAIN, COUNT(HALL_PLAIN), NO_TEXTURE, 0.f},
+      {HALL_DOORWAY, COUNT(HALL_DOORWAY), NO_TEXTURE, 0.f}},
      /* The hall, and the doorway north out of it, as high as the corridor
         it opens onto: the lintel's face the corridor sees is in the
         portal. */
      {BOX(-6.f, 0.f, -6.f, 6.f, 4.f, 6.f), BOX(-1.f, 0.f, 6.f, 1.f, 3.5f, 6.5f)}, 2},
-    {{{CORRIDOR_WALLS, COUNT(CORRIDOR_WALLS), KEK_TEXTURE_HANDLE_INVALID, GAME_WALL_REPEAT},
-      {CORRIDOR_PLAIN, COUNT(CORRIDOR_PLAIN), KEK_TEXTURE_HANDLE_INVALID, 0.f}},
+    {{{CORRIDOR_WALLS, COUNT(CORRIDOR_WALLS), TEXTURE_WALL, GAME_WALL_REPEAT},
+      {CORRIDOR_PLAIN, COUNT(CORRIDOR_PLAIN), NO_TEXTURE, 0.f}},
      {BOX(-1.f, 0.f, 6.5f, 1.f, 3.5f, 13.5f)}, 1},
-    {{{ROOM_WALLS, COUNT(ROOM_WALLS), KEK_TEXTURE_HANDLE_INVALID, GAME_WALL_REPEAT},
-      {ROOM_PLAIN, COUNT(ROOM_PLAIN), KEK_TEXTURE_HANDLE_INVALID, 0.f},
-      {ROOM_DOORWAY, COUNT(ROOM_DOORWAY), KEK_TEXTURE_HANDLE_INVALID, 0.f}},
+    {{{ROOM_WALLS, COUNT(ROOM_WALLS), TEXTURE_WALL, GAME_WALL_REPEAT},
+      {ROOM_PLAIN, COUNT(ROOM_PLAIN), NO_TEXTURE, 0.f},
+      {ROOM_DOORWAY, COUNT(ROOM_DOORWAY), NO_TEXTURE, 0.f}},
      /* The room, and the doorway south out of it. */
      {BOX(-8.f, 1.f, 14.f, 8.f, 7.f, 26.f), BOX(-1.f, 1.f, 13.5f, 1.f, 3.5f, 14.f)}, 2},
 };
@@ -120,20 +148,68 @@ static const KEK_LevelPortalDesc GAME_PORTALS[] = {
     {BOX(-1.f, 1.f, 13.5f, 1.f, 3.5f, 13.5f), {GAME_ROOM_CORRIDOR, GAME_ROOM_SECOND}, 0},
 };
 
-KEK_LevelError game_level_build(KEK_Level* level, KEK_engine* e) {
-    KEK_LevelRoomDesc rooms[COUNT(GAME_ROOMS)];
-    KEK_LevelDesc desc;
+/* An instance: class, model, position, rotation, scale, room, params. */
+#define INSTANCE(name, model, x, y, z, yaw, sx, sy, sz, room, p0, p1) \
+    {name, {{(x), (y), (z)}, {0.f, (yaw), 0.f}, {(sx), (sy), (sz)}}, (model), (room), {(p0), (p1)}}
+/* A grunt at x, y, z patrolling to px, pz, in quarters of a unit
+   (GAME_LEVEL_STEPS_PER_UNIT); the game turns it to face its way. */
+#define GRUNT(x, y, z, px, pz, room) \
+    INSTANCE(GAME_CLASS_GRUNT, MODEL_GRUNT, x, y, z, 0.f, 1.f, 1.f, 1.f, room, px, pz)
+#define PICKUP(x, y, z, room) INSTANCE(GAME_CLASS_PICKUP, NO_MODEL, x, y, z, 0.f, 1.f, 1.f, 1.f, room, 0, 0)
 
-    /* The walls' texture is a handle, known only once the engine is up. */
-    for (uint16_t r = 0; r < COUNT(GAME_ROOMS); ++r) {
-        rooms[r] = GAME_ROOMS[r];
-        rooms[r].models[0].texture = kek_default_texture_handle(e);
+static const KEK_FileLevelInstance GAME_INSTANCES[] = {
+    /* In the middle of the hall, turned to show two faces. */
+    INSTANCE(GAME_CLASS_PYRAMID, NO_MODEL, 0.f, 0.f, 0.f, GAME_PI / 4.f, 1.5f, 2.f, 1.5f, GAME_ROOM_HALL, 0, 0),
+    /* One pacing the far side of the hall, from x -4 to 4; another across
+       the second room, from x 6 to -6. */
+    GRUNT(-4.f, 0.f, 4.5f, 16, 18, GAME_ROOM_HALL),
+    GRUNT(6.f, 1.f, 16.f, -24, 64, GAME_ROOM_SECOND),
+    /* Five cubes: two in the hall, one at the top of the stairs, one on the
+       platform, one in the far corner. */
+    PICKUP(3.f, 1.f, 3.f, GAME_ROOM_HALL),
+    PICKUP(-3.f, 1.f, 3.f, GAME_ROOM_HALL),
+    PICKUP(0.f, 2.f, 13.f, GAME_ROOM_CORRIDOR),
+    PICKUP(5.f, 2.6f, 22.5f, GAME_ROOM_SECOND),
+    PICKUP(-6.f, 2.f, 24.f, GAME_ROOM_SECOND),
+};
+
+int main(int argc, char** argv) {
+    static const char* const errors[] = {"ok", "cannot open the file", "bad header", "bad section",
+                                         "too many", "bad texture", "bad model", "bad room", "bad brush",
+                                         "bad portal", "bad spawn", "bad instance", "no memory",
+                                         "write failed"};
+    FS_AssetProvider provider;
+    KEK_FileLevelDesc desc;
+    KEK_FileLevelError error;
+    uint16_t index = 0;
+
+    if (argc != 2) {
+        (void)fprintf(stderr, "usage: %s <path/to/level.klf>\n", argv[0]);
+        return 2;
     }
-    desc.rooms = rooms;
+    /* No root: the path is used as given. */
+    fs_asset_provider_init(&provider, "");
+
+    memset(&desc, 0, sizeof(desc));
+    desc.textures = GAME_TEXTURES;
+    desc.textures_count = COUNT(GAME_TEXTURES);
+    desc.models = GAME_MODELS;
+    desc.models_count = COUNT(GAME_MODELS);
+    desc.rooms = GAME_ROOMS;
     desc.rooms_count = COUNT(GAME_ROOMS);
     desc.portals = GAME_PORTALS;
     desc.portals_count = COUNT(GAME_PORTALS);
+    desc.instances = GAME_INSTANCES;
+    desc.instances_count = COUNT(GAME_INSTANCES);
     desc.spawn = (KEK_FVec3){0.f, 0.f, -4.f};
     desc.spawn_yaw = 0.f;
-    return kek_level_build(e, level, &desc);
+
+    error = kek_file_level_write(&provider.base, argv[1], &desc, &index);
+    if (error != KEK_FILE_LEVEL_OK) {
+        (void)fprintf(stderr, "%s: %s: %s at %u\n", argv[0], argv[1],
+                      (size_t)error < sizeof(errors) / sizeof(errors[0]) ? errors[error] : "error",
+                      (unsigned)index);
+        return 1;
+    }
+    return 0;
 }

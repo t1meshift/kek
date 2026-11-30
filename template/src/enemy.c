@@ -3,7 +3,8 @@ Grunts with clubs: the engine's entity pass (kek_entity.h) drawing and
 playing them, the game deciding what they do. assets/grunt.kmf and
 assets/club.kmf come from kek's demo/art/grunt.blend and club.blend through
 scripts/blender_to_kmf.py; the club is drawn on the grunt's tag hand_r, so it
-swings with the attack without the game placing it.
+swings with the attack without the game placing it. Where grunts stand and
+patrol is the level's: its "grunt" instances, whose model is grunt.kmf.
 */
 #include <math.h>
 #include <string.h>
@@ -36,10 +37,9 @@ int game_enemies_load(GAME_Enemies* g, KEK_engine* e) {
     for (int i = 0; i < GAME_PUFFS_MAX; ++i) {
         g->puffs[i].age = GAME_PUFF_LIFE;
     }
-    g->grunt = kek_file_model_load(e, "grunt.kmf");
     g->club = kek_file_model_load(e, "club.kmf");
     g->puff = kek_brush_model(e, &puff, 1, KEK_TEXTURE_HANDLE_INVALID, 1.f);
-    return g->grunt != KEK_MODEL_HANDLE_INVALID && g->club != KEK_MODEL_HANDLE_INVALID;
+    return g->club != KEK_MODEL_HANDLE_INVALID;
 }
 
 /* Turned so that its front, +Z, points along (dx, dz). */
@@ -56,8 +56,8 @@ static void game_enemy_play_(KEK_engine* e, KEK_Entity* ent, const char* clip) {
     }
 }
 
-int game_enemies_spawn(GAME_Enemies* g, KEK_engine* e, KEK_FVec3 from, KEK_FVec3 to) {
-    if (g->grunt == KEK_MODEL_HANDLE_INVALID) {
+int game_enemies_spawn(GAME_Enemies* g, KEK_engine* e, KEK_ModelHandle grunt, KEK_FVec3 from, KEK_FVec3 to) {
+    if (grunt == KEK_MODEL_HANDLE_INVALID || g->club == KEK_MODEL_HANDLE_INVALID) {
         return 0;
     }
     for (int i = 0; i < GAME_ENEMIES_MAX; ++i) {
@@ -65,7 +65,7 @@ int game_enemies_spawn(GAME_Enemies* g, KEK_engine* e, KEK_FVec3 from, KEK_FVec3
         if (ent->model != KEK_MODEL_HANDLE_INVALID) {
             continue;
         }
-        kek_entity_init(ent, g->grunt,
+        kek_entity_init(ent, grunt,
                         (KEK_Transform3D){from, {0.f, game_enemy_yaw_(to.x - from.x, to.z - from.z), 0.f},
                                           {1.f, 1.f, 1.f}});
         (void)kek_entity_attach(e, ent, "hand_r", g->club);

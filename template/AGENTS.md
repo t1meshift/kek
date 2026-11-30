@@ -163,6 +163,20 @@ the nearest palette entry instead of refusing ones that are not in it. For
 making models, follow the `kek-models` skill: it has the budgets, the
 orientation and the tested Blender export.
 
+**Writing files** (`kek_asset.h`), for saves and anything the game produces.
+The provider the platform hands the engine (`e->assets`) can write as well
+as read: `kek_asset_open_write(provider, "save.dat", &stream)`, then
+`kek_asset_write`, then `kek_asset_flush` before `kek_asset_close` — flush
+is the only call that says whether the file came out whole. Paths are
+relative to `assets/` like reads, and missing directories are not created.
+`kek_asset_seek` goes back within what has been written, to fill in a
+header whose counts are known only at the end. A failed write leaves a
+partial file, so write a save to a second name and keep the old one until
+the new one flushes. Keep names 8.3 if the game is to run on DOS. In the
+browser the files live in memory and are gone on reload until the web
+build mounts persistent storage. For tests, `kek_asset_memory.h` writes into
+buffers the caller owns (`kek_asset_memory_set_files`) and reads them back.
+
 ## Levels and collision
 
 **Brushes** (`kek_brush.h`). A level is solid boxes: a floor is a slab, a

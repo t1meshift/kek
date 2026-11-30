@@ -314,10 +314,6 @@ Things in the level are entities (`kek_entity.h`), arrays the game owns; frames 
 stay in the arena, shared by its instances, and an evicting model cache comes only if real levels
 need one.
 
-- **Writing files.** `KEK_AssetProvider` only reads. It gets an optional `open_write` and the stream a
-  `write`; the library still does no I/O, the platform does. The in-memory provider learns to write
-  too, so tests can round-trip a file. Wanted by the `.klf` writer (the editor, a level exporter) and by
-  a game's saves. In the browser that is Emscripten's IDBFS, which is the platform layer's business.
 - **`.klf`**, magic `KLVL`: `kek_level` on disk, once its structure has settled, so the format is not
   written twice. Rooms with their brush lists and volumes, portals, instances (a model from a table of
   paths, a transform, a room), the spawn, the lights, and the baked light: each brush side's cut and
@@ -419,6 +415,10 @@ mirror, the animated grunt with its club, debug palette bars and camera coordina
   `KEK_KeyboardState`, fed by each platform the way keys are: SDL3 on the desktop, the INT 33h mouse
   driver and the game port on DOS. The headless runners get options to script them, as `--hold`
   scripts keys. Mouse-look in the template waits for this.
+- **Written files do not survive a reload in the browser.** The SDL layer's file provider writes
+  through stdio, which in the Emscripten build is MEMFS. Mounting IDBFS over the directory and
+  syncing it after a flush is the web build's business, in the demo's and the template's
+  `main_sdl.c` alike; nothing has needed it before a game saves.
 - **No sprites in the world.** The 2D blits (`kek_2d.h`) draw in screen pixels and neither test nor
   write depth: a HUD, not a puff of dust behind a pillar. Every effect is a model today, and the
   template's `step` dust is a grey box. Wanted: a picture at a point in the world, scaled by distance,

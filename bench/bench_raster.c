@@ -593,7 +593,15 @@ int main(int argc, char** argv) {
     int frames = 100;
     size_t s;
     int i;
+    /* stdout's buffer is the bench's own rather than one libc allocates on the
+       first printf. Under DJGPP and CWSDPMI on the 86Box Pentium 100 that
+       allocation took a General Protection Fault in __dpmi_int for some
+       builds and not others, depending only on where things fell in the
+       binary: the same build with this buffer ran to the end and drew the
+       same frames, and nothing of the engine had drawn yet when it fell. */
+    static char stdout_buffer[4096];
 
+    (void)setvbuf(stdout, stdout_buffer, _IOFBF, sizeof(stdout_buffer));
     for (i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc) {
             dump_path = argv[++i];

@@ -309,7 +309,8 @@ separates them, at ~8 seconds a frame in float, and it is not a target (see Sett
 
 The engine has a level of rooms, portals and solids (`kek_level.h`), drawn as far as the camera can
 see through the portals, stored as `.klf` (`kek_file_level.h`) with the instances placed in it, and
-lit by point lights baked per vertex, models by their room's light, under a sky of six faces.
+lit by point lights baked per vertex, models by their room's light, under a sky of six faces that
+rooms open to it dissolve into with distance.
 Things in the level are entities (`kek_entity.h`), arrays the game owns; frames of a loaded model
 stay in the arena, shared by its instances, and an evicting model cache comes only if real levels
 need one.
@@ -365,20 +366,15 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   bake left whole it would show as a corner-to-corner gradient. No lightmaps: they need a surface
   cache, a unique UV unwrap and a level compiler, and four shading levels in 256 colours would throw
   away most of their resolution.
-- **A room's ceiling as sky.** A room is open to the sky today by having no ceiling, so it has to
-  be the tallest thing around: what stands above its walls outside belongs to no portal and is not
-  drawn. Quake's sky brushes, a ceiling drawn as the sky behind it, would let a courtyard sit among
-  taller rooms. The same flag, a room that can show sky, would let the level say when none seen can,
-  and the game skip the sky's 3.3 ms scan of a covered frame (Pentium 100) indoors.
-- **Fog that dissolves into the sky.** Fog today replaces a dithered share of a far pixel with one
-  palette index (`kek_3d_set_fog_color`), so distance fades into a flat colour that suits a cave and
-  not every sky. Now that the sky is drawn last into empty depth, a second fog mode can skip the
-  fogged pixel instead of colouring it: neither colour nor depth written, so whatever is behind
-  fills it, and in the open that is the sky. Near, the wall is whole; further, more of the sky shows
-  through it in the same 4×4 dither; past the fog's end the wall is gone. No colour to match to the
-  horizon, and skipped pixels cost nothing. It only works where the sky can be behind: indoors the
-  holes fill with the next wall back, so the colour fog stays as the other mode. The dither shows
-  while a thing dissolves, as it does in the colour fog now.
+- **A room's ceiling as sky.** A room is open to the sky by having no ceiling (and saying so,
+  `KEK_LevelRoom.sky`), so it has to be the tallest thing around: what stands above its walls
+  outside belongs to no portal and is not drawn. Quake's sky brushes, a ceiling drawn as the sky
+  behind it, would let a courtyard sit among taller rooms. The flag, the fog it picks and skipping
+  the sky when no open room is seen are done (below); the sky brushes are what is left.
+- **Dissolving beside a doorway.** A room seen through a portal is drawn whole, not cut to the
+  portal, so where an open room's wall dissolves near a doorway the room beyond can show through
+  the holes instead of the sky, in its own fog. Not seen in the template's shots; clipping what a
+  portal shows to its rectangle would settle it and cost a scissor per room.
 - **Light brighter than the base colour.** Baked light saturates at the colour as it is (byte 255);
   overbright rows in the shading table, as Quake's colormap had, would let a light wash a wall
   brighter than its texture. Goes with a game's own palette, below.
@@ -547,6 +543,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | --- | --- | --- |
 | No DOS platform layer | Only SDL3 (`demo/platform/main_sdl.c`); the frame was mode-13h-shaped from the start but nothing ran it there. `demo/platform/dos/`: mode 13h via a real-mode `int 0x10` and DJGPP's near-pointer window, the palette straight to ports `0x3C8`/`0x3C9` with no widening, an IRQ9 handler for real held/pressed/released keys, `uclock()` for frame pacing. `cmake/toolchain-djgpp.cmake` reaches the existing CMake tree with the installed cross compiler rather than a build file of its own — `kek`, `tests/` and `bench/` had no OS dependency and cross-build unchanged. Verified in 86Box's 486DX2-66 VM from a FreeDOS floppy: the cat renders, rotates and moves with the keyboard | `cba7a07` |
 | A clamp and a divide per lit pixel | The shaded span loop clamped every pixel's shade and found its dither level with a divide, a modulo and a compare. A span in range at both ends, as baked light's always are, takes a loop with neither: the lit wall −19%, the lit row −9% on the Pentium 100, unlit scenes unchanged, measured in one executable | `9726bfc` |
+| Fog only faded into a colour | Fog painted a dithered share of a far pixel the fog colour, so an open sky needed its horizon matched and interiors fogged into sky blue. `KEK_FOG_DISSOLVE` leaves that share empty for the sky, in loops of its own; rooms open to the sky (`KEK_LevelRoom.sky`, a byte of `.klf`'s room record that was reserved) dissolve, closed ones keep colour fog, entities by their room; `kek_level_sky_seen` lets a game skip the sky. Pentium 100, one executable: unfogged scenes unchanged within layout noise, dissolving as cheap as colour fog. The template's open room dissolves, its hall fogs dark | `ae6a94f`, `3f6b7c7` |
 
 ### Found on the way, not from a backlog item
 

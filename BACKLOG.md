@@ -529,6 +529,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | | Was | Commit |
 | --- | --- | --- |
 | No DOS platform layer | Only SDL3 (`demo/platform/main_sdl.c`); the frame was mode-13h-shaped from the start but nothing ran it there. `demo/platform/dos/`: mode 13h via a real-mode `int 0x10` and DJGPP's near-pointer window, the palette straight to ports `0x3C8`/`0x3C9` with no widening, an IRQ9 handler for real held/pressed/released keys, `uclock()` for frame pacing. `cmake/toolchain-djgpp.cmake` reaches the existing CMake tree with the installed cross compiler rather than a build file of its own — `kek`, `tests/` and `bench/` had no OS dependency and cross-build unchanged. Verified in 86Box's 486DX2-66 VM from a FreeDOS floppy: the cat renders, rotates and moves with the keyboard | `cba7a07` |
+| A clamp and a divide per lit pixel | The shaded span loop clamped every pixel's shade and found its dither level with a divide, a modulo and a compare. A span in range at both ends, as baked light's always are, takes a loop with neither: the lit wall −19%, the lit row −9% on the Pentium 100, unlit scenes unchanged, measured in one executable | `9726bfc` |
 
 ### Found on the way, not from a backlog item
 

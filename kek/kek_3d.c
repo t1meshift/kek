@@ -200,6 +200,9 @@ int kek_3d_begin_view(KEK_engine* e, const KEK_camera* camera) {
     KEK_3D_Lens_ lens;
     if (!e) return 0;
     e->view_valid = 0;
+    /* A view is the whole frame, as it is now: a scissor set for another,
+       or for a frame swapped in since, does not carry over. */
+    kek_3d_reset_scissor(e);
     if (!camera || !kek_3d_camera_valid_(camera)) return 0;
     lens = kek_3d_lens_(e, camera);
     if (!(lens.focal_length > 0.f && lens.focal_length <= FLT_MAX)) return 0;
@@ -468,6 +471,11 @@ static void kek_3d_walk(KEK_engine* engine, const KEK_3D_Setup_* s, KEK_3D_SpanF
        again. */
     int long_y = -1;
     int half;
+    /* The scissor, cut to the frame here as well: a caller that swaps the
+       frame without kek_target_bind (the tests do) may leave it larger. */
+    const int x0 = KEK_MAX(engine->scissor_x0, 0), y0 = KEK_MAX(engine->scissor_y0, 0);
+    const int x1 = KEK_MIN(engine->scissor_x1, (int32_t)engine->w);
+    const int y1 = KEK_MIN(engine->scissor_y1, (int32_t)engine->h);
 
     KEK_PROFILE_BEGIN_(engine, KEK_PROFILE_RASTER);
     for (half = 0; half < 2; ++half) {
@@ -475,8 +483,8 @@ static void kek_3d_walk(KEK_engine* engine, const KEK_3D_Setup_* s, KEK_3D_SpanF
         int to = half ? s->bottom.y : s->mid.y - 1;
         int y;
 
-        from = KEK_MAX(from, 0);
-        to = KEK_MIN(to, engine->h - 1);
+        from = KEK_MAX(from, y0);
+        to = KEK_MIN(to, y1 - 1);
         if (from > to) {
             continue;
         }
@@ -486,8 +494,8 @@ static void kek_3d_walk(KEK_engine* engine, const KEK_3D_Setup_* s, KEK_3D_SpanF
         long_y = to + 1;
         kek_3d_edge_start(&short_edge, half ? s->mid : s->top, half ? s->bottom : s->mid, from);
         for (y = from; y <= to; ++y) {
-            int first = KEK_MAX(left->x + (left->num > 0), 0);
-            int last = KEK_MIN(right->x, engine->w - 1);
+            int first = KEK_MAX(left->x + (left->num > 0), x0);
+            int last = KEK_MIN(right->x, x1 - 1);
 
             if (first <= last) {
                 KEK_PROFILE_COUNT_(engine, rows, 1);
@@ -2244,6 +2252,17 @@ void kek_3d_set_fog_mode(KEK_engine* engine, KEK_FogMode mode) {
     engine->light.fog_mode = (uint8_t)(mode == KEK_FOG_DISSOLVE ? KEK_FOG_DISSOLVE : KEK_FOG_COLOR);
 }
 
+void kek_3d_set_scissor(KEK_engine* engine, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    engine->scissor_x0 = KEK_MAX(x0, 0);
+    engine->scissor_y0 = KEK_MAX(y0, 0);
+    engine->scissor_x1 = KEK_MIN(x1, (int32_t)engine->w);
+    engine->scissor_y1 = KEK_MIN(y1, (int32_t)engine->h);
+}
+
+void kek_3d_reset_scissor(KEK_engine* engine) {
+    kek_3d_set_scissor(engine, 0, 0, engine->w, engine->h);
+}
+
 void kek_3d_set_fullbright(KEK_engine* engine, int on) {
     engine->light.fullbright = (uint8_t)(on != 0);
 }
@@ -2318,11 +2337,15 @@ typedef struct KEK_3D_Projected_ {
     float fog;
 } KEK_3D_Projected_;
 
+/* Within the scissor, and wound to face the camera. A triangle's corners
+   all past one side of the scissor leave it no pixel there. */
 static int kek_3d_screen_visible_(const KEK_engine* e, KEK_IVec2 sv[3]) {
-    return !((sv[0].x < 0 && sv[1].x < 0 && sv[2].x < 0) ||
-        (sv[0].x >= e->w && sv[1].x >= e->w && sv[2].x >= e->w) ||
-        (sv[0].y < 0 && sv[1].y < 0 && sv[2].y < 0) ||
-        (sv[0].y >= e->h && sv[1].y >= e->h && sv[2].y >= e->h))
+    const int32_t x0 = e->scissor_x0, y0 = e->scissor_y0, x1 = e->scissor_x1, y1 = e->scissor_y1;
+
+    return !((sv[0].x < x0 && sv[1].x < x0 && sv[2].x < x0) ||
+        (sv[0].x >= x1 && sv[1].x >= x1 && sv[2].x >= x1) ||
+        (sv[0].y < y0 && sv[1].y < y0 && sv[2].y < y0) ||
+        (sv[0].y >= y1 && sv[1].y >= y1 && sv[2].y >= y1))
         && kek_area_triangle_signed(sv) >= 1.f;
 }
 

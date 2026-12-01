@@ -1,6 +1,7 @@
 #include <string.h>
 #include "test_support.h"
 #include "unity.h"
+#include "kek_3d.h"
 #include "kek_model.h"
 #include "kek_texture.h"
 
@@ -131,6 +132,7 @@ void kek_test_frame_attach(KEK_engine* e, uint16_t w, uint16_t h) {
     e->db = kek_test_db + KEK_TEST_FRAME_GUARD;
     e->w = w;
     e->h = h;
+    kek_3d_reset_scissor(e);
     kek_test_frame_clear(e);
 }
 

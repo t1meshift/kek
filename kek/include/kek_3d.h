@@ -97,9 +97,19 @@ void kek_3d_set_fog_mode(KEK_engine* engine, KEK_FogMode mode);
    Fog is not touched (kek_3d_set_fog with end <= start turns it off). Read
    per face, like the light; kek_level_light_room leaves it alone. */
 void kek_3d_set_fullbright(KEK_engine* engine, int on);
+/* Triangles drawn from here on cover only x0 <= x < x1, y0 <= y < y1 of the
+   frame, cut to the frame; a triangle wholly outside is not set up at all.
+   kek_level_draw sets each room's part of the screen this way, which is
+   where its portals let it be seen, and puts back what it found. 0, 0 and
+   the frame's size, or kek_3d_reset_scissor, is the whole frame, which is
+   what kek_init, kek_3d_begin_view and binding or restoring a render target
+   leave: set it after the view. The 2D calls and the sky ignore it. */
+void kek_3d_set_scissor(KEK_engine* engine, int32_t x0, int32_t y0, int32_t x1, int32_t y1);
+void kek_3d_reset_scissor(KEK_engine* engine);
 /* Prepare a view after binding its render target, before drawing models.
    Returns 0 and invalidates the view for invalid camera parameters. Rebind a
-   view after restoring a target, even if its camera is unchanged. */
+   view after restoring a target, even if its camera is unchanged. Resets
+   the scissor to the whole frame. */
 int kek_3d_begin_view(KEK_engine* e, const KEK_camera* camera);
 /* Transform.scale is component-wise in model space, before rotation. A
    negative component mirrors the model. Invalid transforms and non-finite

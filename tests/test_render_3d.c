@@ -1007,6 +1007,80 @@ void test_a_dissolved_vertex_blit_writes_nothing(void) {
     TEST_ASSERT_EQUAL_UINT8(77, kek_test_frame_pixel(&e, 10, 10));
 }
 
+/* Depth written inside the rectangle x0 <= x < x1, y0 <= y < y1, and
+   outside it. */
+static void count_depth(int x0, int y0, int x1, int y1, size_t* inside, size_t* outside) {
+    int x, y;
+
+    *inside = *outside = 0;
+    for (y = 0; y < e.h; ++y) {
+        for (x = 0; x < e.w; ++x) {
+            if (e.db[(size_t)y * e.w + x] != 0) {
+                if (x >= x0 && x < x1 && y >= y0 && y < y1) {
+                    ++*inside;
+                } else {
+                    ++*outside;
+                }
+            }
+        }
+    }
+}
+
+/* kek_level_draw cuts each room to where its portals show it with the
+   scissor; nothing may land outside it, flat, perspective or affine, and a
+   triangle that covers it covers all of it. */
+void test_the_scissor_bounds_every_path_and_resets_with_the_view(void) {
+    KEK_camera camera = KEK_DEFAULT_CAMERA;
+    const int x0 = 50, y0 = 40, x1 = 150, y1 = 120;
+    const int w = e.w, h = e.h;
+    size_t inside, outside;
+    int pass;
+
+    /* Each pass drawn whole first, for what lands inside the rectangle, then
+       under the scissor, which must keep exactly that. */
+    for (pass = 0; pass < 6; ++pass) {
+        size_t expected = inside;
+
+        kek_test_frame_clear(&e);
+        if (pass % 2) {
+            kek_3d_set_scissor(&e, x0, y0, x1, y1);
+        } else {
+            kek_3d_reset_scissor(&e);
+        }
+        if (pass / 2 == 0) {
+            flat(vertex(-10, -10, 3.f), vertex(w + 10, -10, 3.f), vertex(-10, h + 10, 3.f), NEAR_INK);
+            flat(vertex(w + 10, -10, 3.f), vertex(w + 10, h + 10, 3.f), vertex(-10, h + 10, 3.f), NEAR_INK);
+        } else if (pass / 2 == 1) {
+            textured(vertex(-10, -10, 3.f), vertex(w + 10, -10, 4.f), vertex(-10, h + 10, 3.f));
+            textured(vertex(w + 10, -10, 4.f), vertex(w + 10, h + 10, 4.f), vertex(-10, h + 10, 3.f));
+        } else {
+            /* Small and flat in depth: the affine path, across a corner. */
+            textured(vertex(x0 - 20, y0 - 20, 3.f), vertex(x0 + 20, y0 - 20, 3.f), vertex(x0 - 20, y0 + 20, 3.f));
+            textured(vertex(x0 + 20, y0 - 20, 3.f), vertex(x0 + 20, y0 + 20, 3.f), vertex(x0 - 20, y0 + 20, 3.f));
+        }
+        count_depth(x0, y0, x1, y1, &inside, &outside);
+        if (pass % 2) {
+            TEST_ASSERT_EQUAL_size_t(0, outside);
+            TEST_ASSERT_EQUAL_size_t(expected, inside);
+        } else {
+            TEST_ASSERT_GREATER_THAN_size_t(0, outside);
+            TEST_ASSERT_GREATER_THAN_size_t(0, inside);
+        }
+    }
+
+    /* Past the frame is cut to it; a new view is the whole frame again. */
+    kek_3d_set_scissor(&e, -100, -100, w + 100, h + 100);
+    TEST_ASSERT_EQUAL_INT32(0, e.scissor_x0);
+    TEST_ASSERT_EQUAL_INT32(w, e.scissor_x1);
+    kek_3d_set_scissor(&e, x0, y0, x1, y1);
+    TEST_ASSERT_TRUE(kek_3d_begin_view(&e, &camera));
+    kek_test_frame_clear(&e);
+    flat(vertex(-10, -10, 3.f), vertex(w + 10, -10, 3.f), vertex(-10, h + 10, 3.f), NEAR_INK);
+    flat(vertex(w + 10, -10, 3.f), vertex(w + 10, h + 10, 3.f), vertex(-10, h + 10, 3.f), NEAR_INK);
+    count_depth(0, 0, w, h, &inside, &outside);
+    TEST_ASSERT_EQUAL_size_t((size_t)w * (size_t)h, inside);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_nearer_surface_wins_drawn_last);
@@ -1052,5 +1126,6 @@ int main(void) {
     RUN_TEST(test_dissolve_follows_varying_fog_on_every_path);
     RUN_TEST(test_dissolve_past_the_fog_end_writes_nothing);
     RUN_TEST(test_a_dissolved_vertex_blit_writes_nothing);
+    RUN_TEST(test_the_scissor_bounds_every_path_and_resets_with_the_view);
     return UNITY_END();
 }

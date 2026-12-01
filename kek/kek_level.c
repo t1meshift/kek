@@ -1115,6 +1115,7 @@ void kek_level_draw(KEK_engine* e, KEK_Level* level) {
     static const KEK_Transform3D identity = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
     KEK_TextureWarpMode warp;
     uint8_t fog_mode;
+    int32_t scissor[4];
 
     if (!e || !level || !kek_level_see(e, level)) {
         return;
@@ -1122,11 +1123,27 @@ void kek_level_draw(KEK_engine* e, KEK_Level* level) {
     KEK_PROFILE_BEGIN_(e, KEK_PROFILE_LEVEL_DRAW);
     warp = kek_texture_get_warp_mode(e);
     fog_mode = e->light.fog_mode;
+    scissor[0] = e->scissor_x0;
+    scissor[1] = e->scissor_y0;
+    scissor[2] = e->scissor_x1;
+    scissor[3] = e->scissor_y1;
     kek_texture_set_warp_mode(e, KEK_TEXTURE_WARP_REPEAT);
     for (uint16_t r = 0; r < level->rooms_count; ++r) {
+        const KEK_LevelRect* rect = &level->rects[r];
+
         if (!level->seen[r]) {
             continue;
         }
+        /* Each room only where its portals show it, within what the caller
+           had set: the rest of it is behind the walls of the rooms it is
+           seen from (the rule at the top of kek_level.h), and drawn it was
+           only pixels for the depth test to throw away. On the 86Box
+           Pentium 100 the template's open room, seen through a doorway from
+           the spawn, sent ~9,400 pixels a frame through the dissolving loop
+           to write none. It also keeps a room from showing through the
+           holes an open room's dissolving wall beside its doorway leaves. */
+        kek_3d_set_scissor(e, KEK_MAX(rect->x0, scissor[0]), KEK_MAX(rect->y0, scissor[1]),
+                           KEK_MIN(rect->x1, scissor[2]), KEK_MIN(rect->y1, scissor[3]));
         (void)kek_level_fog_room(e, level, r);
         for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
             KEK_model* m = kek_model_get(e, level->rooms[r].models[g]);
@@ -1138,5 +1155,6 @@ void kek_level_draw(KEK_engine* e, KEK_Level* level) {
     }
     kek_texture_set_warp_mode(e, warp);
     e->light.fog_mode = fog_mode;
+    kek_3d_set_scissor(e, scissor[0], scissor[1], scissor[2], scissor[3]);
     KEK_PROFILE_END_(e, KEK_PROFILE_LEVEL_DRAW);
 }

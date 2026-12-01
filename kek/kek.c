@@ -58,6 +58,9 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
     result.view_half_w = result.view_half_h = 0.f;
     result.view_depth_scale = 6553.5f;
     result.view_valid = 0;
+    result.scissor_x0 = result.scissor_y0 = 0;
+    result.scissor_x1 = result.w;
+    result.scissor_y1 = result.h;
     result.target_saved_fb = 0;
     result.target_saved_db = 0;
     result.target_saved_w = 0;
@@ -195,6 +198,10 @@ int kek_target_bind(KEK_engine* e, KEK_TextureHandle handle, unsigned flags) {
     e->w = texture->width;
     e->h = texture->height;
     e->view_valid = 0;
+    /* A scissor is in the frame it was set for. */
+    e->scissor_x0 = e->scissor_y0 = 0;
+    e->scissor_x1 = e->w;
+    e->scissor_y1 = e->h;
     memset(depth, 0, pixels * sizeof(uint16_t));
     if (flags & KEK_TARGET_CLEAR_COLOR) {
         memset(texture->data, 0, pixels);
@@ -211,6 +218,9 @@ void kek_target_restore(KEK_engine* e) {
     e->w = e->target_saved_w;
     e->h = e->target_saved_h;
     e->view_valid = 0;
+    e->scissor_x0 = e->scissor_y0 = 0;
+    e->scissor_x1 = e->w;
+    e->scissor_y1 = e->h;
     kek_arena_temp_release(&e->arena, e->target_temp_mark);
     e->target_handle = KEK_TEXTURE_HANDLE_INVALID;
     e->target_active = 0;

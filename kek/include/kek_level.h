@@ -439,12 +439,10 @@ uint16_t kek_level_see(KEK_engine* e, KEK_Level* level);
    A closed room seen through a portal from an open one is colour-fogged:
    from a courtyard, a hall far down a corridor fades into the fog colour,
    a dark doorway, rather than showing the sky through its far wall. An
-   open room seen from a closed one dissolves, and the sky fills it. Neither
-   is exact where rooms overlap on screen: a room seen through a portal is
-   drawn whole, not cut to the portal, so where an open room's wall beside a
-   doorway dissolves, the room beyond the doorway can show through the
-   holes instead of the sky, in its own fog. The share of holes is the fog's
-   at that depth, and it is only near a doorway seen from far.
+   open room seen from a closed one dissolves, and the sky fills it. Each
+   room is drawn only within the part of the screen its portals show it in
+   (kek_level_draw's scissor), so the holes of an open room's dissolving
+   wall beside a doorway show the sky, not the room beyond the doorway.
 
    The sky's scan. kek_level_sky_seen says whether a room seen this frame is
    open; when none is, no pixel can be left for the sky (as long as the

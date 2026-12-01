@@ -62,6 +62,10 @@ struct KEK_engine {
     float view_half_w, view_half_h;
     double view_depth_scale;
     uint8_t view_valid;
+    /* The part of the frame triangles may cover, x0 <= x < x1 and
+       y0 <= y < y1, always inside it (kek_3d_set_scissor): the whole frame
+       unless a level is drawing a room seen through a portal. */
+    int32_t scissor_x0, scissor_y0, scissor_x1, scissor_y1;
     /* One temporary render target may replace the bound frame. These fields
        keep the interrupted view intact until kek_target_restore. */
     uint8_t* target_saved_fb;

@@ -367,16 +367,6 @@ mirror, the animated grunt with its club, debug palette bars and camera coordina
   is an optional experiment for distant, pixel-heavy surfaces: it could skip half their pixel
   work, but not triangle or row setup. Compare it with lower-resolution rendering, including
   reconstruction cost and artifacts on moving edges at 320×200, before considering it for the engine.
-- **The shaded span loop under baked light.** `kek_3d_texels_shaded` clamps every pixel's shade and
-  works out its dither level with a divide, a modulo and a compare. Baked light keeps a span's shade
-  inside the table end to end, so the clamp can go and the level is `(shade + bias[x & 3]) >> 4`
-  over the fixed part, which picks the same rows. Tried: same pixels everywhere, on the emulated
-  Pentium 100 the shaded quad 44.3 → 37.8 ms, the lit wall 51.9 → 45.5, the lit row 117.3 → 113.4.
-  But the unlit textured scenes, which never reach the loop, came out 2–6% slower in every
-  arrangement tried (inline, `noinline`, the loop moved to the end of the file), so it was not
-  taken. It wants the same-executable A/B that settled the one-pixel affine span (Tier 2): both
-  loops in one binary behind a switch, to tell the loop's gain from where the rest of the code
-  falls.
 
 - **Dynamic light.** Baked level light (Tier 4, Done) does not move: muzzle flashes and explosions
   want extra shade for the vertices within a radius, added to the baked bytes for a frame. The cut

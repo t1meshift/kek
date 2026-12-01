@@ -19,7 +19,15 @@
    DIR holds the demo's cat.kmf and Dingus.kif; without it the scenes that
    draw the cat are skipped.
 
-   frames per round, default 100. */
+   frames per round, default 100.
+
+   Built against a kek with KEK_PROFILE (kek_profile.h), each scene is drawn
+   once more after its rounds, frames frames again, and what the profiler
+   counted and timed in them is printed under its line, a frame on average:
+   where its triangles went, the pixel loops it ran, the level's walk and
+   the stages' times by the same clock as the rounds. The rounds' own times
+   then include the profiler's counting and clock reads, so compare them
+   only with another profiled build. */
 
 #include <math.h>
 #include <stdio.h>
@@ -44,9 +52,19 @@
 typedef long long uclock_t;
 uclock_t uclock(void);
 #define BENCH_SECONDS() ((double)uclock() / 1193180.)
+#define BENCH_TICKS() ((uint32_t)uclock())
+#define BENCH_TICKS_PER_SECOND 1193180.f
 #else
 #define BENCH_SECONDS() ((double)clock() / (double)CLOCKS_PER_SEC)
+#define BENCH_TICKS() ((uint32_t)clock())
+#define BENCH_TICKS_PER_SECOND ((float)CLOCKS_PER_SEC)
 #endif
+
+/* The profiler's clock: the rounds' own. */
+static uint32_t bench_ticks(void* context) {
+    (void)context;
+    return BENCH_TICKS();
+}
 
 /* Room for the cat, its 256x256 texture, the staging to load them, the
    rooms in a row twice, lit and not, and the sky's six faces. */
@@ -658,6 +676,51 @@ static long painted(void) {
     return count;
 }
 
+/* Scene s once more, frames frames, and what the profiler saw in them. */
+static void print_profile(size_t s, int frames) {
+    KEK_ProfileFrame sum;
+    const KEK_ProfileCounters* c = &sum.counters;
+    double n = (double)frames;
+    uint32_t tested = 0, written = 0;
+    int frame, i;
+
+    memset(&sum, 0, sizeof(sum));
+    kek_profile_next_frame(&e); /* what the rounds left */
+    for (frame = 0; frame < frames; ++frame) {
+        kek_flush_buffers(&e);
+        SCENES[s].draw(frame);
+        kek_profile_next_frame(&e);
+        kek_profile_frame_add(&sum, kek_profile_frame(&e));
+    }
+    for (i = 0; i < KEK_PROFILE_LOOPS; ++i) {
+        tested += c->pixels_tested[i];
+        written += c->pixels_written[i];
+    }
+    (void)printf("    models %.1f (%.1f culled), vertices %.0f, faces %.0f: out of depth %.0f, off screen %.0f, "
+                 "back %.0f, clipped %.0f\n", c->models / n, c->models_culled / n, c->vertices / n, c->faces / n,
+                 c->faces_out_of_depth / n, c->faces_off_screen / n, c->faces_back / n, c->faces_clipped / n);
+    (void)printf("    triangles %.0f: flat %.0f, affine %.0f, perspective %.0f, empty %.0f, dissolved %.0f; "
+                 "rows %.0f, divides %.0f\n", c->triangles / n, c->triangles_flat / n, c->triangles_affine / n,
+                 c->triangles_perspective / n, c->triangles_empty / n, c->triangles_dissolved / n, c->rows / n,
+                 c->divides / n);
+    (void)printf("    pixels tested %.0f, written %.0f\n", tested / n, written / n);
+    for (i = 0; i < KEK_PROFILE_LOOPS; ++i) {
+        if (c->spans[i] > 0) {
+            (void)printf("      %-16s spans %7.0f  tested %7.0f  written %7.0f\n", kek_profile_loop_name(i),
+                         c->spans[i] / n, c->pixels_tested[i] / n, c->pixels_written[i] / n);
+        }
+    }
+    if (c->rooms_seen > 0 || c->sky_rows > 0) {
+        (void)printf("    level: rooms walked %.1f, seen %.1f, portals %.1f passed %.1f, room models %.1f; "
+                     "sky rows %.0f, segments %.0f\n", c->rooms_walked / n, c->rooms_seen / n,
+                     c->portals_tested / n, c->portals_passed / n, c->room_models / n, c->sky_rows / n,
+                     c->sky_segments / n);
+    }
+    (void)printf("    ms: level walk %.3f, level draw %.3f, sky %.3f, transform %.3f, frame %.3f\n",
+                 sum.ms[KEK_PROFILE_LEVEL_WALK] / n, sum.ms[KEK_PROFILE_LEVEL_DRAW] / n,
+                 sum.ms[KEK_PROFILE_SKY] / n, sum.ms[KEK_PROFILE_TRANSFORM] / n, sum.frame_ms / n);
+}
+
 /* A whole positive number and nothing after it, or 0. */
 static int parse_frames(const char* text) {
     char* end;
@@ -696,6 +759,7 @@ int main(int argc, char** argv) {
         (void)fprintf(stderr, "kek_init failed\n");
         return 1;
     }
+    kek_profile_set_clock(&e, bench_ticks, 0, BENCH_TICKS_PER_SECOND);
     /* A visible fog index keeps the painted-pixel count meaningful. */
     kek_3d_set_fog_color(&e, 77);
     flat_cube = KEK_CUBE_MODEL;
@@ -758,6 +822,10 @@ int main(int argc, char** argv) {
             }
         }
         (void)printf("%-24s %10.3f %10ld   %08lx\n", SCENES[s].name, best, painted(), (unsigned long)checksum());
+        if (kek_profile_enabled()) {
+            /* Drawn again, the same frames, so the frame dumped is the same. */
+            print_profile(s, frames);
+        }
         if (dump && fwrite(e.fb, 1, (size_t)BENCH_W * BENCH_H, dump) != (size_t)BENCH_W * BENCH_H) {
             (void)fprintf(stderr, "cannot write %s\n", dump_path);
             (void)fclose(dump);

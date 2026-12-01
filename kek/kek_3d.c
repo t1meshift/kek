@@ -941,6 +941,9 @@ typedef struct KEK_3D_Textured_ {
     int64_t u_most, v_most;
     /* How far 1/z, u/z and v/z move across a full span. */
     float span_inv_z, span_u_over_z, span_v_over_z;
+    /* fog/z the same way, along x a pixel and a span: both 0 without fog,
+       whose plane in c is not set then. */
+    float fog_over_z_dx, span_fog_over_z;
     /* Whether some span may bend past KEK_3D_SPAN_ERROR_PX at full length,
        and if so 4 * KEK_3D_SPAN_ERROR_PX / |d(1/z)/dx|, which times the
        lesser 1/z is the square of the longest span that does not. */
@@ -973,18 +976,37 @@ static int kek_3d_log2(unsigned size) {
    the row, three adds, rather than worked out from the planes each time, at
    two multiplies and two int-to-float conversions apiece. */
 typedef struct KEK_3D_Perspective_ {
-    float inv_z, u_over_z, v_over_z;
+    float inv_z, u_over_z, v_over_z, fog_over_z;
 } KEK_3D_Perspective_;
 
 /* u and v, in UV units, at a span's end: the one divide per span. 1/z is
    positive wherever the triangle is, since every vertex is past the near
    plane; the guard is for a value that rounding has brought to zero, which
-   samples the corner rather than an infinity. */
-static void kek_3d_perspective(const KEK_3D_Perspective_* p, float* out_u, float* out_v) {
+   samples the corner rather than an infinity. Returns z, for the fog. */
+static float kek_3d_perspective(const KEK_3D_Perspective_* p, float* out_u, float* out_v) {
     float z = fabsf(p->inv_z) >= KEK_EPSILON ? 1.f / p->inv_z : 0.f;
 
     *out_u = p->u_over_z * z;
     *out_v = p->v_over_z * z;
+    return z;
+}
+
+/* Fog at a span's end, from fog/z and the z the divide gave: not clamped to
+   0..1, since the loop only compares it with thresholds inside that range and
+   a step between unclamped ends is the true one, but bounded far outside it so
+   that stepping cannot overflow. Fog is (z - start) / (end - start), so past
+   the bound is a hundred and twenty-eight fog depths away. */
+#define KEK_3D_FOG_BOUND 128.f
+
+static int32_t kek_3d_fog_end_(float fog_over_z, float z) {
+    float fog = fog_over_z * z;
+
+    if (!(fog > -KEK_3D_FOG_BOUND)) {
+        fog = fog != fog ? 0.f : -KEK_3D_FOG_BOUND;
+    } else if (fog > KEK_3D_FOG_BOUND) {
+        fog = KEK_3D_FOG_BOUND;
+    }
+    return kek_3d_round32((double)fog * (double)KEK_3D_FOG_ONE);
 }
 
 /* value in 16.16, rounded to nearest; meaningless but defined past 2^35. */
@@ -1365,6 +1387,11 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
     float u, v;
     int64_t tu_next = 0, tv_next = 0;
     int32_t fu_next = 0, fv_next = 0;
+    /* The fog at each span's end comes from the z its divide gave, and the
+       end is where the next span starts: no divide of its own, where working
+       it out from the planes at both ends of every span took two. */
+    int32_t f_next = 0;
+    float z;
     int x = first;
 
     kek_3d_row(&t->c, y, first, last, &st);
@@ -1375,8 +1402,12 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
     p.inv_z = t->c.inv_z.origin + t->c.inv_z.dx * fx + t->c.inv_z.dy * fy;
     p.u_over_z = t->u_over_z.origin + t->u_over_z.dx * fx + t->u_over_z.dy * fy;
     p.v_over_z = t->v_over_z.origin + t->v_over_z.dx * fx + t->v_over_z.dy * fy;
-    kek_3d_perspective(&p, &u, &v);
+    p.fog_over_z = t->c.fog_active ? t->c.fog.origin + t->c.fog.dx * fx + t->c.fog.dy * fy : 0.f;
+    z = kek_3d_perspective(&p, &u, &v);
     KEK_PROFILE_COUNT_(engine, divides, 1);
+    if (t->c.fog_active) {
+        f_next = kek_3d_fog_end_(p.fog_over_z, z);
+    }
     /* Each span's end, converted, is where the next one starts. */
     if (t->fast32) {
         fu_next = kek_3d_clamp32(kek_3d_round32((double)(u * t->u_scale) * 65536.0), t->u_lo, t->u_hi);
@@ -1401,11 +1432,13 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
                 p.inv_z += t->span_inv_z;
                 p.u_over_z += t->span_u_over_z;
                 p.v_over_z += t->span_v_over_z;
+                p.fog_over_z += t->span_fog_over_z;
             } else {
                 float advance = (float)span;
                 p.inv_z += t->c.inv_z.dx * advance;
                 p.u_over_z += t->u_over_z.dx * advance;
                 p.v_over_z += t->v_over_z.dx * advance;
+                p.fog_over_z += t->fog_over_z_dx * advance;
             }
         } else {
             float advance;
@@ -1414,11 +1447,14 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
             p.inv_z += t->c.inv_z.dx * advance;
             p.u_over_z += t->u_over_z.dx * advance;
             p.v_over_z += t->v_over_z.dx * advance;
+            p.fog_over_z += t->fog_over_z_dx * advance;
         }
-        kek_3d_perspective(&p, &u_end, &v_end);
+        z = kek_3d_perspective(&p, &u_end, &v_end);
         KEK_PROFILE_COUNT_(engine, divides, 1);
         if (t->c.fog_active) {
-            kek_3d_fog_span(&t->c, y, x, x + count - 1, &st);
+            st.f = f_next;
+            f_next = kek_3d_fog_end_(p.fog_over_z, z);
+            st.df = kek_3d_span_step(st.f, f_next, steps);
         }
 
         if (!t->masked) {
@@ -1542,7 +1578,23 @@ typedef struct KEK_3D_Affine_ {
        rounding. */
     int fast_row;
     uint32_t z_origin, z_dy, s_origin, s_dy;
+    /* Fog as a plane over the screen in its fixed point, as u and v are,
+       when the vertices' fog is within KEK_3D_FOG_BOUND: a span's start is
+       a multiply, where kek_3d_fog_span's two plane evaluations cost a divide
+       each. Not clamped, as kek_3d_fog_end_ says why. */
+    int fog_plane;
+    uint32_t f_origin, f_dx, f_dy;
 } KEK_3D_Affine_;
+
+/* A span's fog from first to last, on a's plane when it has one. */
+static void kek_3d_affine_fog_span_(const KEK_3D_Affine_* a, int y, int first, int last, KEK_3D_Row_* r) {
+    if (a->fog_plane) {
+        r->f = (int32_t)(a->f_origin + a->f_dx * (uint32_t)first + a->f_dy * (uint32_t)y);
+        r->df = (int32_t)a->f_dx;
+    } else {
+        kek_3d_fog_span(&a->c, y, first, last, r);
+    }
+}
 
 /* Whether a perspective span's ends may be converted and stepped in 32 bits
    (see KEK_3D_Textured_::fast32): a texture of up to 4,096 a side, and u and v
@@ -1653,7 +1705,7 @@ static void kek_3d_affine_span(KEK_engine* engine, const void* context, int y, i
     if (first == last) {
         KEK_PROFILE_SPAN_(&engine->profile.counters, KEK_PROFILE_LOOP_PIXEL, 1);
         if (a->c.fog_active) {
-            kek_3d_fog_span(&a->c, y, first, first, &st);
+            kek_3d_affine_fog_span_(a, y, first, first, &st);
             if (a->c.fog_dissolve && kek_3d_fog_pixel(st.f, kek_3d_fog_thresholds(y), first)) {
                 return;
             }
@@ -1689,7 +1741,7 @@ static void kek_3d_affine_span(KEK_engine* engine, const void* context, int y, i
         dv = kek_3d_texel_step32((uint32_t)v_first, (uint32_t)v_next, steps) * a->width;
         end = x + count;
         if (a->c.fog_active) {
-            kek_3d_fog_span(&a->c, y, x, end - 1, &st);
+            kek_3d_affine_fog_span_(a, y, x, end - 1, &st);
             if (a->c.fog_dissolve) {
                 st.z = kek_3d_texels_dissolve(db, fb, x, end, a->c.shade_uniform ? rows : 0,
                                               engine->shading_palette, KEK_3D_BAYER4[y & 3],
@@ -1767,6 +1819,31 @@ static int kek_3d_affine_fast_row_(const KEK_3D_ProjectedVertex v[3], KEK_3D_Aff
     return 1;
 }
 
+/* Fills a's fog plane from the vertices' fog, which is linear over the screen
+   as an affine triangle's u and v are taken to be. 0 when a vertex is past
+   KEK_3D_FOG_BOUND: within it, every pixel, which is between the vertices,
+   is too, and a step of the plane fits easily. */
+static int kek_3d_affine_fog_plane_(const KEK_3D_ProjectedVertex v[3], KEK_3D_Affine_* a) {
+    const KEK_3D_Setup_* s = &a->c.setup;
+    KEK_3D_Plane_ p;
+    int k;
+
+    for (k = 0; k < 3; ++k) {
+        if (!(v[k].fog > -KEK_3D_FOG_BOUND && v[k].fog < KEK_3D_FOG_BOUND)) {
+            return 0;
+        }
+    }
+    p = kek_3d_plane(s, v[0].fog, v[1].fog, v[2].fog);
+    if (!(fabsf(p.dx) < KEK_3D_FOG_BOUND && fabsf(p.dy) < KEK_3D_FOG_BOUND)) {
+        return 0;
+    }
+    a->f_dx = (uint32_t)kek_3d_round32((double)p.dx * (double)KEK_3D_FOG_ONE);
+    a->f_dy = (uint32_t)kek_3d_round32((double)p.dy * (double)KEK_3D_FOG_ONE);
+    a->f_origin = (uint32_t)kek_3d_round32((double)p.origin * (double)KEK_3D_FOG_ONE)
+                  - a->f_dx * (uint32_t)s->x0 - a->f_dy * (uint32_t)s->y0;
+    return 1;
+}
+
 /* The limits under which the 32-bit planes are exact: textures of up to 4,096
    a side, u and v at the vertices within 8,192 texels and rows, and no more
    than 4,096 of either per pixel, so that a pixel past the vertices still
@@ -1835,6 +1912,7 @@ static int kek_3d_triangle_textured_affine_(KEK_engine* engine, KEK_3D_Projected
         a.v_hi = (int32_t)texture->height * 65536 - 32768;
     }
     a.fast_row = KEK_3D_AFFINE_FAST_ROW && !a.c.fog_active && kek_3d_affine_fast_row_(vertices, &a);
+    a.fog_plane = a.c.fog_active && kek_3d_affine_fog_plane_(vertices, &a);
     kek_3d_walk(engine, &a.c.setup, kek_3d_affine_span, &a);
     return 1;
 }
@@ -1876,6 +1954,8 @@ static KEK_3D_RASTER_ALIGN_ void kek_3d_triangle_textured_bounded_(KEK_engine* e
     t.span_inv_z = t.c.inv_z.dx * (float)KEK_3D_SPAN;
     t.span_u_over_z = t.u_over_z.dx * (float)KEK_3D_SPAN;
     t.span_v_over_z = t.v_over_z.dx * (float)KEK_3D_SPAN;
+    t.fog_over_z_dx = t.c.fog_active ? t.c.fog.dx : 0.f;
+    t.span_fog_over_z = t.fog_over_z_dx * (float)KEK_3D_SPAN;
     /* No 1/z anywhere in the triangle is below its vertices' least, so a
        full span within the bound there is within it everywhere. Written so
        that a NaN varies: kek_3d_span_length_ gives it some length still. */

@@ -56,6 +56,12 @@ static char kek_3d_depth_test(KEK_engine* engine, uint16_t x, uint16_t y, float 
 /* kek_3d_texels_shaded divides by it with a shift of 4. */
 KEK_STATIC_ASSERT_DECL(kek_3d_shade_one_is_16, KEK_3D_SHADE_ONE == 16);
 #define KEK_3D_FOG_ONE 65536
+/* Fog stepped across a span is not clamped to 0..1: the loops only compare
+   it with thresholds inside that range, so a step between unclamped ends is
+   the true one. It is bounded far outside it instead, so that stepping
+   cannot overflow. Fog is (z - start) / (end - start), so past the bound is
+   a hundred and twenty-eight fog depths away. */
+#define KEK_3D_FOG_BOUND 128.f
 
 /* Ordered dither thresholds, 0..15. A fraction f of a level puts the darker
    row on exactly f of every 16 pixels in each 4x4 tile, spread as evenly as
@@ -604,7 +610,79 @@ typedef struct KEK_3D_Common_ {
        fit: the step a row takes unless its far end would leave the range. */
     int32_t depth_dx, shade_dx;
     int depth_dx_fits, shade_dx_fits;
+    /* Depth and shade as planes in the loop's fixed point too, when the
+       triangle's vertices are well inside what the buffer and the shade can
+       hold, so that nothing between them needs clamping: a row then starts
+       with a multiply and two adds per attribute, not kek_3d_row's float
+       evaluation and rounding. */
+    int fast_row;
+    uint32_t z_origin, z_dy, s_origin, s_dy;
+    /* Fog as a plane over the screen in its fixed point, when the triangle
+       is one whose fog may be taken as linear over the screen (an affine
+       one) and its vertices' fog is within KEK_3D_FOG_BOUND: a span's start
+       is a multiply, where kek_3d_fog_span's two plane evaluations cost a
+       divide each. Set by the caller, after kek_3d_common. */
+    int fog_plane;
+    uint32_t f_origin, f_dx, f_dy;
 } KEK_3D_Common_;
+
+/* Whether the depth and shade planes may be stepped in fixed point from the
+   vertices: their values there unclamped, and far enough inside the ranges
+   that the pixels, which reach a pixel past the vertices, stay inside them
+   too. Both planes are linear over the screen, perspective triangles' too,
+   so the vertices bound everything between them. Fills c's fixed-point
+   origins and y steps.
+
+   Every triangle takes it. The affine ones alone used to, and none in fog:
+   on the 86Box Pentium 100 the template's hall, its rows ~15 pixels and
+   nearly all of them fogged, spent some 700 cycles starting each row and
+   span against ~45 a pixel. */
+#ifndef KEK_3D_FAST_ROW
+#define KEK_3D_FAST_ROW 1
+#endif
+
+static int kek_3d_fast_row_(const KEK_3D_ProjectedVertex v[3], KEK_3D_Common_* c) {
+    double depth_dy = (double)c->inv_z.dy * (double)c->depth_scale * 32768.;
+    int32_t z[3];
+    int64_t margin, zmin, zmax;
+    int k, clamped;
+
+    if (!c->depth_dx_fits || !(depth_dy > -1073741824. && depth_dy < 1073741824.)) {
+        return 0;
+    }
+    zmin = zmax = 0;
+    for (k = 0; k < 3; ++k) {
+        z[k] = kek_3d_depth_fixed(v[k].inv_z, c->depth_scale, &clamped);
+        if (clamped) {
+            return 0;
+        }
+        zmin = k == 0 || z[k] < zmin ? z[k] : zmin;
+        zmax = k == 0 || z[k] > zmax ? z[k] : zmax;
+    }
+    c->z_dy = (uint32_t)(int32_t)kek_3d_round(depth_dy);
+    margin = 2 * (((int64_t)c->depth_dx < 0 ? -(int64_t)c->depth_dx : (int64_t)c->depth_dx)
+                  + ((int32_t)c->z_dy < 0 ? -(int64_t)(int32_t)c->z_dy : (int64_t)(int32_t)c->z_dy));
+    if (zmin - margin < KEK_3D_DEPTH_LEAST || zmax + margin > KEK_3D_DEPTH_MOST) {
+        return 0;
+    }
+    c->z_origin = (uint32_t)z[0] - (uint32_t)c->depth_dx * (uint32_t)c->setup.x0 - c->z_dy * (uint32_t)c->setup.y0;
+    if (!c->shade_uniform) {
+        double shade_dy = (double)c->shade.dy * (double)(KEK_3D_SHADE_ONE << KEK_3D_SHADE_FRACTION_BITS);
+
+        if (!c->shade_dx_fits || !(shade_dy > -536870912. && shade_dy < 536870912.)) {
+            return 0;
+        }
+        for (k = 0; k < 3; ++k) {
+            if (!(v[k].shade > -KEK_3D_SHADE_BOUND / 2.f && v[k].shade < KEK_3D_SHADE_BOUND / 2.f)) {
+                return 0;
+            }
+        }
+        c->s_dy = (uint32_t)(int32_t)kek_3d_round(shade_dy);
+        c->s_origin = (uint32_t)kek_3d_shade_span_fixed(v[0].shade) - (uint32_t)c->shade_dx * (uint32_t)c->setup.x0
+                      - c->s_dy * (uint32_t)c->setup.y0;
+    }
+    return 1;
+}
 
 static void kek_3d_common(const KEK_engine* engine, const KEK_3D_ProjectedVertex vertices[3], KEK_3D_Common_* c) {
     double depth_dx, shade_dx;
@@ -630,6 +708,8 @@ static void kek_3d_common(const KEK_engine* engine, const KEK_3D_ProjectedVertex
     shade_dx = (double)c->shade.dx * (double)(KEK_3D_SHADE_ONE << KEK_3D_SHADE_FRACTION_BITS);
     c->shade_dx_fits = shade_dx > -536870912. && shade_dx < 536870912.;
     c->shade_dx = c->shade_dx_fits ? (int32_t)kek_3d_round(shade_dx) : 0;
+    c->fast_row = KEK_3D_FAST_ROW && kek_3d_fast_row_(vertices, c);
+    c->fog_plane = 0;
 }
 
 /* The four shading rows a uniform shade dithers between along row y. */
@@ -657,12 +737,29 @@ typedef struct KEK_3D_Row_ {
    clamped each, divided. A start that had to be clamped takes the second
    way too: stepping from a clamped start is not the plane. */
 static void kek_3d_row(const KEK_3D_Common_* c, int y, int first, int last, KEK_3D_Row_* r) {
-    float fx = (float)(first - c->setup.x0), fy = (float)(y - c->setup.y0);
+    float fx, fy;
     int n = last - first;
     int clamped, ignored;
-    int32_t z = kek_3d_depth_fixed(c->inv_z.origin + c->inv_z.dx * fx + c->inv_z.dy * fy, c->depth_scale, &clamped);
-    int64_t z_end = (int64_t)z + (int64_t)n * c->depth_dx;
+    int32_t z;
+    int64_t z_end;
 
+    r->f = 0;
+    r->df = 0;
+    if (c->fast_row) {
+        r->z = c->z_origin + c->z_dy * (uint32_t)y + (uint32_t)c->depth_dx * (uint32_t)first;
+        r->dz = (uint32_t)c->depth_dx;
+        r->s = 0;
+        r->ds = 0;
+        if (!c->shade_uniform) {
+            r->s = (int32_t)(c->s_origin + c->s_dy * (uint32_t)y + (uint32_t)c->shade_dx * (uint32_t)first);
+            r->ds = c->shade_dx;
+        }
+        return;
+    }
+    fx = (float)(first - c->setup.x0);
+    fy = (float)(y - c->setup.y0);
+    z = kek_3d_depth_fixed(c->inv_z.origin + c->inv_z.dx * fx + c->inv_z.dy * fy, c->depth_scale, &clamped);
+    z_end = (int64_t)z + (int64_t)n * c->depth_dx;
     r->z = (uint32_t)z;
     if (!clamped && c->depth_dx_fits && z_end >= KEK_3D_DEPTH_LEAST && z_end <= KEK_3D_DEPTH_MOST) {
         r->dz = (uint32_t)c->depth_dx;
@@ -673,8 +770,6 @@ static void kek_3d_row(const KEK_3D_Common_* c, int y, int first, int last, KEK_
 
     r->s = 0;
     r->ds = 0;
-    r->f = 0;
-    r->df = 0;
     if (!c->shade_uniform) {
         int32_t s = kek_3d_shade_span_fixed(c->shade.origin + c->shade.dx * fx + c->shade.dy * fy);
         int64_t s_end = (int64_t)s + (int64_t)n * c->shade_dx;
@@ -696,8 +791,37 @@ static int32_t kek_3d_fog_at(const KEK_3D_Common_* c, int x, int y) {
 }
 
 static void kek_3d_fog_span(const KEK_3D_Common_* c, int y, int first, int last, KEK_3D_Row_* r) {
+    if (c->fog_plane) {
+        r->f = (int32_t)(c->f_origin + c->f_dx * (uint32_t)first + c->f_dy * (uint32_t)y);
+        r->df = (int32_t)c->f_dx;
+        return;
+    }
     r->f = kek_3d_fog_at(c, first, y);
     r->df = kek_3d_span_step(r->f, kek_3d_fog_at(c, last, y), last - first);
+}
+
+/* Fills c's fog plane from the vertices' fog, for a triangle whose fog is
+   linear enough over the screen. 0 when a vertex is past KEK_3D_FOG_BOUND:
+   within it, every pixel, which is between the vertices, is too, and a step
+   of the plane fits easily. */
+static int kek_3d_fog_plane_(const KEK_3D_ProjectedVertex v[3], KEK_3D_Common_* c) {
+    KEK_3D_Plane_ p;
+    int k;
+
+    for (k = 0; k < 3; ++k) {
+        if (!(v[k].fog > -KEK_3D_FOG_BOUND && v[k].fog < KEK_3D_FOG_BOUND)) {
+            return 0;
+        }
+    }
+    p = kek_3d_plane(&c->setup, v[0].fog, v[1].fog, v[2].fog);
+    if (!(fabsf(p.dx) < KEK_3D_FOG_BOUND && fabsf(p.dy) < KEK_3D_FOG_BOUND)) {
+        return 0;
+    }
+    c->f_dx = (uint32_t)kek_3d_round32((double)p.dx * (double)KEK_3D_FOG_ONE);
+    c->f_dy = (uint32_t)kek_3d_round32((double)p.dy * (double)KEK_3D_FOG_ONE);
+    c->f_origin = (uint32_t)kek_3d_round32((double)p.origin * (double)KEK_3D_FOG_ONE)
+                  - c->f_dx * (uint32_t)c->setup.x0 - c->f_dy * (uint32_t)c->setup.y0;
+    return 1;
 }
 
 typedef struct KEK_3D_Flat_ {
@@ -869,6 +993,8 @@ static int kek_3d_dissolved_(const KEK_engine* engine, const KEK_3D_ProjectedVer
     return engine->light.fog_mode == KEK_FOG_DISSOLVE && v[0].fog >= 1.f && v[1].fog >= 1.f && v[2].fog >= 1.f;
 }
 
+static int kek_3d_affine_small_(const KEK_3D_ProjectedVertex v[3]);
+
 static KEK_3D_RASTER_ALIGN_ void kek_3d_triangle_bounded_(KEK_engine* engine, KEK_3D_ProjectedVertex vertices[3], uint8_t color_fill) {
     KEK_3D_Flat_ f;
 
@@ -884,6 +1010,9 @@ static KEK_3D_RASTER_ALIGN_ void kek_3d_triangle_bounded_(KEK_engine* engine, KE
     }
     KEK_PROFILE_COUNT_(engine, triangles_flat, 1);
     kek_3d_common(engine, vertices, &f.c);
+    /* Fog linear over the screen where a texture would be: within
+       KEK_3D_AFFINE_ERROR_PX of where it belongs, at no divide a row. */
+    f.c.fog_plane = f.c.fog_active && kek_3d_affine_small_(vertices) && kek_3d_fog_plane_(vertices, &f.c);
     f.color = color_fill;
     kek_3d_walk(engine, &f.c.setup, kek_3d_flat_span, &f);
 }
@@ -991,13 +1120,8 @@ static float kek_3d_perspective(const KEK_3D_Perspective_* p, float* out_u, floa
     return z;
 }
 
-/* Fog at a span's end, from fog/z and the z the divide gave: not clamped to
-   0..1, since the loop only compares it with thresholds inside that range and
-   a step between unclamped ends is the true one, but bounded far outside it so
-   that stepping cannot overflow. Fog is (z - start) / (end - start), so past
-   the bound is a hundred and twenty-eight fog depths away. */
-#define KEK_3D_FOG_BOUND 128.f
-
+/* Fog at a span's end, from fog/z and the z the divide gave: not clamped,
+   as KEK_3D_FOG_BOUND says. */
 static int32_t kek_3d_fog_end_(float fog_over_z, float z) {
     float fog = fog_over_z * z;
 
@@ -1553,10 +1677,6 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
 #ifndef KEK_3D_AFFINE_ERROR_PX
 #define KEK_3D_AFFINE_ERROR_PX 1.f
 #endif
-#ifndef KEK_3D_AFFINE_FAST_ROW
-#define KEK_3D_AFFINE_FAST_ROW 1
-#endif
-
 typedef struct KEK_3D_Affine_ {
     KEK_3D_Common_ c;
     const KEK_texture* texture;
@@ -1571,30 +1691,7 @@ typedef struct KEK_3D_Affine_ {
        adds wrap as the texture does. */
     uint32_t u_origin, v_origin, u_dx, u_dy, v_dx, v_dy;
     int32_t u_lo, u_hi, v_lo, v_hi;
-    /* Depth and shade as planes in the loop's fixed point too, when the
-       triangle's vertices are well inside what the buffer and the shade can
-       hold, so that nothing between them needs clamping: a row then starts
-       with a multiply per attribute, not kek_3d_row's float evaluation and
-       rounding. */
-    int fast_row;
-    uint32_t z_origin, z_dy, s_origin, s_dy;
-    /* Fog as a plane over the screen in its fixed point, as u and v are,
-       when the vertices' fog is within KEK_3D_FOG_BOUND: a span's start is
-       a multiply, where kek_3d_fog_span's two plane evaluations cost a divide
-       each. Not clamped, as kek_3d_fog_end_ says why. */
-    int fog_plane;
-    uint32_t f_origin, f_dx, f_dy;
 } KEK_3D_Affine_;
-
-/* A span's fog from first to last, on a's plane when it has one. */
-static void kek_3d_affine_fog_span_(const KEK_3D_Affine_* a, int y, int first, int last, KEK_3D_Row_* r) {
-    if (a->fog_plane) {
-        r->f = (int32_t)(a->f_origin + a->f_dx * (uint32_t)first + a->f_dy * (uint32_t)y);
-        r->df = (int32_t)a->f_dx;
-    } else {
-        kek_3d_fog_span(&a->c, y, first, last, r);
-    }
-}
 
 /* Whether a perspective span's ends may be converted and stepped in 32 bits
    (see KEK_3D_Textured_::fast32): a texture of up to 4,096 a side, and u and v
@@ -1685,18 +1782,7 @@ static void kek_3d_affine_span(KEK_engine* engine, const void* context, int y, i
     int32_t v_next = kek_3d_clamp32((int32_t)(v_row + a->v_dx * (uint32_t)first), a->v_lo, a->v_hi);
     int x = first;
 
-    if (a->fast_row) {
-        st.z = a->z_origin + a->z_dy * (uint32_t)y + (uint32_t)a->c.depth_dx * (uint32_t)first;
-        st.dz = (uint32_t)a->c.depth_dx;
-        st.s = 0;
-        st.ds = 0;
-        if (!a->c.shade_uniform) {
-            st.s = (int32_t)(a->s_origin + a->s_dy * (uint32_t)y + (uint32_t)a->c.shade_dx * (uint32_t)first);
-            st.ds = a->c.shade_dx;
-        }
-    } else {
-        kek_3d_row(&a->c, y, first, last, &st);
-    }
+    kek_3d_row(&a->c, y, first, last, &st);
     if (a->c.shade_uniform) {
         kek_3d_dither_rows(&a->c, y, rows);
     }
@@ -1705,7 +1791,7 @@ static void kek_3d_affine_span(KEK_engine* engine, const void* context, int y, i
     if (first == last) {
         KEK_PROFILE_SPAN_(&engine->profile.counters, KEK_PROFILE_LOOP_PIXEL, 1);
         if (a->c.fog_active) {
-            kek_3d_affine_fog_span_(a, y, first, first, &st);
+            kek_3d_fog_span(&a->c, y, first, first, &st);
             if (a->c.fog_dissolve && kek_3d_fog_pixel(st.f, kek_3d_fog_thresholds(y), first)) {
                 return;
             }
@@ -1741,7 +1827,7 @@ static void kek_3d_affine_span(KEK_engine* engine, const void* context, int y, i
         dv = kek_3d_texel_step32((uint32_t)v_first, (uint32_t)v_next, steps) * a->width;
         end = x + count;
         if (a->c.fog_active) {
-            kek_3d_affine_fog_span_(a, y, x, end - 1, &st);
+            kek_3d_fog_span(&a->c, y, x, end - 1, &st);
             if (a->c.fog_dissolve) {
                 st.z = kek_3d_texels_dissolve(db, fb, x, end, a->c.shade_uniform ? rows : 0,
                                               engine->shading_palette, KEK_3D_BAYER4[y & 3],
@@ -1769,79 +1855,6 @@ static void kek_3d_affine_span(KEK_engine* engine, const void* context, int y, i
         }
         x = end;
     }
-}
-
-/* Whether the depth and shade planes may be stepped in fixed point from the
-   vertices: their values there unclamped, and far enough inside the ranges
-   that the pixels, which reach a pixel past the vertices, stay inside them
-   too. Fills a's fixed-point origins and y steps. */
-static int kek_3d_affine_fast_row_(const KEK_3D_ProjectedVertex v[3], KEK_3D_Affine_* a) {
-    const KEK_3D_Common_* c = &a->c;
-    double depth_dy = (double)c->inv_z.dy * (double)c->depth_scale * 32768.;
-    int32_t z[3];
-    int64_t margin, zmin, zmax;
-    int k, clamped;
-
-    if (!c->depth_dx_fits || !(depth_dy > -1073741824. && depth_dy < 1073741824.)) {
-        return 0;
-    }
-    zmin = zmax = 0;
-    for (k = 0; k < 3; ++k) {
-        z[k] = kek_3d_depth_fixed(v[k].inv_z, c->depth_scale, &clamped);
-        if (clamped) {
-            return 0;
-        }
-        zmin = k == 0 || z[k] < zmin ? z[k] : zmin;
-        zmax = k == 0 || z[k] > zmax ? z[k] : zmax;
-    }
-    a->z_dy = (uint32_t)(int32_t)kek_3d_round(depth_dy);
-    margin = 2 * (((int64_t)c->depth_dx < 0 ? -(int64_t)c->depth_dx : (int64_t)c->depth_dx)
-                  + ((int32_t)a->z_dy < 0 ? -(int64_t)(int32_t)a->z_dy : (int64_t)(int32_t)a->z_dy));
-    if (zmin - margin < KEK_3D_DEPTH_LEAST || zmax + margin > KEK_3D_DEPTH_MOST) {
-        return 0;
-    }
-    a->z_origin = (uint32_t)z[0] - (uint32_t)c->depth_dx * (uint32_t)c->setup.x0 - a->z_dy * (uint32_t)c->setup.y0;
-    if (!c->shade_uniform) {
-        double shade_dy = (double)c->shade.dy * (double)(KEK_3D_SHADE_ONE << KEK_3D_SHADE_FRACTION_BITS);
-
-        if (!c->shade_dx_fits || !(shade_dy > -536870912. && shade_dy < 536870912.)) {
-            return 0;
-        }
-        for (k = 0; k < 3; ++k) {
-            if (!(v[k].shade > -KEK_3D_SHADE_BOUND / 2.f && v[k].shade < KEK_3D_SHADE_BOUND / 2.f)) {
-                return 0;
-            }
-        }
-        a->s_dy = (uint32_t)(int32_t)kek_3d_round(shade_dy);
-        a->s_origin = (uint32_t)kek_3d_shade_span_fixed(v[0].shade) - (uint32_t)c->shade_dx * (uint32_t)c->setup.x0
-                      - a->s_dy * (uint32_t)c->setup.y0;
-    }
-    return 1;
-}
-
-/* Fills a's fog plane from the vertices' fog, which is linear over the screen
-   as an affine triangle's u and v are taken to be. 0 when a vertex is past
-   KEK_3D_FOG_BOUND: within it, every pixel, which is between the vertices,
-   is too, and a step of the plane fits easily. */
-static int kek_3d_affine_fog_plane_(const KEK_3D_ProjectedVertex v[3], KEK_3D_Affine_* a) {
-    const KEK_3D_Setup_* s = &a->c.setup;
-    KEK_3D_Plane_ p;
-    int k;
-
-    for (k = 0; k < 3; ++k) {
-        if (!(v[k].fog > -KEK_3D_FOG_BOUND && v[k].fog < KEK_3D_FOG_BOUND)) {
-            return 0;
-        }
-    }
-    p = kek_3d_plane(s, v[0].fog, v[1].fog, v[2].fog);
-    if (!(fabsf(p.dx) < KEK_3D_FOG_BOUND && fabsf(p.dy) < KEK_3D_FOG_BOUND)) {
-        return 0;
-    }
-    a->f_dx = (uint32_t)kek_3d_round32((double)p.dx * (double)KEK_3D_FOG_ONE);
-    a->f_dy = (uint32_t)kek_3d_round32((double)p.dy * (double)KEK_3D_FOG_ONE);
-    a->f_origin = (uint32_t)kek_3d_round32((double)p.origin * (double)KEK_3D_FOG_ONE)
-                  - a->f_dx * (uint32_t)s->x0 - a->f_dy * (uint32_t)s->y0;
-    return 1;
 }
 
 /* The limits under which the 32-bit planes are exact: textures of up to 4,096
@@ -1911,8 +1924,7 @@ static int kek_3d_triangle_textured_affine_(KEK_engine* engine, KEK_3D_Projected
         a.u_hi = (int32_t)texture->width * 65536 - 32768;
         a.v_hi = (int32_t)texture->height * 65536 - 32768;
     }
-    a.fast_row = KEK_3D_AFFINE_FAST_ROW && !a.c.fog_active && kek_3d_affine_fast_row_(vertices, &a);
-    a.fog_plane = a.c.fog_active && kek_3d_affine_fog_plane_(vertices, &a);
+    a.c.fog_plane = a.c.fog_active && kek_3d_fog_plane_(vertices, &a.c);
     kek_3d_walk(engine, &a.c.setup, kek_3d_affine_span, &a);
     return 1;
 }

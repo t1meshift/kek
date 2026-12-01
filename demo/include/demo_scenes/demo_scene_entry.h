@@ -25,6 +25,8 @@ typedef struct DEMO_EntryScene {
     /* demo/art/club.blend, in the grunt's right hand (its tag hand_r). */
     KEK_ModelHandle club;
     KEK_AnimState grunt_anim;
+    /* assets/sky_*.kif, from scripts/make_sky.py, the template's own. */
+    KEK_Sky sky;
     char grunt_event[KEK_MODEL_CLIP_NAME];
     float grunt_event_time; /* seconds the last event stays on the HUD */
     float elapsed; /* seconds since the scene was entered */

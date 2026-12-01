@@ -12,11 +12,11 @@ The library is the product; everything else consumes it.
 - `template/` — the starting point for a game: one scene, the SDL3 and headless platform layers, and a CMake project that builds against kek's source tree or its installed package. A game starts as a copy of it, in a repository of its own; [template/AGENTS.md](template/AGENTS.md) explains the engine from the game's side
 - `tools/kek_editor/` — an editor built on Dear ImGui (C++20) that links against the library. The shell and the tool-plugin architecture work; the scene and model tools are still stubs.
 
-`scripts/` holds the asset converters: `obj_to_kmf.py` (models), `bmp_to_kif.py` (images), `bdf_to_c.py` (fonts), `palette_to_bmp.py`.
+`scripts/` holds the asset converters: `obj_to_kmf.py` (models), `bmp_to_kif.py` (images), `bdf_to_c.py` (fonts), `palette_to_bmp.py`, and `make_sky.py`, which writes the six faces of a sky.
 
 ## Roadmap
 
-The engine targets a Pentium and should still run on a 486DX, which settles a few things: float for geometry and integers in the pixel loop, as Quake did, and an FPU is required. The foundation and the current target-machine performance work are complete. Warnings, clang-tidy, a native CI build and a unit-test suite are in place, and the defects they turned up are fixed. Models are lit: flat shading through the palette, with fog and a dither. Levels are lit by point lights baked per vertex when the map is built, shadows included, on brush sides cut on a world grid; models take their room's light. The current focus is the engine work needed for levels; levels and a working editor follow.
+The engine targets a Pentium and should still run on a 486DX, which settles a few things: float for geometry and integers in the pixel loop, as Quake did, and an FPU is required. The foundation and the current target-machine performance work are complete. Warnings, clang-tidy, a native CI build and a unit-test suite are in place, and the defects they turned up are fixed. Models are lit: flat shading through the palette, with fog and a dither. Levels are lit by point lights baked per vertex when the map is built, shadows included, on brush sides cut on a world grid; models take their room's light. A sky of six faces fills whatever the world leaves open, at any pitch. The current focus is the engine work needed for levels; levels and a working editor follow.
 
 [BACKLOG.md](BACKLOG.md) has the whole list, ordered by what unblocks what.
 

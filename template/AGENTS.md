@@ -98,13 +98,47 @@ player is 1.6 tall.
 **Drawing a frame.** `render` gets a frame cleared to palette index 0 with an
 empty depth buffer. The order:
 
-1. Background: `kek_2d_rect(e, (KEK_IVec2){0,0}, (KEK_IVec2){e->w, e->h}, sky)`.
-2. `kek_3d_begin_view(e, &camera)` once per view.
-3. `kek_3d_draw_model(e, model, (KEK_Transform3D){position, rotation, scale})`
+1. `kek_3d_begin_view(e, &camera)` once per view.
+2. `kek_3d_draw_model(e, model, (KEK_Transform3D){position, rotation, scale})`
    per object. Rotation is radians; scale is per axis, negative mirrors.
+3. The sky, `kek_3d_draw_sky(e, &sky)`, after the world: it fills only what
+   the world left empty (below). A game without one clears to a colour
+   first instead: `kek_2d_rect(e, (KEK_IVec2){0,0}, (KEK_IVec2){e->w, e->h}, color)`
+   before step 1.
 4. HUD last: `kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){x,y}, "text\nmore", color)`,
    `kek_2d_rect`, `kek_2d_line`, `kek_2d_circle`, `kek_2d_blit_texture`.
    2D draws neither test nor write depth, so anything drawn after 3D is on top.
+
+**The sky** (`kek_3d.h`) is six textures on a cube round the camera, at
+infinity: it turns and pitches with the view, straight up included, and
+never moves as the player walks. `KEK_Sky` holds the six handles in the
+order `KEK_SKY_POS_X, NEG_X, POS_Y` (up), `NEG_Y` (down), `POS_Z, NEG_Z`;
+`game.c` loads `assets/sky_*.kif` into one in `enter`. It is drawn after
+the world into the pixels whose depth is still empty, so it costs only the
+sky that shows: the open part of the frame in the second room, which has
+no ceiling, and in the hall, which has one, only a scan of the depth
+buffer that finds nothing (about what clearing it costs, 3.3 ms on a
+Pentium 100; a game that knows no open room is seen may skip the call).
+Anything the level leaves open shows sky, a gap between brushes included.
+Things to know:
+- **Fog does not reach it.** Fog fades walls to the fog colour, so set
+  that to the sky's colour at the horizon (`GAME_SKY_COLOR`, 77), and far
+  walls melt into the sky rather than into a band of another colour.
+- **Faces**: sides a power of two, up to 256 × 256; 128 × 128 here, 96 KB of
+  the arena for the six. `kek_3d.h` has which way each face is laid out:
+  the four sides upright in the order +Z, +X, -Z, -X turning right, the top
+  and bottom as seen pitching up or down from +Z, the cross a cube map is
+  painted on. Edges are clamped, not wrapped, so a face's border texels
+  must continue its neighbour's picture, as a sky rendered from the cube's
+  centre does.
+- **Making one**: kek's `scripts/make_sky.py assets` writes the template's
+  (a gradient from 77 up, and clouds); render or paint your own the same
+  way, and keep the names or change `GAME_SKY_FACES` in `game.c`.
+- **Order**: after the world, before the HUD, which it would cover. In a
+  bound render target (a mirror) it draws into the target from that view.
+- A room open to the sky must be the tallest thing around it, or what
+  stands above its walls outside is not drawn (no portal shows it) and the
+  sky shows in its place. The second room in `level.c` is.
 
 **Colour.** Every colour is a palette index, 0..255. The default palette is
 VGA's own: 0..15 the classic 16 colours (0 black, 1 blue, 2 green, 4 red, 7
@@ -396,7 +430,9 @@ to draw a held model.
 - **Audio, mouse, gamepad.** None. They will come as engine interfaces that
   each platform implements, SDL and DOS alike, so do not wire them to SDL in
   `platform/` on your own.
-- **Skyboxes.** Clear to a colour and use fog.
+- **A ceiling as sky.** Quake's sky brushes, a ceiling that shows the sky
+  through it, are not there: a room is open to the sky by having no
+  ceiling.
 - **Dynamic light.** Baked light does not move: a muzzle flash or an
   explosion cannot light the walls yet.
 

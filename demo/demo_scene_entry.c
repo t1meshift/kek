@@ -14,7 +14,11 @@
 
 #define DEMO_MIRROR_Z 6.f
 #define DEMO_MIRROR_SIZE 128u
+/* The sky's horizon, which the fog fades the floor into. */
 #define DEMO_SKY_COLOR 77u
+static const char* const DEMO_SKY_FACES[KEK_SKY_FACES] = {
+    "sky_px.kif", "sky_nx.kif", "sky_py.kif", "sky_ny.kif", "sky_pz.kif", "sky_nz.kif"
+};
 #define DEMO_FLOOR_SIZE 50.f
 #define DEMO_FLOOR_TILE 10.f
 #define DEMO_FOG_START 15.f
@@ -241,6 +245,14 @@ void DEMO_EntryScene_enter(KEK_scene* scene, KEK_engine* e) {
     s->grunt = kek_file_model_load(e, "grunt.kmf");
     s->club = kek_file_model_load(e, "club.kmf");
     DEMO_EntryScene_grunt_play_(s, e, "walk");
+    /* 128 x 128 faces, 96 KB of the 256 KB arena, after the rest so that a
+       sky that does not fit takes nothing else with it: 64 x 64 would fit
+       in a quarter of that, but its dither, magnified five times, read as
+       a check. A face that does not load is drawn in the fog colour, the
+       horizon's. */
+    for (int i = 0; i < KEK_SKY_FACES; ++i) {
+        s->sky.faces[i] = kek_file_image_load(e, DEMO_SKY_FACES[i]);
+    }
 }
 
 void DEMO_EntryScene_exit(KEK_scene* scene, KEK_engine* e) {
@@ -268,6 +280,12 @@ void DEMO_EntryScene_exit(KEK_scene* scene, KEK_engine* e) {
     }
     if (s->club != KEK_MODEL_HANDLE_INVALID) {
         kek_model_destroy(e, s->club);
+    }
+    for (int i = 0; i < KEK_SKY_FACES; ++i) {
+        if (s->sky.faces[i] != KEK_TEXTURE_HANDLE_INVALID) {
+            kek_texture_destroy(e, s->sky.faces[i]);
+        }
+        s->sky.faces[i] = KEK_TEXTURE_HANDLE_INVALID;
     }
     s->grunt = KEK_MODEL_HANDLE_INVALID;
     s->club = KEK_MODEL_HANDLE_INVALID;
@@ -385,32 +403,24 @@ void DEMO_EntryScene_render(KEK_scene* scene, KEK_engine* e) {
     KEK_model* grunt = kek_model_get(e, s->grunt);
     uint16_t grunt_frame = kek_anim_frame(grunt, &s->grunt_anim);
 
-    kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){e->w, e->h}, DEMO_SKY_COLOR);
-
+    /* No background to clear to: the sky, drawn after each view's world,
+       fills whatever that left empty, the mirror's included. */
     if (mdl && mirror && s->camera.position.z < DEMO_MIRROR_Z - 0.1f
         && kek_target_bind(e, s->mirror_texture, KEK_TARGET_CLEAR_COLOR)) {
         reflected.position.z = 2.f * DEMO_MIRROR_Z - s->camera.position.z;
         reflected.rotation = DEMO_EntryScene_camera_rotation_(
             3.14159265f - s->camera_yaw, s->camera_pitch);
-        kek_2d_rect(e, (KEK_IVec2){0, 0},
-                    (KEK_IVec2){DEMO_MIRROR_SIZE, DEMO_MIRROR_SIZE}, DEMO_SKY_COLOR);
         kek_3d_begin_view(e, &reflected);
         DEMO_EntryScene_draw_floor_(s, e);
         DEMO_EntryScene_draw_grunt_(s, e, grunt, grunt_frame);
         kek_3d_draw_model(e, mdl, cat_transform);
+        kek_3d_draw_sky(e, &s->sky);
         kek_target_restore(e);
         mirror_ready = 1;
     }
 
     kek_3d_begin_view(e, &s->camera);
     DEMO_EntryScene_draw_floor_(s, e);
-
-    for (int i = 0; i < 16; ++i) {
-        char kal[8] = {0,};
-        (void)snprintf(kal, 7, "%d", i);
-        kek_2d_rect(e, (KEK_IVec2) {0, i * 8}, (KEK_IVec2) { 8, (i + 1) * 8 }, i);
-        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2) {10, i*8}, kal, 15);
-    }
 
     if (mdl) {
         kek_3d_draw_model(e, mdl, cat_transform);
@@ -430,6 +440,15 @@ void DEMO_EntryScene_render(KEK_scene* scene, KEK_engine* e) {
         }
         kek_3d_draw_model(e, mirror, (KEK_Transform3D){DEMO_MIRROR_POSITION, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}});
         e->light = saved_light;
+    }
+    kek_3d_draw_sky(e, &s->sky);
+
+    /* 2D after the sky, which would cover it. */
+    for (int i = 0; i < 16; ++i) {
+        char kal[8] = {0,};
+        (void)snprintf(kal, 7, "%d", i);
+        kek_2d_rect(e, (KEK_IVec2) {0, i * 8}, (KEK_IVec2) { 8, (i + 1) * 8 }, i);
+        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2) {10, i*8}, kal, 15);
     }
 
     char buf[128];

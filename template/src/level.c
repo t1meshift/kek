@@ -6,8 +6,8 @@ rebuilt itself.
 
     game_level_export <path/to/level.klf>
 
-A hall, a corridor with stairs up, and a second room with pillars, a box to
-step onto and a platform to jump onto. Y is up, a unit is about a metre, the
+A hall, a corridor with stairs up, and a second room open to the sky, with
+pillars, a box to step onto and a platform to jump onto. Y is up, a unit is about a metre, the
 player is 1.6 tall and steps up 0.35.
 
 Every room is lists of brushes, each list one model: walls, drawn with a
@@ -97,7 +97,11 @@ static const KEK_Brush CORRIDOR_PLAIN[] = {
     CEILING(-1.f, 3.5f, 6.5f, 1.f, 4.f, 13.5f),
 };
 
-/* The second room: 16 x 12, floor at 1, 6 high. */
+/* The second room: 16 x 12, floor at 1, walls 6 high and no ceiling, open
+   to the sky. Nothing covers the pixels above its walls, so the sky fills
+   them (kek_3d_draw_sky in game.c). Its walls are the tallest thing around:
+   from inside, nothing of the level stands above them to be seen over the
+   top, which only a portal would show. */
 static const KEK_Brush ROOM_WALLS[] = {
     WALL(-8.5f, 0.5f, 13.5f, -1.f, 7.f, 14.f),
     WALL(1.f, 0.5f, 13.5f, 8.5f, 7.f, 14.f),
@@ -110,7 +114,6 @@ static const KEK_Brush ROOM_WALLS[] = {
 };
 static const KEK_Brush ROOM_PLAIN[] = {
     FLOOR(-8.f, 0.5f, 14.f, 8.f, 1.f, 26.f, 2),
-    CEILING(-8.f, 7.f, 14.f, 8.f, 7.5f, 26.f),
     /* Low enough to step onto. */
     BRUSH(-1.f, 1.f, 19.f, 0.f, 1.3f, 20.f, 7, 0),
     /* Too high to step onto, low enough to jump onto. */

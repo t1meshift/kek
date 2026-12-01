@@ -20,6 +20,7 @@ all).
 #include <kek_3d.h>
 #include <kek_arena.h>
 #include <kek_collide.h>
+#include <kek_file_image.h>
 #include <kek_file_level.h>
 #include <kek_model.h>
 #include <string.h>
@@ -28,7 +29,14 @@ all).
 #include "level.h"
 #include "player.h"
 
+/* The sky's horizon colour, which fog fades to so that far walls meet the
+   sky there rather than at a line: scripts/make_sky.py in kek paints the
+   faces below from 77 at the horizon up. */
 #define GAME_SKY_COLOR 77u
+/* The sky's faces, in KEK_SkyFace order (kek_3d.h has the layout). */
+static const char* const GAME_SKY_FACES[KEK_SKY_FACES] = {
+    "sky_px.kif", "sky_nx.kif", "sky_py.kif", "sky_ny.kif", "sky_pz.kif", "sky_nz.kif"
+};
 /* What the scene keeps of the level's instances, by class: more in the file
    are left out. */
 #define GAME_INSTANCES_MAX 32
@@ -63,6 +71,7 @@ typedef struct GAME_MainScene {
     KEK_LevelInstance instances[GAME_INSTANCES_MAX];
     uint16_t instances_count;
     GAME_Debug debug;
+    KEK_Sky sky;
     GAME_Player player;
     KEK_ModelHandle pyramid;
     KEK_Transform3D pyramids[GAME_PYRAMIDS_MAX];
@@ -121,6 +130,11 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     s->level_error = kek_file_level_load(e, GAME_LEVEL_FILE, &s->level, s->instances, GAME_INSTANCES_MAX,
                                          &s->instances_count);
     game_player_spawn(&s->player, s->level.spawn, s->level.spawn_yaw);
+    /* The sky, six 128 x 128 faces, 96 KB of the arena. A face that does
+       not load is drawn in the fog colour, which is the sky's horizon. */
+    for (int i = 0; i < KEK_SKY_FACES; ++i) {
+        s->sky.faces[i] = kek_file_image_load(e, GAME_SKY_FACES[i]);
+    }
 
     /* Other assets from files go the same way, through the asset provider:
          KEK_ModelHandle cat = kek_file_model_load(e, "cat.kmf");
@@ -251,7 +265,8 @@ static void game_debug_rooms_(const GAME_MainScene* s, KEK_engine* e) {
 }
 
 /* The frame arrives cleared to palette index 0 with an empty depth buffer.
-   3D first, then 2D on top: 2D does not test or write depth. */
+   3D first, the sky into whatever the world left empty, then 2D on top: 2D
+   does not test or write depth. */
 static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
     KEK_camera camera = game_player_camera(&s->player);
@@ -261,8 +276,6 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     KEK_light light;
     int cx = e->w / 2, cy = e->h / 2;
     char hud[96];
-
-    kek_2d_rect(e, (KEK_IVec2){0, 0}, (KEK_IVec2){e->w, e->h}, GAME_SKY_COLOR);
 
     if (kek_3d_begin_view(e, &camera)) {
         /* The rooms the portals let the camera see, and only those: after
@@ -292,6 +305,10 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
         }
         e->light = light;
         game_enemies_draw(&s->enemies, e, &s->level);
+        /* Last of the 3D: it fills only what nothing above drew, so it
+           costs the sky that shows, in the hall only a scan of the depth
+           buffer, and no background has to be cleared to a colour first. */
+        kek_3d_draw_sky(e, &s->sky);
     }
 
     /* A blow landed: the edges of the screen go red for a moment. */

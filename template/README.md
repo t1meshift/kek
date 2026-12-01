@@ -20,7 +20,9 @@ cmake --build build
 SDL3 is taken from the system or fetched.
 
 W/A/S/D walk, Shift runs, Space jumps, arrows look, F strikes a grunt in
-front of you, Tab shows which rooms are drawn (twice: draws them all).
+front of you, Tab shows which rooms are drawn (twice: draws them all). F1-F4
+switch the light, fog, sky and things off; F5 shows where the frame goes when
+kek is built with `-DKEK_PROFILE=ON`, and F6 adds the time in triangles' rows.
 
 [AGENTS.md](AGENTS.md) explains the headless runner, the layout and the
 engine; it is written for coding agents and works as well for people.

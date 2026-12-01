@@ -51,6 +51,13 @@ Keys and options are documented at the top of
 before and after; an intended no-op shows the same CRC. The bench's
 checksums (`kek_bench_raster --assets demo/assets`) cover more scenes.
 
+Where a frame goes: configure a separate tree with `-DKEK_PROFILE=ON`. The
+bench prints counters and stage times under each scene, the headless runners
+take `--profile -`, the template's F5 is an overlay of them, and the DOS
+layers write `PROFILE.TXT` at exit (`kek_profile.h`). Its hooks compile to
+nothing without the switch, so a change to them is checked by the default
+build's checksums and CRCs staying put.
+
 Sanitizers, as CI runs them:
 
 ```sh

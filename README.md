@@ -47,6 +47,8 @@ ctest --test-dir build --output-on-failure
 taskset -c 2 ./build/Release/kek_bench_raster 300
 ```
 
+`-DKEK_PROFILE=ON` builds kek with its profiler (`kek/include/kek_profile.h`): counters in the hot path (vertices, faces and where they went, triangles by path, rows, spans and pixels per loop, the level's walk) and time per stage from a clock the platform hands in. The bench then prints them under each scene, the headless runners write them with `--profile -`, the template shows them on F5 and the DOS layers write `PROFILE.TXT` at exit. Off, the engine's hooks expand to nothing and its code is what it was; a profiled build's own timings are a few per cent slower, so compare them only with each other.
+
 The demo resolves assets against the working directory, so run it from its output directory:
 
 ```sh

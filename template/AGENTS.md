@@ -39,6 +39,21 @@ parts of the frame off to see what each costs: F1 the light
 pickups, pyramids); what is off is listed under the frame rate. Tab is the
 portals, as below.
 
+To see where a frame goes rather than guess from what switching parts off
+gives back, configure kek with its profiler, `-DKEK_PROFILE=ON` (a build
+directory of its own: it changes `KEK_engine`). F5 then shows an overlay,
+the last 32 frames averaged: stage times in milliseconds (update, render,
+present; the level's walk and draw, entities, sky, the HUD, and "rest", the
+render the engine's stages do not cover, which is the props), then what the
+engine counted: models, vertices, faces and where they went, triangles by
+path, rows, and each pixel loop's spans, pixels looked at and pixels written,
+the difference being what depth threw away. F6 adds the time spent in
+triangles' rows (`raster`), at two clock reads a triangle. Without the
+profiler F5 says so. `game_headless --profile -` prints the same over a run.
+The engine times its own stages; a game that adds stages of its own brackets
+them with `kek_profile_begin`/`_end` (`kek_profile.h`), as `game.c` does the
+HUD and the platform layers do present.
+
 For DOS, build with kek's DJGPP toolchain file and the level exporter from a
 native build (the cross-built one cannot run here):
 
@@ -51,7 +66,11 @@ cmake --build build-dos
 `game_dos.exe` and its `assets/` go onto the DOS machine together, under 8.3
 names (`grunt_atlas.kif` is found as `GRUNT_AT.KIF`, so keep names distinct in
 their first eight characters). Configure with `-DKEK_TARGET_FPS=1000` for an
-uncapped frame rate on the HUD.
+uncapped frame rate on the HUD. With `-DKEK_PROFILE=ON` as well, the DOS build
+times by `rdtsc` on a Pentium and `uclock()` on a 486 (`KEKCLOCK=uclock`
+forces the second), and at Escape writes `PROFILE.TXT` next to the
+executable: the run averaged, what a clock read cost, then a line per 32
+frames, so a walk from the spawn to elsewhere shows both.
 
 ## Layout
 
@@ -65,9 +84,10 @@ uncapped frame rate on the HUD.
 | `src/enemy.c` | Grunts with clubs through the entity pass: patrol, chase, swing, die |
 | `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
 | `platform/main_headless.c` | The headless runner above |
-| `platform/dos/` | DOS: VGA mode 13h and the keyboard straight to the hardware, for a 486 or a Pentium. `game_dos` in a DJGPP build, below |
+| `platform/dos/` | DOS: VGA mode 13h and the keyboard straight to the hardware, for a 486 or a Pentium, and the profiler's clock. `game_dos` in a DJGPP build, below |
 | `platform/platform_assets_fs.c` | Assets from files under a root directory |
 | `platform/png_write.c` | Indexed PNG writer for the runner |
+| `platform/profile_report.c` | The profiler's frames averaged and printed, for `--profile` and DOS's `PROFILE.TXT` |
 | `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides or a clip's frames on one PNG, `--attach` for what it holds |
 | `ART_DIRECTION.md` | The game's look: palette roles, budgets, shapes. Fill it in before making models |
 | `.claude/skills/kek-models/` | How to make a model in Blender (through its MCP server) and get it into the game |

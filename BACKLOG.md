@@ -359,18 +359,6 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   is an optional experiment for distant, pixel-heavy surfaces: it could skip half their pixel
   work, but not triangle or row setup. Compare it with lower-resolution rendering, including
   reconstruction cost and artifacts on moving edges at 320×200, before considering it for the engine.
-- **A profiler for the hot path.** What a frame spends is found today by cutting stages out of the
-  bench one at a time on the VM (Tier 2) or reading a whole-frame number off the HUD. The template on
-  the 86Box Pentium 100 drew 10 fps at its spawn and nothing says where the 100 ms went. Wanted:
-  counters in the engine, compiled in only under a `KEK_PROFILE` switch so the hot loops are the
-  same bytes without it (vertices transformed, faces culled, triangles set up, rows walked, spans
-  per loop variant, pixels written and rejected by depth), and time per stage (update, the level's
-  walk and draw, entities, sky, HUD, present) from a clock the platform hands in (`uclock` or
-  `rdtsc` on DOS, the performance counter on SDL). The bench prints them beside each scene; the
-  game shows them on a debug overlay and the DOS build can write them to a file at exit. Measuring a
-  change still means one executable with both variants (see the DOS notes below); the profiler says
-  where to look, not by how much a change won.
-
 - **Dynamic light.** Baked level light (Tier 4, Done) does not move: muzzle flashes and explosions
   want extra shade for the vertices within a radius, added to the baked bytes for a frame. The cut
   is already where light varies, so a flash near a lit wall has vertices to land on; on a side the
@@ -555,6 +543,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | No DOS platform layer | Only SDL3 (`demo/platform/main_sdl.c`); the frame was mode-13h-shaped from the start but nothing ran it there. `demo/platform/dos/`: mode 13h via a real-mode `int 0x10` and DJGPP's near-pointer window, the palette straight to ports `0x3C8`/`0x3C9` with no widening, an IRQ9 handler for real held/pressed/released keys, `uclock()` for frame pacing. `cmake/toolchain-djgpp.cmake` reaches the existing CMake tree with the installed cross compiler rather than a build file of its own — `kek`, `tests/` and `bench/` had no OS dependency and cross-build unchanged. Verified in 86Box's 486DX2-66 VM from a FreeDOS floppy: the cat renders, rotates and moves with the keyboard | `cba7a07` |
 | A clamp and a divide per lit pixel | The shaded span loop clamped every pixel's shade and found its dither level with a divide, a modulo and a compare. A span in range at both ends, as baked light's always are, takes a loop with neither: the lit wall −19%, the lit row −9% on the Pentium 100, unlit scenes unchanged, measured in one executable | `9726bfc` |
 | Fog only faded into a colour | Fog painted a dithered share of a far pixel the fog colour, so an open sky needed its horizon matched and interiors fogged into sky blue. `KEK_FOG_DISSOLVE` leaves that share empty for the sky, in loops of its own; rooms open to the sky (`KEK_LevelRoom.sky`, a byte of `.klf`'s room record that was reserved) dissolve, closed ones keep colour fog, entities by their room; `kek_level_sky_seen` lets a game skip the sky. Pentium 100, one executable: unfogged scenes unchanged within layout noise, dissolving as cheap as colour fog. The template's open room dissolves, its hall fogs dark | `ae6a94f`, `3f6b7c7` |
+| No profiler for the hot path | What a frame spent was found by cutting stages out of the bench on the VM or read as one number off the HUD; the template's 100 ms at its spawn had no breakdown. `-DKEK_PROFILE=ON` (`kek_profile.h`): counters per engine (faces by where they went, triangles by path, rows, divides, spans and pixels tested and written per pixel loop, the level's walk) and stage times from a clock the platform hands in (`rdtsc` or `uclock()` on DOS, the performance counter on SDL, `clock()` headless); the hooks compile to nothing without it. The bench prints them under each scene, the template's F5 is an overlay, `--profile` and DOS's `PROFILE.TXT` average a run. It says where to look, not by how much a change won: that is still one executable with both variants | `8d8ce95`, `d1d8faf`, `0276f8a`, `8008f89` |
 
 ### Found on the way, not from a backlog item
 

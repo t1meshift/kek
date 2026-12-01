@@ -186,7 +186,10 @@ static int kek_file_level_exact_(KEK_AssetStream* stream, void* dst, size_t size
     return size > 0 && kek_asset_read(stream, dst, size) == size;
 }
 
-/* Where a section's records are. */
+/* Where a section's records are. kek_file_level_begin_ fills it before any
+   read, but DJGPP's GCC 14 at -O2 cannot see that through the inlining and
+   warns that section may be used uninitialised, an error under -Werror; the
+   readers are declared zeroed for it. */
 typedef struct KEK_FileLevelReader_ {
     KEK_AssetStream* stream;
     const KEK_FileLevel_Section* section;
@@ -296,7 +299,7 @@ static KEK_FileLevelError kek_file_level_directory_(KEK_FileLevelStage_* st, con
 /* Strings and the two tables of paths. */
 static KEK_FileLevelError kek_file_level_read_paths_(KEK_engine* e, KEK_AssetStream* stream,
                                                      KEK_FileLevelStage_* st, uint32_t* out_index) {
-    KEK_FileLevelReader_ r;
+    KEK_FileLevelReader_ r = {0, 0, 0};
     uint32_t n = st->counts[KLF_STRS_];
 
     st->strings = (char*)kek_arena_temp(&e->arena, n);
@@ -344,7 +347,7 @@ static KEK_FileLevelError kek_file_level_read_paths_(KEK_engine* e, KEK_AssetStr
    none. */
 static KEK_FileLevelError kek_file_level_read_geometry_(KEK_engine* e, KEK_AssetStream* stream,
                                                         KEK_FileLevelStage_* st, uint32_t* out_index) {
-    KEK_FileLevelReader_ r;
+    KEK_FileLevelReader_ r = {0, 0, 0};
 
     st->brushes = (KEK_Brush*)kek_arena_temp(&e->arena, sizeof(KEK_Brush) * st->counts[KLF_BRSH_]);
     st->rooms = (KEK_LevelRoomDesc*)kek_arena_temp(&e->arena, sizeof(KEK_LevelRoomDesc) * st->counts[KLF_ROOM_]);
@@ -437,7 +440,7 @@ static KEK_FileLevelError kek_file_level_read_geometry_(KEK_engine* e, KEK_Asset
    none) until the models are loaded. */
 static KEK_FileLevelError kek_file_level_read_instances_(KEK_AssetStream* stream, const KEK_FileLevelStage_* st,
                                                          KEK_LevelInstance* instances, uint32_t* out_index) {
-    KEK_FileLevelReader_ r;
+    KEK_FileLevelReader_ r = {0, 0, 0};
 
     *out_index = 0;
     if (st->counts[KLF_INST_]
@@ -513,7 +516,7 @@ static KEK_FileLevelError kek_file_level_check_light_(KEK_engine* e, const KEK_F
    which checks the shades against the geometry. */
 static KEK_FileLevelError kek_file_level_read_light_(KEK_engine* e, KEK_AssetStream* stream,
                                                      KEK_FileLevelStage_* st, uint32_t* out_index) {
-    KEK_FileLevelReader_ r;
+    KEK_FileLevelReader_ r = {0, 0, 0};
     KEK_FileLevel_Bake bake;
     KEK_FileLevelError error = KEK_FILE_LEVEL_OK;
     KEK_LevelRoomLight* rooms;

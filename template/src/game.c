@@ -88,6 +88,12 @@ typedef struct GAME_MainScene {
     float elapsed;
     /* What the crosshair is on, for the HUD: a distance, or < 0 for nothing. */
     float aim;
+    /* Frames per second for the HUD, over half a second at a time. One
+       update per frame on every platform, so updates over time are frames.
+       dt is clamped to KEK_MAX_FRAME_MS, so below 10 fps this reads high. */
+    int fps_frames;
+    float fps_seconds;
+    float fps;
 } GAME_MainScene;
 
 static GAME_MainScene GAME_MAIN;
@@ -181,6 +187,9 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     s->taken = 0;
     s->elapsed = 0.f;
     s->aim = -1.f;
+    s->fps_frames = 0;
+    s->fps_seconds = 0.f;
+    s->fps = 0.f;
 }
 
 static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
@@ -225,6 +234,14 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
     s->aim = kek_ray_aabbs(s->level.solids, s->level.solids_count, game_player_eye(&s->player),
                            game_player_forward(&s->player), 50.f, &hit) ? hit.t : -1.f;
     s->elapsed += t;
+
+    s->fps_frames += 1;
+    s->fps_seconds += t;
+    if (s->fps_seconds >= 0.5f) {
+        s->fps = (float)s->fps_frames / s->fps_seconds;
+        s->fps_frames = 0;
+        s->fps_seconds = 0.f;
+    }
 }
 
 /* Whether something in the room is worth drawing this frame. Outside every
@@ -344,6 +361,8 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     }
     (void)snprintf(hud, sizeof hud, "cubes %d/%d  hits taken %d", s->taken, s->pickups_count, s->enemies.hits);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, s->taken == s->pickups_count ? 14 : 15);
+    (void)snprintf(hud, sizeof hud, "%4.1f fps", s->fps);
+    kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){e->w - 4 - 6 * 8, 4}, hud, 15);
     (void)snprintf(hud, sizeof hud, "%.1f %.1f %.1f %s aim %.1f", feet.x, feet.y, feet.z,
                    s->player.on_ground ? "ground" : "air", s->aim);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, e->h - 12}, hud, 15);

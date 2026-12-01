@@ -241,3 +241,39 @@ if(TARGET SDL3::SDL3)
     add_dependencies(game_sdl game_assets)
   endif()
 endif()
+
+######## DOS ########
+# VGA mode 13h and an IRQ1 keyboard handler, straight to the hardware, for a
+# 486 or a Pentium under DOS; see platform/dos/main_dos.c. Built with kek's
+# cmake/toolchain-djgpp.cmake and a host-built exporter for the level:
+#
+#   cmake -S . -B build-dos -DCMAKE_TOOLCHAIN_FILE=<kek>/cmake/toolchain-djgpp.cmake \
+#         -DKEK_DIR=<kek> -DGAME_LEVEL_EXPORTER=<native build>/game_level_export
+#
+# DOS without a long-file-name driver cuts names to 8.3: grunt_atlas.kif is
+# found as GRUNT_AT.KIF, so keep asset names unique in their first eight
+# characters.
+if(DJGPP)
+  add_executable(game_dos
+    platform/dos/main_dos.c
+    platform/dos/platform_dos_keyboard.h
+    platform/dos/platform_dos_keyboard.c
+    platform/platform_assets_fs.h
+    platform/platform_assets_fs.c
+  )
+  # DJGPP's <dpmi.h>/<go32.h> hide the declarations the DOS layer needs
+  # behind __STRICT_ANSI__, which -std=c99 sets; the game itself stays strict.
+  set_target_properties(game_dos PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
+  game_warnings(game_dos)
+  target_include_directories(game_dos PRIVATE platform)
+  target_link_libraries(game_dos PRIVATE game_core)
+  add_custom_command(TARGET game_dos POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:game_dos>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:game_dos>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy "${GAME_LEVEL_FILE}" "$<TARGET_FILE_DIR:game_dos>/assets/level.klf"
+    COMMENT "Replacing assets directory next to game_dos"
+    VERBATIM
+  )
+  add_dependencies(game_dos game_level)
+endif()

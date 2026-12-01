@@ -31,7 +31,23 @@ outside `build/Debug` pass `--assets build/Debug/assets` (or `assets`).
 After any change that affects what is drawn, take a shot and look at it.
 `ctest --test-dir build` runs the smoke test (30 frames walking forward).
 
-`./build/Debug/game_sdl` is the same game in a window, for a human.
+`./build/Debug/game_sdl` is the same game in a window, for a human. The HUD's
+top right is the frame rate, which on a target machine is the number that
+matters; the window and the headless runner pace it at 30.
+
+For DOS, build with kek's DJGPP toolchain file and the level exporter from a
+native build (the cross-built one cannot run here):
+
+```sh
+cmake -S . -B build-dos -DCMAKE_TOOLCHAIN_FILE=<kek>/cmake/toolchain-djgpp.cmake \
+      -DKEK_DIR=<kek> -DGAME_LEVEL_EXPORTER=$PWD/build/Debug/game_level_export
+cmake --build build-dos
+```
+
+`game_dos.exe` and its `assets/` go onto the DOS machine together, under 8.3
+names (`grunt_atlas.kif` is found as `GRUNT_AT.KIF`, so keep names distinct in
+their first eight characters). Configure with `-DKEK_TARGET_FPS=1000` for an
+uncapped frame rate on the HUD.
 
 ## Layout
 
@@ -45,6 +61,7 @@ After any change that affects what is drawn, take a shot and look at it.
 | `src/enemy.c` | Grunts with clubs through the entity pass: patrol, chase, swing, die |
 | `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
 | `platform/main_headless.c` | The headless runner above |
+| `platform/dos/` | DOS: VGA mode 13h and the keyboard straight to the hardware, for a 486 or a Pentium. `game_dos` in a DJGPP build, below |
 | `platform/platform_assets_fs.c` | Assets from files under a root directory |
 | `platform/png_write.c` | Indexed PNG writer for the runner |
 | `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides or a clip's frames on one PNG, `--attach` for what it holds |
@@ -386,7 +403,8 @@ owns, so a door is a box the game moves:
 Collision is a pass over every box, `level.solids` and `level.solids_count`.
 
 **The player** (`player.c`) is a 0.6 × 1.6 × 0.6 box with gravity, a jump
-of about 1.05 and a 0.35 step, moved through `level.solids` every update. Its
+of about 1.0 and a 0.35 step, moved through `level.solids` every update in
+steps of at most 1/60 s, so a jump is as high at 10 fps as at 60. Its
 numbers are the `GAME_PLAYER_*` defines at the top.
 
 To check movement, script it headless and read the bottom HUD line, which

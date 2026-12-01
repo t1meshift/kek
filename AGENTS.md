@@ -97,8 +97,10 @@ local green is not CI green.
 needs nothing from this tree. `png_write.*` and `platform_assets_fs.*` are
 identical copies; `main_headless.c` differs only in its header comment and the
 block that names the scene and memory; `main_sdl.c` also takes its sizes from
-`game.h` and rebuilds the palette every frame. Fix a bug in one, fix it in the
-other.
+`game.h` and rebuilds the palette every frame; `dos/platform_dos_keyboard.*`
+are identical copies, and `dos/main_dos.c` takes its sizes and scene from
+`game.h`, pushes the palette every frame and has no `--frames` measurement.
+Fix a bug in one, fix it in the other.
 
 ## Performance
 

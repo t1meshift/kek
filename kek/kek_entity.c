@@ -161,8 +161,9 @@ void kek_entity_draw_level(KEK_engine* e, const KEK_Entity* entities, uint16_t c
         kek_entity_draw_seen(e, entities, count, 0, 0);
         return;
     }
-    /* Each entity sets the room's light or leaves the one it found; the one
-       the caller had comes back whichever. */
+    /* Each entity sets the room's light and fog mode or leaves the ones it
+       found; the ones the caller had come back whichever, fog mode
+       included, since it is part of the light. */
     light = e->light;
     for (uint16_t i = 0; i < count; ++i) {
         const KEK_Entity* ent = &entities[i];
@@ -172,6 +173,7 @@ void kek_entity_draw_level(KEK_engine* e, const KEK_Entity* entities, uint16_t c
         if (!kek_level_light_room(e, level, ent->room)) {
             e->light = light;
         }
+        (void)kek_level_fog_room(e, level, ent->room);
         kek_entity_draw_one_(e, ent);
     }
     e->light = light;

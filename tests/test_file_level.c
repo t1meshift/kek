@@ -412,6 +412,48 @@ void test_the_header_and_directory_are_as_documented(void) {
     TEST_ASSERT_EQUAL_UINT32(16, get_u32(at(INST, 0, 56)));
 }
 
+/* A room open to the sky: bit 0 of the byte at 145, the rest of the record
+   as it was. */
+void test_an_open_room_round_trips(void) {
+    rooms[1].sky = 1;
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, write_level());
+    TEST_ASSERT_EQUAL_UINT8(0, level_file.bytes[at(ROOM, 0, 145)]);
+    TEST_ASSERT_EQUAL_UINT8(KEK_FILE_LEVEL_ROOM_SKY, level_file.bytes[at(ROOM, 1, 145)]);
+    TEST_ASSERT_EQUAL_UINT8(0, level_file.bytes[at(ROOM, 1, 146)]);
+    TEST_ASSERT_EQUAL_UINT8(0, level_file.bytes[at(ROOM, 1, 147)]);
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
+    assert_good_level();
+    TEST_ASSERT_EQUAL_UINT8(0, level.rooms[0].sky);
+    TEST_ASSERT_EQUAL_UINT8(1, level.rooms[1].sky);
+
+    /* In a record larger than this loader's too. */
+    parse();
+    sections[ROOM].record_size += 9;
+    relayout();
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
+    TEST_ASSERT_EQUAL_UINT8(0, level.rooms[0].sky);
+    TEST_ASSERT_EQUAL_UINT8(1, level.rooms[1].sky);
+}
+
+/* Every file written before the flag has 0 there: every room closed. Bits
+   the loader does not know are not read. */
+void test_a_file_from_before_room_flags_loads_every_room_closed(void) {
+    rooms[1].sky = 1;
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, write_level());
+    put_u8(at(ROOM, 1, 145), 0);
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
+    assert_good_level();
+    TEST_ASSERT_EQUAL_UINT8(0, level.rooms[0].sky);
+    TEST_ASSERT_EQUAL_UINT8(0, level.rooms[1].sky);
+
+    put_u8(at(ROOM, 1, 145), 0xFE);
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
+    TEST_ASSERT_EQUAL_UINT8(0, level.rooms[1].sky);
+    put_u8(at(ROOM, 0, 145), 0xFF);
+    TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
+    TEST_ASSERT_EQUAL_UINT8(1, level.rooms[0].sky);
+}
+
 void test_a_level_round_trips(void) {
     TEST_ASSERT_EQUAL_INT(KEK_FILE_LEVEL_OK, load());
     assert_good_level();
@@ -1019,6 +1061,8 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_header_and_directory_are_as_documented);
     RUN_TEST(test_a_level_round_trips);
+    RUN_TEST(test_an_open_room_round_trips);
+    RUN_TEST(test_a_file_from_before_room_flags_loads_every_room_closed);
     RUN_TEST(test_a_loaded_level_takes_what_it_says_and_a_release_gives_it_back);
     RUN_TEST(test_a_level_without_instances_or_textures_loads);
     RUN_TEST(test_an_unknown_section_is_skipped);

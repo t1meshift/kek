@@ -569,6 +569,39 @@ static void scene_sky_round_cube(int frame) {
     kek_3d_draw_sky(&e, &sky);
 }
 
+/* Fog down the row of rooms, then the sky: under colour fog, every room
+   closed, the far rooms fade to the fog colour and the sky is only its
+   scan; with every room flagged open (kek_level.h), they dissolve and the
+   sky fills what they leave. The rooms keep their ceilings, so the open
+   flag is a lie here, but the cost is what is measured: the dissolve loops
+   against the colour fog ones, triangles and models dropped past the fog's
+   end, and the sky drawn into the holes. */
+#define ROW_FOG_START 8.f
+#define ROW_FOG_END 30.f
+
+static void draw_row_fogged(int frame, int open) {
+    int r;
+
+    for (r = 0; r < ROW_ROOMS; ++r) {
+        row_level.rooms[r].sky = (uint8_t)open;
+    }
+    kek_3d_set_fog(&e, ROW_FOG_START, ROW_FOG_END);
+    draw_row(&row_level, frame, 0, 0);
+    kek_3d_draw_sky(&e, &sky);
+    kek_3d_set_fog(&e, 0.f, 0.f);
+    for (r = 0; r < ROW_ROOMS; ++r) {
+        row_level.rooms[r].sky = 0;
+    }
+}
+
+static void scene_row_fog(int frame) {
+    draw_row_fogged(frame, 0);
+}
+
+static void scene_row_dissolve(int frame) {
+    draw_row_fogged(frame, 1);
+}
+
 typedef struct Scene {
     const char* name;
     void (*draw)(int frame);
@@ -600,7 +633,9 @@ static const Scene SCENES[] = {
     { "rooms, wall, lit", scene_row_lit_wall, 0 },
     { "sky, looking up", scene_sky, 0 },
     { "sky behind a room", scene_sky_behind_room, 0 },
-    { "sky round the cube", scene_sky_round_cube, 0 }
+    { "sky round the cube", scene_sky_round_cube, 0 },
+    { "rooms, fog, sky", scene_row_fog, 0 },
+    { "rooms, dissolve, sky", scene_row_dissolve, 0 }
 };
 
 static uint32_t checksum(void) {

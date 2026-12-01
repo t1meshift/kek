@@ -231,6 +231,8 @@ format grow without a version bump:
 - **A record smaller than the loader's is refused.** Version 1 is the first,
   so a smaller record is a broken file; a later loader reading a version 1
   file supplies defaults for the fields it appended.
+- **A reserved byte, written as 0 and not read, can become a field** whose 0
+  means what files without it meant. A room's flags came that way.
 
 The version changes only for what an older reader would get wrong.
 
@@ -291,7 +293,15 @@ the provider the level came from, as a KMF names its texture.
 | 0 | 96 | `volume` | 4 boxes; the first `volume_count` are the room's air |
 | 96 | 48 | `groups` | 4 groups, one model each (below) |
 | 144 | 1 | `volume_count` | 1..4 |
-| 145 | 3 | — | 0 |
+| 145 | 1 | `flags` | bit 0: open to the sky (`KEK_FILE_LEVEL_ROOM_SKY`); other bits 0, not read |
+| 146 | 2 | — | 0 |
+
+`flags` was a reserved byte, written as 0 and never read, when the format
+came out. It holds the room's flags without a version bump or a section:
+every file from before says 0, a closed room, which is what those levels
+were, and a loader from before skips the byte and draws every room closed.
+An open room is one without a ceiling, whose fog dissolves into the sky
+([`kek_level.h`](../kek/include/kek_level.h), fog and the sky).
 
 A **group**, 12 bytes:
 

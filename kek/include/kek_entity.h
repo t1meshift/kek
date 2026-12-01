@@ -108,10 +108,13 @@ void kek_entity_draw_seen(KEK_engine* e, const KEK_Entity* entities, uint16_t co
 
 /* kek_entity_draw_seen with the level's seen rooms, each entity and what it
    holds lit by its room's baked light (kek_level_light_room): a grunt in a
-   dark corridor is dark. An entity in no room, or in a room without baked
-   light, is drawn with the light as it was set; the engine's light is put
-   back as it was afterwards. A null level draws them all, as
-   kek_entity_draw. */
+   dark corridor is dark; and in its room's fog mode (kek_level_fog_room): a
+   grunt far across an open courtyard dissolves into the sky, one at the
+   end of a hall fades into the fog colour, as the room's walls do. An
+   entity in no room, or in a room without baked light, is drawn with the
+   light as it was set, and in no room with the fog mode as it was set; the
+   engine's light and fog mode are put back as they were afterwards. A null
+   level draws them all, as kek_entity_draw. */
 void kek_entity_draw_level(KEK_engine* e, const KEK_Entity* entities, uint16_t count, const KEK_Level* level);
 
 #ifdef __cplusplus

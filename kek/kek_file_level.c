@@ -403,6 +403,7 @@ static KEK_FileLevelError kek_file_level_read_geometry_(KEK_engine* e, KEK_Asset
             out->volume[b] = kek_file_level_aabb_(&room.volume[b]);
         }
         out->volume_count = room.volume_count;
+        out->sky = (uint8_t)((room.flags & KEK_FILE_LEVEL_ROOM_SKY) ? 1u : 0u);
     }
 
     if (st->counts[KLF_PORT_]
@@ -797,6 +798,7 @@ static KEK_FileLevel_Room kek_file_level_room_record_(const KEK_FileLevelRoom* r
         }
     }
     out.volume_count = room->volume_count;
+    out.flags = (uint8_t)(room->sky ? KEK_FILE_LEVEL_ROOM_SKY : 0u);
     return out;
 }
 

@@ -133,15 +133,15 @@ static const KEK_FileLevelRoom GAME_ROOMS[] = {
      /* The hall, and the doorway north out of it, as high as the corridor
         it opens onto: the lintel's face the corridor sees is in the
         portal. */
-     {BOX(-6.f, 0.f, -6.f, 6.f, 4.f, 6.f), BOX(-1.f, 0.f, 6.f, 1.f, 3.5f, 6.5f)}, 2},
+     {BOX(-6.f, 0.f, -6.f, 6.f, 4.f, 6.f), BOX(-1.f, 0.f, 6.f, 1.f, 3.5f, 6.5f)}, 2, 0},
     {{{CORRIDOR_WALLS, COUNT(CORRIDOR_WALLS), TEXTURE_WALL, GAME_WALL_REPEAT},
       {CORRIDOR_PLAIN, COUNT(CORRIDOR_PLAIN), NO_TEXTURE, 0.f}},
-     {BOX(-1.f, 0.f, 6.5f, 1.f, 3.5f, 13.5f)}, 1},
+     {BOX(-1.f, 0.f, 6.5f, 1.f, 3.5f, 13.5f)}, 1, 0},
     {{{ROOM_WALLS, COUNT(ROOM_WALLS), TEXTURE_WALL, GAME_WALL_REPEAT},
       {ROOM_PLAIN, COUNT(ROOM_PLAIN), NO_TEXTURE, 0.f},
       {ROOM_DOORWAY, COUNT(ROOM_DOORWAY), NO_TEXTURE, 0.f}},
      /* The room, and the doorway south out of it. */
-     {BOX(-8.f, 1.f, 14.f, 8.f, 7.f, 26.f), BOX(-1.f, 1.f, 13.5f, 1.f, 3.5f, 14.f)}, 2},
+     {BOX(-8.f, 1.f, 14.f, 8.f, 7.f, 26.f), BOX(-1.f, 1.f, 13.5f, 1.f, 3.5f, 14.f)}, 2, 0},
 };
 
 /* At the corridor's two ends, where its volume meets the doorways', each the

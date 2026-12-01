@@ -714,6 +714,7 @@ KEK_LevelError kek_level_build(KEK_engine* e, KEK_Level* level, const KEK_LevelD
         KEK_LevelRoom* room = &level->rooms[r];
 
         room->volume_count = src->volume_count;
+        room->sky = src->sky ? 1u : 0u;
         for (uint8_t i = 0; i < src->volume_count; ++i) {
             room->volume[i] = src->volume[i];
         }
@@ -1076,19 +1077,42 @@ uint16_t kek_level_see(KEK_engine* e, KEK_Level* level) {
     return level->seen_count;
 }
 
+int kek_level_fog_room(KEK_engine* e, const KEK_Level* level, uint16_t room) {
+    if (!e || !level || room >= level->rooms_count) {
+        return 0;
+    }
+    kek_3d_set_fog_mode(e, level->rooms[room].sky ? KEK_FOG_DISSOLVE : KEK_FOG_COLOR);
+    return 1;
+}
+
+int kek_level_sky_seen(const KEK_Level* level) {
+    if (!level) {
+        return 0;
+    }
+    for (uint16_t r = 0; r < level->rooms_count; ++r) {
+        if (level->seen[r] && level->rooms[r].sky) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 void kek_level_draw(KEK_engine* e, KEK_Level* level) {
     static const KEK_Transform3D identity = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
     KEK_TextureWarpMode warp;
+    uint8_t fog_mode;
 
     if (!e || !level || !kek_level_see(e, level)) {
         return;
     }
     warp = kek_texture_get_warp_mode(e);
+    fog_mode = e->light.fog_mode;
     kek_texture_set_warp_mode(e, KEK_TEXTURE_WARP_REPEAT);
     for (uint16_t r = 0; r < level->rooms_count; ++r) {
         if (!level->seen[r]) {
             continue;
         }
+        (void)kek_level_fog_room(e, level, r);
         for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
             KEK_model* m = kek_model_get(e, level->rooms[r].models[g]);
             if (m) {
@@ -1097,4 +1121,5 @@ void kek_level_draw(KEK_engine* e, KEK_Level* level) {
         }
     }
     kek_texture_set_warp_mode(e, warp);
+    e->light.fog_mode = fog_mode;
 }

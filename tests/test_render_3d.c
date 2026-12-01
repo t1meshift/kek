@@ -846,6 +846,167 @@ void test_large_triangle_fog_follows_pixel_depth(void) {
     kek_test_frame_assert_guards();
 }
 
+/* ---- KEK_FOG_DISSOLVE ---- */
+
+#define BEHIND_INK 99
+
+static uint8_t colour_frame[KEK_TEST_WIDTH * KEK_TEST_HEIGHT];
+static uint16_t colour_depth[KEK_TEST_WIDTH * KEK_TEST_HEIGHT];
+
+/* The triangle drawn as a flat one, a small affine one, a wide perspective
+   one, or one sampled per pixel from a texture whose sides are not powers
+   of two: every loop that has a dissolve variant. */
+static void draw_by_path(KEK_3D_ProjectedVertex v[3], int path) {
+    static uint8_t texels2[4] = {WHITE, WHITE, WHITE, WHITE};
+    static uint8_t texels3[9] = {WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE};
+    KEK_texture pow2 = {texels2, 2, 2}, odd = {texels3, 3, 3};
+    KEK_3D_ProjectedVertex copy[3];
+
+    memcpy(copy, v, sizeof(copy));
+    if (path == 0) {
+        kek_3d_triangle(&e, copy, WHITE);
+    } else {
+        kek_3d_triangle_textured(&e, copy, path == 3 ? &odd : &pow2);
+    }
+}
+
+/* Draws the triangle under colour fog, then under dissolve over a frame of
+   BEHIND_INK: every pixel colour fog gave the fog colour is left exactly as
+   it was, colour and depth, and every other is drawn as colour fog drew it.
+   Returns how many were left. */
+static int assert_dissolve_skips_what_colour_fogs(KEK_3D_ProjectedVertex v[3], int path) {
+    int i, left = 0, drawn = 0;
+
+    kek_3d_set_fog_color(&e, 77);
+    kek_3d_set_fog_mode(&e, KEK_FOG_COLOR);
+    kek_test_frame_clear(&e);
+    draw_by_path(v, path);
+    memcpy(colour_frame, e.fb, (size_t)e.w * e.h);
+    memcpy(colour_depth, e.db, sizeof(uint16_t) * (size_t)e.w * e.h);
+
+    kek_3d_set_fog_mode(&e, KEK_FOG_DISSOLVE);
+    kek_test_frame_clear(&e);
+    memset(e.fb, BEHIND_INK, (size_t)e.w * e.h);
+    draw_by_path(v, path);
+    kek_3d_set_fog_mode(&e, KEK_FOG_COLOR);
+
+    for (i = 0; i < e.w * e.h; ++i) {
+        if (colour_depth[i] != 0 && colour_frame[i] == 77) {
+            TEST_ASSERT_EQUAL_UINT8(BEHIND_INK, e.fb[i]);
+            TEST_ASSERT_EQUAL_UINT16(0, e.db[i]);
+            ++left;
+        } else if (colour_depth[i] != 0) {
+            TEST_ASSERT_EQUAL_UINT8(colour_frame[i], e.fb[i]);
+            TEST_ASSERT_EQUAL_UINT16(colour_depth[i], e.db[i]);
+            ++drawn;
+        } else {
+            TEST_ASSERT_EQUAL_UINT8(BEHIND_INK, e.fb[i]);
+            TEST_ASSERT_EQUAL_UINT16(0, e.db[i]);
+        }
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, drawn);
+    kek_test_frame_assert_guards();
+    return left;
+}
+
+void test_fog_is_colour_until_set_otherwise(void) {
+    TEST_ASSERT_EQUAL_UINT8(KEK_FOG_COLOR, e.light.fog_mode);
+    kek_3d_set_fog_mode(&e, KEK_FOG_DISSOLVE);
+    TEST_ASSERT_EQUAL_UINT8(KEK_FOG_DISSOLVE, e.light.fog_mode);
+    kek_3d_set_fog_mode(&e, KEK_FOG_COLOR);
+    TEST_ASSERT_EQUAL_UINT8(KEK_FOG_COLOR, e.light.fog_mode);
+}
+
+/* Half coverage over the whole frame: exactly half of every 4x4 tile is
+   left empty, on every path, and the same half colour fog paints. */
+void test_dissolve_leaves_exactly_the_dithered_share_empty(void) {
+    int w = e.w, h = e.h, path;
+
+    for (path = 0; path < 4; ++path) {
+        /* The affine path takes only a small triangle: there, a third of
+           its pixels by area is close enough, so the exact share is
+           checked on the frame-filling ones. */
+        int small = path == 1;
+        KEK_3D_ProjectedVertex v[3] = {
+            small ? vertex(20, 20, 3.f) : vertex(-10 * w, -10 * h, 3.f),
+            small ? vertex(60, 20, 3.f) : vertex(10 * w, -10 * h, 3.f),
+            small ? vertex(20, 60, 3.f) : vertex(w / 2, 10 * h, 3.f)
+        };
+        int i, left;
+        for (i = 0; i < 3; ++i) v[i].fog = 0.5f;
+        left = assert_dissolve_skips_what_colour_fogs(v, path);
+        if (small) {
+            TEST_ASSERT_GREATER_THAN_INT(0, left);
+        } else {
+            TEST_ASSERT_EQUAL_INT(w * h / 2, left);
+        }
+    }
+}
+
+/* Coverage from none to all across the triangle, with a shade that varies:
+   the stepped fog and the stepped shade both, on every path. */
+void test_dissolve_follows_varying_fog_on_every_path(void) {
+    const int sizes[4] = {120, 12, 120, 120};
+    int path;
+
+    for (path = 0; path < 4; ++path) {
+        int size = sizes[path];
+        KEK_3D_ProjectedVertex v[3] = {
+            vertex(20, 20, 3.f), vertex(20 + size, 20, 3.f), vertex(20, 20 + size, 3.f)
+        };
+        v[0].fog = 0.f; v[1].fog = 0.5f; v[2].fog = 1.f;
+        v[0].shade = 0.f; v[1].shade = 1.5f; v[2].shade = 3.f;
+        TEST_ASSERT_GREATER_THAN_INT(0, assert_dissolve_skips_what_colour_fogs(v, path));
+    }
+}
+
+/* Past the fog's end nothing is written, and what is behind shows. */
+void test_dissolve_past_the_fog_end_writes_nothing(void) {
+    int path, i;
+
+    kek_3d_set_light(&e, (KEK_FVec3){ 0.f, 0.f, 1.f }, 1.f);
+    kek_3d_set_fog_color(&e, 77);
+    kek_3d_set_fog_mode(&e, KEK_FOG_DISSOLVE);
+    kek_3d_set_fog(&e, 1.f, 2.f);
+    draw_panel_facing_camera(5.f);
+    TEST_ASSERT_EQUAL_INT(0, kek_test_frame_painted(&e));
+    for (i = 0; i < e.w * e.h; ++i) {
+        TEST_ASSERT_EQUAL_UINT16(0, e.db[i]);
+    }
+
+    for (path = 0; path < 4; ++path) {
+        KEK_3D_ProjectedVertex v[3] = {
+            vertex(40, 30, 2.f), vertex(path == 1 ? 60 : 140, 30, 2.f), vertex(40, path == 1 ? 50 : 130, 2.f)
+        };
+        kek_test_frame_clear(&e);
+        for (i = 0; i < 3; ++i) v[i].fog = 1.f + (float)i;
+        draw_by_path(v, path);
+        TEST_ASSERT_EQUAL_INT(0, kek_test_frame_painted(&e));
+        far_square(FAR_INK);
+        TEST_ASSERT_EQUAL_UINT8(FAR_INK, kek_test_frame_pixel(&e, 45, 35));
+    }
+
+    /* Before the start it is whole. */
+    kek_test_frame_clear(&e);
+    kek_3d_set_fog(&e, 10.f, 20.f);
+    draw_panel_facing_camera(3.f);
+    assert_painted_all(WHITE);
+    kek_3d_set_fog_mode(&e, KEK_FOG_COLOR);
+}
+
+void test_a_dissolved_vertex_blit_writes_nothing(void) {
+    KEK_3D_ProjectedVertex v = vertex(10, 10, 3.f);
+    v.fog = 1.f;
+    kek_3d_set_fog_color(&e, 77);
+    kek_3d_set_fog_mode(&e, KEK_FOG_DISSOLVE);
+    kek_3d_blit_vertex(&e, v, WHITE);
+    TEST_ASSERT_EQUAL_UINT8(0, kek_test_frame_pixel(&e, 10, 10));
+    TEST_ASSERT_EQUAL_UINT16(0, e.db[10 * e.w + 10]);
+    kek_3d_set_fog_mode(&e, KEK_FOG_COLOR);
+    kek_3d_blit_vertex(&e, v, WHITE);
+    TEST_ASSERT_EQUAL_UINT8(77, kek_test_frame_pixel(&e, 10, 10));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_nearer_surface_wins_drawn_last);
@@ -886,5 +1047,10 @@ int main(void) {
     RUN_TEST(test_textured_fog_and_light_match_a_flat_triangle);
     RUN_TEST(test_large_triangle_fog_follows_pixel_depth);
     RUN_TEST(test_a_model_too_big_to_transform_draws_nothing);
+    RUN_TEST(test_fog_is_colour_until_set_otherwise);
+    RUN_TEST(test_dissolve_leaves_exactly_the_dithered_share_empty);
+    RUN_TEST(test_dissolve_follows_varying_fog_on_every_path);
+    RUN_TEST(test_dissolve_past_the_fog_end_writes_nothing);
+    RUN_TEST(test_a_dissolved_vertex_blit_writes_nothing);
     return UNITY_END();
 }

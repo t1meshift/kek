@@ -588,6 +588,9 @@ typedef struct KEK_3D_Common_ {
     int shade_fixed;
     int shade_uniform;
     int fog_active;
+    /* Fogged pixels skipped rather than coloured (KEK_FOG_DISSOLVE): picked
+       once a span by the fogged paths only, which call loops of their own. */
+    int fog_dissolve;
     /* A uniform shade's two shading rows, as kek_3d_shade_row picks between
        them: the one at its whole level, and how much of the next it has. */
     const uint8_t* shade_row;
@@ -611,6 +614,7 @@ static void kek_3d_common(const KEK_engine* engine, const KEK_3D_ProjectedVertex
             vertices[1].fog * vertices[1].inv_z,
             vertices[2].fog * vertices[2].inv_z);
     }
+    c->fog_dissolve = c->fog_active && engine->light.fog_mode == KEK_FOG_DISSOLVE;
     c->shade_uniform = kek_3d_shade_uniform(vertices, &c->shade_fixed);
     c->shade_row = engine->shading_palette + (size_t)256 * (size_t)(c->shade_fixed / KEK_3D_SHADE_ONE);
     c->shade_fraction = c->shade_fixed % KEK_3D_SHADE_ONE;
@@ -696,6 +700,36 @@ typedef struct KEK_3D_Flat_ {
     uint8_t color;
 } KEK_3D_Flat_;
 
+/* A flat row under KEK_FOG_DISSOLVE: as the colour fog's loop in
+   kek_3d_flat_span, but a fogged pixel is left as it was, depth and all.
+   Out of line, so the row that takes neither pays one more test only once
+   fog is on. */
+static void kek_3d_flat_dissolve_(KEK_engine* engine, const KEK_3D_Flat_* f, int y, int first, int last,
+                                  KEK_3D_Row_* r) {
+    uint16_t* db = engine->db + (size_t)y * engine->w;
+    uint8_t* fb = engine->fb + (size_t)y * engine->w;
+    const uint8_t* thresholds = kek_3d_fog_thresholds(y);
+    const uint8_t* rows[4] = {0};
+    int x;
+
+    if (f->c.shade_uniform) kek_3d_dither_rows(&f->c, y, rows);
+    for (x = first; x <= last;) {
+        int end = x + 31 < last ? x + 31 : last;
+        kek_3d_fog_span(&f->c, y, x, end, r);
+        for (; x <= end; ++x) {
+            uint16_t depth = (uint16_t)(r->z >> 15);
+            if (depth > db[x] && !kek_3d_fog_pixel(r->f, thresholds, x)) {
+                db[x] = depth;
+                fb[x] = f->c.shade_uniform ? rows[x & 3][f->color]
+                    : kek_3d_shade_row_stepped(engine, r->s, x, y)[f->color];
+            }
+            r->z += r->dz;
+            r->s += r->ds;
+            r->f += r->df;
+        }
+    }
+}
+
 static void kek_3d_flat_span(KEK_engine* engine, const void* context, int y, int first, int last) {
     const KEK_3D_Flat_* f = (const KEK_3D_Flat_*)context;
     KEK_3D_Row_ r;
@@ -705,6 +739,10 @@ static void kek_3d_flat_span(KEK_engine* engine, const void* context, int y, int
 
     kek_3d_row(&f->c, y, first, last, &r);
     if (f->c.fog_active) {
+        if (f->c.fog_dissolve) {
+            kek_3d_flat_dissolve_(engine, f, y, first, last, &r);
+            return;
+        }
         const uint8_t* thresholds = kek_3d_fog_thresholds(y);
         const uint8_t* rows[4] = {0};
         if (f->c.shade_uniform) kek_3d_dither_rows(&f->c, y, rows);
@@ -805,9 +843,20 @@ static void kek_3d_origin_near_(const KEK_engine* engine, KEK_3D_ProjectedVertex
     }
 }
 
+/* Under KEK_FOG_DISSOLVE, whether every pixel of the triangle is fogged
+   through: coverage at least 1 at every corner, and so everywhere between,
+   since a pixel's is a weighted mean of the corners' (fog over z over 1/z).
+   Such a triangle writes nothing, so it is not set up at all. */
+static int kek_3d_dissolved_(const KEK_engine* engine, const KEK_3D_ProjectedVertex v[3]) {
+    return engine->light.fog_mode == KEK_FOG_DISSOLVE && v[0].fog >= 1.f && v[1].fog >= 1.f && v[2].fog >= 1.f;
+}
+
 static KEK_3D_RASTER_ALIGN_ void kek_3d_triangle_bounded_(KEK_engine* engine, KEK_3D_ProjectedVertex vertices[3], uint8_t color_fill) {
     KEK_3D_Flat_ f;
 
+    if (kek_3d_dissolved_(engine, vertices)) {
+        return;
+    }
     kek_3d_origin_near_(engine, vertices);
     if (!kek_3d_setup(vertices, &f.c.setup)) {
         return;
@@ -1007,6 +1056,25 @@ static void kek_3d_textured_pixels_sampled(KEK_engine* engine, const KEK_3D_Text
         return;
     }
 
+    if (t->c.fog_dissolve) {
+        for (i = 0; i < count; ++i, ++x) {
+            uint16_t depth = (uint16_t)(st->z >> 15);
+            if (depth > db[x] && !kek_3d_fog_pixel(st->f, kek_3d_fog_thresholds(y), x)) {
+                uint8_t texel = kek_texture_sample(engine, t->texture, u, v);
+                const uint8_t* row = t->c.shade_uniform ? kek_3d_shade_row(engine, t->c.shade_fixed, x, y)
+                                                        : kek_3d_shade_row_stepped(engine, st->s, x, y);
+                db[x] = depth;
+                fb[x] = row[texel];
+            }
+            st->z += st->dz;
+            st->s += st->ds;
+            st->f += st->df;
+            u += du;
+            v += dv;
+        }
+        return;
+    }
+
     for (i = 0; i < count; ++i, ++x) {
         uint16_t depth = (uint16_t)(st->z >> 15);
         if (depth > db[x]) {
@@ -1139,6 +1207,46 @@ static uint32_t kek_3d_texels_fog(uint16_t* db, uint8_t* fb, int x, int end,
                         (fixed % KEK_3D_SHADE_ONE > shade_bayer[x & 3]);
                     fb[x] = shading[((size_t)level << 8) + texel];
                 }
+            }
+        }
+        z += dz;
+        shade += ds;
+        fog += df;
+        tu += du;
+        tv += dv;
+    }
+    *s = shade;
+    *f = fog;
+    return z;
+}
+
+/* Fogged textured spans under KEK_FOG_DISSOLVE: the same pixels as
+   kek_3d_texels_fog, except that a fogged one is skipped, colour and depth,
+   for whatever is drawn behind it later (the sky) to fill. A loop of its own
+   rather than a flag in the one above, which colour fog keeps as it was:
+   these loops' layout has been measured to matter (BACKLOG.md, Tier 2). */
+static uint32_t kek_3d_texels_dissolve(uint16_t* db, uint8_t* fb, int x, int end,
+                                       const uint8_t* const rows[4], const uint8_t* shading,
+                                       const uint8_t shade_bayer[4], const uint8_t fog_bayer[4],
+                                       const uint8_t* pixels, uint32_t u_mask, uint32_t v_mask,
+                                       uint32_t z, uint32_t dz, int32_t* s, int32_t ds, int32_t* f, int32_t df,
+                                       uint32_t tu, uint32_t du, uint32_t tv, uint32_t dv) {
+    const int32_t shade_most = (int32_t)KEK_3D_SHADE_MAX << KEK_3D_SHADE_FRACTION_BITS;
+    int32_t shade = *s, fog = *f;
+
+    for (; x < end; ++x) {
+        uint16_t depth = (uint16_t)(z >> 15);
+        if (depth > db[x] && !kek_3d_fog_pixel(fog, fog_bayer, x)) {
+            uint8_t texel = pixels[((tv >> 16) & v_mask) | ((tu >> 16) & u_mask)];
+            db[x] = depth;
+            if (rows) {
+                fb[x] = rows[x & 3][texel];
+            } else {
+                uint32_t fixed = (uint32_t)(shade < 0 ? 0 : shade > shade_most ? shade_most : shade)
+                    >> KEK_3D_SHADE_FRACTION_BITS;
+                uint32_t level = fixed / KEK_3D_SHADE_ONE +
+                    (fixed % KEK_3D_SHADE_ONE > shade_bayer[x & 3]);
+                fb[x] = shading[((size_t)level << 8) + texel];
             }
         }
         z += dz;
@@ -1293,11 +1401,21 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
 
         end = x + count;
         if (t->c.fog_active) {
-            st.z = kek_3d_texels_fog(db, fb, x, end, t->c.shade_uniform ? rows : 0,
-                                      engine->shading_palette, KEK_3D_BAYER4[y & 3],
-                                      kek_3d_fog_thresholds(y), engine->light.fog_color, pixels,
-                                      t->u_mask, t->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
-                                      tu, du, tv, dv);
+            /* Dissolve tested only once fog is on: an unfogged span pays
+               nothing for it. */
+            if (t->c.fog_dissolve) {
+                st.z = kek_3d_texels_dissolve(db, fb, x, end, t->c.shade_uniform ? rows : 0,
+                                              engine->shading_palette, KEK_3D_BAYER4[y & 3],
+                                              kek_3d_fog_thresholds(y), pixels,
+                                              t->u_mask, t->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
+                                              tu, du, tv, dv);
+            } else {
+                st.z = kek_3d_texels_fog(db, fb, x, end, t->c.shade_uniform ? rows : 0,
+                                          engine->shading_palette, KEK_3D_BAYER4[y & 3],
+                                          kek_3d_fog_thresholds(y), engine->light.fog_color, pixels,
+                                          t->u_mask, t->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
+                                          tu, du, tv, dv);
+            }
             x = end;
         } else if (t->c.shade_uniform) {
             st.z = kek_3d_texels(db, fb, x, end, rows, pixels, t->u_mask, t->v_mask, st.z, st.dz, tu, du, tv, dv);
@@ -1477,7 +1595,12 @@ static void kek_3d_affine_span(KEK_engine* engine, const void* context, int y, i
     /* Single-pixel rows are common on small models. There is no UV step to
        derive and the general texel loop would only execute once. */
     if (first == last) {
-        if (a->c.fog_active) kek_3d_fog_span(&a->c, y, first, first, &st);
+        if (a->c.fog_active) {
+            kek_3d_fog_span(&a->c, y, first, first, &st);
+            if (a->c.fog_dissolve && kek_3d_fog_pixel(st.f, kek_3d_fog_thresholds(y), first)) {
+                return;
+            }
+        }
         uint16_t depth = (uint16_t)(st.z >> 15);
         if (depth > db[first]) {
             uint32_t tu = (uint32_t)u_next;
@@ -1509,11 +1632,19 @@ static void kek_3d_affine_span(KEK_engine* engine, const void* context, int y, i
         end = x + count;
         if (a->c.fog_active) {
             kek_3d_fog_span(&a->c, y, x, end - 1, &st);
-            st.z = kek_3d_texels_fog(db, fb, x, end, a->c.shade_uniform ? rows : 0,
-                                      engine->shading_palette, KEK_3D_BAYER4[y & 3],
-                                      kek_3d_fog_thresholds(y), engine->light.fog_color, pixels,
-                                      a->u_mask, a->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
-                                      tu_first, du, tv_first, dv);
+            if (a->c.fog_dissolve) {
+                st.z = kek_3d_texels_dissolve(db, fb, x, end, a->c.shade_uniform ? rows : 0,
+                                              engine->shading_palette, KEK_3D_BAYER4[y & 3],
+                                              kek_3d_fog_thresholds(y), pixels,
+                                              a->u_mask, a->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
+                                              tu_first, du, tv_first, dv);
+            } else {
+                st.z = kek_3d_texels_fog(db, fb, x, end, a->c.shade_uniform ? rows : 0,
+                                          engine->shading_palette, KEK_3D_BAYER4[y & 3],
+                                          kek_3d_fog_thresholds(y), engine->light.fog_color, pixels,
+                                          a->u_mask, a->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
+                                          tu_first, du, tv_first, dv);
+            }
         } else if (a->c.shade_uniform) {
             st.z = kek_3d_texels(db, fb, x, end, rows, pixels, a->u_mask, a->v_mask, st.z, st.dz,
                                  tu_first, du, tv_first, dv);
@@ -1649,6 +1780,9 @@ static KEK_3D_RASTER_ALIGN_ void kek_3d_triangle_textured_bounded_(KEK_engine* e
     int log2_w = kek_3d_log2(texture->width);
     int log2_h = kek_3d_log2(texture->height);
 
+    if (kek_3d_dissolved_(engine, vertices)) {
+        return;
+    }
     kek_3d_origin_near_(engine, vertices);
     if (log2_w >= 0 && log2_h >= 0 && log2_w + log2_h <= 16 && kek_3d_affine_small_(vertices)
         && kek_3d_triangle_textured_affine_(engine, vertices, texture)) {
@@ -1728,6 +1862,9 @@ void kek_3d_blit_vertex(KEK_engine* engine, KEK_3D_ProjectedVertex vertex, uint8
 
     if (kek_3d_fog_pixel(kek_3d_fog_fixed(vertex.fog),
                          kek_3d_fog_thresholds(vertex.screen.y), vertex.screen.x)) {
+        if (engine->light.fog_mode == KEK_FOG_DISSOLVE) {
+            return;
+        }
         pixel = engine->light.fog_color;
     }
     kek_3d_blit_depth(engine, (uint16_t)vertex.screen.x, (uint16_t)vertex.screen.y, vertex.inv_z, pixel);
@@ -1795,6 +1932,10 @@ void kek_3d_set_fog(KEK_engine* engine, float start, float end) {
 
 void kek_3d_set_fog_color(KEK_engine* engine, uint8_t color) {
     engine->light.fog_color = color;
+}
+
+void kek_3d_set_fog_mode(KEK_engine* engine, KEK_FogMode mode) {
+    engine->light.fog_mode = (uint8_t)(mode == KEK_FOG_DISSOLVE ? KEK_FOG_DISSOLVE : KEK_FOG_COLOR);
 }
 
 /* cross(b - a, c - a), in view space: it points out of the face, the way the
@@ -1896,13 +2037,14 @@ static int kek_3d_model_outside_plane_(const KEK_Mat3* to_view, KEK_FVec3 center
 
 /* A cheap conservative reject before transforming every vertex. The expanded
    left/top planes account for float-to-int truncation of slightly negative
-   screen coordinates on the all-in-front path. */
+   screen coordinates on the all-in-front path. far is the camera's far
+   plane, or the fog's end when that is nearer and dissolves what is past it. */
 #ifndef KEK_3D_MODEL_FRUSTUM_CULL
 #define KEK_3D_MODEL_FRUSTUM_CULL 1
 #endif
 static int kek_3d_model_outside_frustum_(const KEK_3D_Lens_* lens, const KEK_camera* camera,
                                         const KEK_Mat3* to_view, KEK_FVec3 origin, KEK_engine* e,
-                                        float half) {
+                                        float half, float far) {
     KEK_FVec3 left = {lens->focal_length, 0.f, lens->aspect_ratio * (1.f + 2.f / (float)e->w)};
     KEK_FVec3 right = {-lens->focal_length, 0.f, lens->aspect_ratio};
     KEK_FVec3 top = {0.f, -lens->focal_length, 1.f + 2.f / (float)e->h};
@@ -1916,9 +2058,9 @@ static int kek_3d_model_outside_frustum_(const KEK_3D_Lens_* lens, const KEK_cam
     if (!kek_3d_finite_(center)) return 0;
     z_radius = half * (fabsf(to_view->m[6]) + fabsf(to_view->m[7]) + fabsf(to_view->m[8]));
     if (!(z_radius >= 0.f && z_radius <= FLT_MAX)) return 0;
-    z_tolerance = 1.e-5f * (fabsf(center.z) + z_radius + camera->far_plane + 1.f);
+    z_tolerance = 1.e-5f * (fabsf(center.z) + z_radius + far + 1.f);
     if (center.z + z_radius < camera->near_plane - z_tolerance
-        || center.z - z_radius > camera->far_plane + z_tolerance) return 1;
+        || center.z - z_radius > far + z_tolerance) return 1;
 
     return kek_3d_model_outside_plane_(to_view, center, left, half)
         || kek_3d_model_outside_plane_(to_view, center, right, half)
@@ -2098,7 +2240,11 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
 #if KEK_3D_MODEL_FRUSTUM_CULL
     if (mdl->verts_count >= 16
         && kek_3d_model_outside_frustum_(&lens, camera, &to_view, origin, e,
-                                         fverts_wide ? 32767.5f : 127.5f)) {
+                                         fverts_wide ? 32767.5f : 127.5f,
+                                         e->light.fog_mode == KEK_FOG_DISSOLVE
+                                             && e->light.fog_end > e->light.fog_start
+                                             && e->light.fog_end < camera->far_plane
+                                             ? e->light.fog_end : camera->far_plane)) {
         kek_arena_temp_release(&e->arena, mark);
         return;
     }

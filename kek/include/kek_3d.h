@@ -80,6 +80,15 @@ void kek_3d_set_light(KEK_engine* engine, KEK_FVec3 direction, float ambient);
 void kek_3d_set_light_brightness(KEK_engine* engine, float brightness);
 void kek_3d_set_fog(KEK_engine* engine, float start, float end);
 void kek_3d_set_fog_color(KEK_engine* engine, uint8_t color);
+/* KEK_FOG_COLOR (the default) or KEK_FOG_DISSOLVE (kek_light.h says what
+   each does); anything else is taken as KEK_FOG_COLOR. Read per triangle,
+   so a game may switch it between models; kek_level_draw and
+   kek_entity_draw_level switch it room by room themselves. Under DISSOLVE a
+   triangle wholly past the fog's end is dropped before setup, and a model
+   wholly past it before its vertices are transformed, as the far plane
+   drops them. The fogged pixels are skipped by span loops of their own, so
+   unfogged triangles and colour fog draw exactly as before. */
+void kek_3d_set_fog_mode(KEK_engine* engine, KEK_FogMode mode);
 /* Prepare a view after binding its render target, before drawing models.
    Returns 0 and invalidates the view for invalid camera parameters. Rebind a
    view after restoring a target, even if its camera is unchanged. */
@@ -148,11 +157,13 @@ typedef struct KEK_Sky {
    before the HUD, which 2D draws without depth and the sky would cover. It
    costs the sky that shows; a view the world fills costs a scan of the
    depth buffer, about what clearing it costs (3.3 ms on a Pentium 100). A
-   game that knows no sky can show (indoors, every room seen closed) may
-   skip the call. It neither writes depth nor is shaded or fogged: a fogged
-   world fades to the fog colour, not into the sky, so a game sets the fog
-   colour to its sky's horizon (kek_3d_set_fog_color) and the far walls
-   meet the sky there. Within a bound render target it draws into the
+   game that knows no sky can show (indoors, every room seen closed:
+   kek_level_sky_seen) may skip the call. It neither writes depth nor is
+   shaded or fogged. Under colour fog the world fades to the fog colour, not
+   into the sky, so a game that fogs into an open sky either sets the fog
+   colour to its sky's horizon (kek_3d_set_fog_color), and the far walls
+   meet the sky there, or fogs with KEK_FOG_DISSOLVE, which leaves the fogged
+   pixels empty for the sky to fill. Within a bound render target it draws into the
    target, from that view's camera, like everything else. Nothing without
    a valid view (kek_3d_begin_view). */
 void kek_3d_draw_sky(KEK_engine* e, const KEK_Sky* sky);

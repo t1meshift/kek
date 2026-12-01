@@ -965,6 +965,151 @@ static void test_entity_rooms_from_the_level(void) {
     TEST_ASSERT_TRUE(kek_test_frame_painted(&e) > 0);
 }
 
+/* ---- Fog and the sky ---- */
+
+/* The row with its last room open to the sky. */
+static void build_row_open_at_the_end(void) {
+    KEK_LevelDesc d = row_desc();
+    room_descs[2].sky = 1;
+    build_ok(d);
+    TEST_ASSERT_EQUAL_UINT8(0, level.rooms[0].sky);
+    TEST_ASSERT_EQUAL_UINT8(0, level.rooms[1].sky);
+    TEST_ASSERT_EQUAL_UINT8(1, level.rooms[2].sky);
+}
+
+#define FOG_INK 77
+
+static uint8_t fog_frame[KEK_TEST_WIDTH * KEK_TEST_HEIGHT];
+
+/* Down the row from the hall, the far room half way into the fog. */
+static void draw_row_fogged(void) {
+    KEK_camera c = camera_at((KEK_FVec3){0.f, 1.f, -3.f}, 0.f, 0.f);
+    kek_test_frame_clear(&e);
+    TEST_ASSERT_TRUE(kek_3d_begin_view(&e, &c));
+    kek_level_draw(&e, &level);
+}
+
+static void test_open_rooms_dissolve_and_closed_rooms_colour(void) {
+    int differ = 0, far_room = 0;
+
+    build_row_open_at_the_end();
+    kek_3d_set_fog(&e, 6.f, 18.f);
+    kek_3d_set_fog_color(&e, FOG_INK);
+
+    /* Every room closed: colour fog throughout. */
+    level.rooms[2].sky = 0;
+    draw_row_fogged();
+    memcpy(fog_frame, e.fb, sizeof(fog_frame));
+    TEST_ASSERT_GREATER_THAN_INT(0, kek_test_frame_count(&e, FOG_INK));
+
+    /* The far room open: where it was the fog colour it is empty now, depth
+       and all; everything else is as it was, the hall and corridor still
+       fading into the fog colour. */
+    level.rooms[2].sky = 1;
+    draw_row_fogged();
+    for (int i = 0; i < (int)(KEK_TEST_WIDTH * KEK_TEST_HEIGHT); ++i) {
+        if (fog_frame[i] != e.fb[i]) {
+            TEST_ASSERT_EQUAL_UINT8(FOG_INK, fog_frame[i]);
+            TEST_ASSERT_EQUAL_UINT8(0, e.fb[i]);
+            TEST_ASSERT_EQUAL_UINT16(0, e.db[i]);
+            ++differ;
+        }
+        far_room += e.fb[i] == ROOM_COLOR(2);
+    }
+    TEST_ASSERT_GREATER_THAN_INT(0, differ);
+    TEST_ASSERT_GREATER_THAN_INT(0, far_room);
+    TEST_ASSERT_GREATER_THAN_INT(0, kek_test_frame_count(&e, FOG_INK));
+    /* The caller's mode comes back, whichever it was. */
+    TEST_ASSERT_EQUAL_UINT8(KEK_FOG_COLOR, e.light.fog_mode);
+    kek_3d_set_fog_mode(&e, KEK_FOG_DISSOLVE);
+    draw_row_fogged();
+    TEST_ASSERT_EQUAL_UINT8(KEK_FOG_DISSOLVE, e.light.fog_mode);
+    kek_test_frame_assert_guards();
+}
+
+static void test_fog_room_sets_the_mode_by_the_flag(void) {
+    build_row_open_at_the_end();
+    TEST_ASSERT_TRUE(kek_level_fog_room(&e, &level, 2));
+    TEST_ASSERT_EQUAL_UINT8(KEK_FOG_DISSOLVE, e.light.fog_mode);
+    TEST_ASSERT_TRUE(kek_level_fog_room(&e, &level, 0));
+    TEST_ASSERT_EQUAL_UINT8(KEK_FOG_COLOR, e.light.fog_mode);
+    kek_3d_set_fog_mode(&e, KEK_FOG_DISSOLVE);
+    TEST_ASSERT_FALSE(kek_level_fog_room(&e, &level, KEK_LEVEL_ROOM_NONE));
+    TEST_ASSERT_FALSE(kek_level_fog_room(&e, &level, 3));
+    TEST_ASSERT_FALSE(kek_level_fog_room(&e, 0, 0));
+    TEST_ASSERT_EQUAL_UINT8(KEK_FOG_DISSOLVE, e.light.fog_mode);
+}
+
+/* What one entity paints from the hall looking down the row, through the
+   level's entity pass, with the caller's fog mode as given. */
+static int entity_paints_in_level(const KEK_Entity* ent, KEK_FogMode caller) {
+    KEK_camera c = camera_at((KEK_FVec3){0.f, 1.f, -3.f}, 0.f, 0.f);
+    kek_test_frame_clear(&e);
+    TEST_ASSERT_TRUE(kek_3d_begin_view(&e, &c));
+    TEST_ASSERT_EQUAL_UINT16(3, kek_level_see(&e, &level));
+    kek_3d_set_fog_mode(&e, caller);
+    kek_entity_draw_level(&e, ent, 1, &level);
+    TEST_ASSERT_EQUAL_UINT8(caller, e.light.fog_mode);
+    return kek_test_frame_painted(&e);
+}
+
+/* An entity takes its room's fog: half fogged, a cube in the open room
+   loses about half its pixels, one in a closed room keeps them all, in the
+   fog colour; one in no room takes the caller's. */
+static void test_entities_take_their_rooms_fog(void) {
+    KEK_Entity ent;
+    int colour, open, none_colour, none_dissolve;
+
+    build_row_open_at_the_end();
+    kek_3d_set_fog(&e, 6.f, 18.f);
+    kek_3d_set_fog_color(&e, FOG_INK);
+    kek_entity_init(&ent, kek_default_cube_model_handle(&e),
+                    (KEK_Transform3D){{0.f, 1.f, 12.f}, {0.f, 0.f, 0.f}, {2.f, 2.f, 2.f}});
+    ent.room = kek_level_locate(&level, ent.transform.position, KEK_LEVEL_ROOM_NONE);
+    TEST_ASSERT_EQUAL_UINT16(2, ent.room);
+
+    open = entity_paints_in_level(&ent, KEK_FOG_COLOR);
+    level.rooms[2].sky = 0;
+    colour = entity_paints_in_level(&ent, KEK_FOG_DISSOLVE);
+    TEST_ASSERT_GREATER_THAN_INT(0, open);
+    TEST_ASSERT_TRUE(open < colour * 3 / 4);
+    TEST_ASSERT_TRUE(open > colour / 4);
+
+    ent.room = KEK_ENTITY_NO_ROOM;
+    none_colour = entity_paints_in_level(&ent, KEK_FOG_COLOR);
+    none_dissolve = entity_paints_in_level(&ent, KEK_FOG_DISSOLVE);
+    TEST_ASSERT_EQUAL_INT(colour, none_colour);
+    TEST_ASSERT_EQUAL_INT(open, none_dissolve);
+}
+
+static int sky_seen_from(KEK_camera c) {
+    (void)see_from(c);
+    return kek_level_sky_seen(&level);
+}
+
+static void test_sky_seen_through_portals(void) {
+    build_row_open_at_the_end();
+    /* Down the row from the hall: the open room shows through two doors. */
+    TEST_ASSERT_TRUE(sky_seen_from(camera_at((KEK_FVec3){0.f, 1.f, -3.f}, 0.f, 0.f)));
+    /* The hall's back wall: only the hall. */
+    TEST_ASSERT_FALSE(sky_seen_from(camera_at((KEK_FVec3){0.f, 1.f, 2.f}, PI_F, 0.f)));
+    /* In the corridor, looking on and looking back. */
+    TEST_ASSERT_TRUE(sky_seen_from(camera_at((KEK_FVec3){0.f, 1.f, 6.f}, 0.f, 0.f)));
+    TEST_ASSERT_FALSE(sky_seen_from(camera_at((KEK_FVec3){0.f, 1.f, 8.f}, PI_F, 0.f)));
+    /* In the open room itself, facing its wall. */
+    TEST_ASSERT_TRUE(sky_seen_from(camera_at((KEK_FVec3){0.f, 1.f, 14.f}, 0.f, 0.f)));
+    /* A shut door: the open room is not seen, so neither is the sky. */
+    level.portals[1].closed = 1;
+    TEST_ASSERT_FALSE(sky_seen_from(camera_at((KEK_FVec3){0.f, 1.f, -3.f}, 0.f, 0.f)));
+    level.portals[1].closed = 0;
+    /* Lost in a wall, every room is seen, the open one too. */
+    TEST_ASSERT_TRUE(sky_seen_from(camera_at((KEK_FVec3){2.f, 1.f, 4.2f}, PI_F, 0.f)));
+    /* No room open, no sky. */
+    level.rooms[2].sky = 0;
+    TEST_ASSERT_FALSE(sky_seen_from(camera_at((KEK_FVec3){0.f, 1.f, -3.f}, 0.f, 0.f)));
+    TEST_ASSERT_FALSE(kek_level_sky_seen(0));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_build_row);
@@ -1005,5 +1150,9 @@ int main(void) {
     RUN_TEST(test_entity_starts_in_no_room);
     RUN_TEST(test_entity_pass_skips_rooms_not_seen);
     RUN_TEST(test_entity_rooms_from_the_level);
+    RUN_TEST(test_open_rooms_dissolve_and_closed_rooms_colour);
+    RUN_TEST(test_fog_room_sets_the_mode_by_the_flag);
+    RUN_TEST(test_entities_take_their_rooms_fog);
+    RUN_TEST(test_sky_seen_through_portals);
     return UNITY_END();
 }

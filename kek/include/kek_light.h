@@ -16,6 +16,22 @@ extern "C" {
    Its own header because KEK_engine holds it and kek.h cannot include
    kek_3d.h, which includes kek.h. Set it through kek_3d_set_light and
    kek_3d_set_fog rather than by hand: they keep the invariants below. */
+
+/* What fog does to the share of a far pixel it takes (kek_3d_set_fog_mode).
+   COLOR paints it fog_color: distance fades into one colour, which suits a
+   cave or a room and is the default. DISSOLVE leaves it alone, neither
+   colour nor depth written, so whatever is behind shows through: in the
+   open, the sky (kek_3d_draw_sky), which fills what the world left empty.
+   Near, a thing is whole; further, more of what is behind shows through it
+   in the same 4x4 dither; past fog_end it is gone, and costs nothing. Only
+   where nothing but sky can be behind: indoors the holes show the next wall
+   back, or, behind the last one, the sky through a wall. A level picks the
+   mode room by room (kek_level.h). */
+typedef enum KEK_FogMode {
+    KEK_FOG_COLOR = 0,
+    KEK_FOG_DISSOLVE = 1
+} KEK_FogMode;
+
 typedef struct KEK_light {
     /* Where the light travels, in world space. Unit length, or zero for no
        direct light at all. */
@@ -33,6 +49,7 @@ typedef struct KEK_light {
     float fog_start;
     float fog_end;
     uint8_t fog_color; /* index in the current palette */
+    uint8_t fog_mode;  /* KEK_FogMode; KEK_FOG_COLOR at init */
 } KEK_light;
 
 #ifdef __cplusplus

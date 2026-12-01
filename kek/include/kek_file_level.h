@@ -32,6 +32,8 @@ extern "C" {
      so a smaller record is a broken file, not an old one; a later loader
      reading a version 1 file is the one that has to supply defaults for the
      fields it appended.
+   - A reserved byte, written as 0 and never read, can become a field whose
+     0 means what older files meant: a room's flags (open to the sky).
    The version changes only for a change older readers would get wrong.
 
    There is no Python writer: kek_file_level_write below is the format's
@@ -122,17 +124,28 @@ KEK_STATIC_ASSERT_DECL(klf_group_count, offsetof(KEK_FileLevel_Group, brushes_co
 KEK_STATIC_ASSERT_DECL(klf_group_texture, offsetof(KEK_FileLevel_Group, texture) == 6);
 KEK_STATIC_ASSERT_DECL(klf_group_repeat, offsetof(KEK_FileLevel_Group, repeat) == 8);
 
-/* "ROOM". */
+/* "ROOM". flags took the first of three bytes that version 1 wrote as 0
+   and never read, rather than a section or a longer record: every file
+   written before it says 0 there, which is a closed room, as those levels
+   were; a loader from before it skips the byte and draws every room
+   closed, which is what it did. A section of a byte a room would have had
+   to be checked against ROOM's count, for one bit. */
+#define KEK_FILE_LEVEL_ROOM_SKY 1u   /* open to the sky (KEK_LevelRoom.sky) */
+
 typedef struct KEK_FileLevel_Room {
     KEK_FileLevel_Box volume[KEK_LEVEL_ROOM_BOXES];
     KEK_FileLevel_Group groups[KEK_LEVEL_ROOM_MODELS];
     uint8_t volume_count;    /* 1 to KEK_LEVEL_ROOM_BOXES */
-    uint8_t reserved[3];
+    /* KEK_FILE_LEVEL_ROOM_* bits; the others are written as 0 and not
+       read, left for later flags the same way. */
+    uint8_t flags;
+    uint8_t reserved[2];
 } KEK_FileLevel_Room;
 
 KEK_STATIC_ASSERT_DECL(klf_room_size, sizeof(KEK_FileLevel_Room) == 148);
 KEK_STATIC_ASSERT_DECL(klf_room_groups, offsetof(KEK_FileLevel_Room, groups) == 96);
 KEK_STATIC_ASSERT_DECL(klf_room_volume_count, offsetof(KEK_FileLevel_Room, volume_count) == 144);
+KEK_STATIC_ASSERT_DECL(klf_room_flags, offsetof(KEK_FileLevel_Room, flags) == 145);
 
 /* "BRSH": KEK_Brush. */
 typedef struct KEK_FileLevel_Brush {
@@ -264,6 +277,7 @@ typedef struct KEK_FileLevelRoom {
     KEK_FileLevelGroup models[KEK_LEVEL_ROOM_MODELS];
     KEK_AABB volume[KEK_LEVEL_ROOM_BOXES];
     uint8_t volume_count;
+    uint8_t sky;             /* 1: open to the sky, as KEK_LevelRoomDesc.sky */
 } KEK_FileLevelRoom;
 
 typedef struct KEK_FileLevelInstance {

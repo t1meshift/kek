@@ -96,6 +96,9 @@ typedef struct KEK_LevelRoomDesc {
        from (kek_level_track). */
     KEK_AABB volume[KEK_LEVEL_ROOM_BOXES];
     uint8_t volume_count;        /* 1 to KEK_LEVEL_ROOM_BOXES */
+    /* 1: open to the sky, a room without a ceiling (the section on fog and
+       sky below); 0, closed, is what a level without it has. */
+    uint8_t sky;
 } KEK_LevelRoomDesc;
 
 typedef struct KEK_LevelPortalDesc {
@@ -247,6 +250,9 @@ typedef struct KEK_LevelRoom {
     /* The baked light for the models in it, when lit is 1. */
     KEK_LevelRoomLight light;
     uint8_t lit;
+    /* Open to the sky (KEK_LevelRoomDesc.sky), 0 or 1. A game may change it
+       at run time, a roof torn off. */
+    uint8_t sky;
 } KEK_LevelRoom;
 
 typedef struct KEK_LevelPortal {
@@ -415,9 +421,50 @@ uint16_t kek_level_track(const KEK_Level* level, uint16_t room, KEK_FVec3 from, 
    jump. */
 uint16_t kek_level_see(KEK_engine* e, KEK_Level* level);
 
+/* ---- Fog and the sky ----
+
+   A room is open to the sky (KEK_LevelRoom.sky) when it has no ceiling, so
+   that the sky (kek_3d_draw_sky) is what lies behind its far walls. Two
+   things follow from the flag.
+
+   Fog. An open room's models are drawn with KEK_FOG_DISSOLVE, so that
+   distance there dissolves into the sky; a closed room's with
+   KEK_FOG_COLOR, so that it fades to the fog colour, which a game sets to
+   something that suits its interiors. Dissolving a closed room would show
+   the sky through its walls, since the sky fills every pixel left empty and
+   behind a room's last wall nothing is drawn. The fog's start, end and
+   colour stay the game's (kek_3d_set_fog); the level picks only the mode.
+
+   The mode follows the room a thing is in, not the room the camera is in.
+   A closed room seen through a portal from an open one is colour-fogged:
+   from a courtyard, a hall far down a corridor fades into the fog colour,
+   a dark doorway, rather than showing the sky through its far wall. An
+   open room seen from a closed one dissolves, and the sky fills it. Neither
+   is exact where rooms overlap on screen: a room seen through a portal is
+   drawn whole, not cut to the portal, so where an open room's wall beside a
+   doorway dissolves, the room beyond the doorway can show through the
+   holes instead of the sky, in its own fog. The share of holes is the fog's
+   at that depth, and it is only near a doorway seen from far.
+
+   The sky's scan. kek_level_sky_seen says whether a room seen this frame is
+   open; when none is, no pixel can be left for the sky (as long as the
+   level is closed where it should be), and a game skips kek_3d_draw_sky
+   and its scan of the depth buffer, 3.3 ms on a Pentium 100. */
+
+/* Sets the engine's fog mode for something in the room: KEK_FOG_DISSOLVE
+   for an open room, KEK_FOG_COLOR for a closed one. Returns 0, changing
+   nothing, for a room out of range (KEK_LEVEL_ROOM_NONE). */
+int kek_level_fog_room(KEK_engine* e, const KEK_Level* level, uint16_t room);
+
+/* Whether a room the last kek_level_see (or kek_level_draw) saw is open to
+   the sky: 1 when the sky may show this frame. 0 for a null level or none
+   seen. A camera outside every volume sees every room, and so the sky if
+   any room is open. */
+int kek_level_sky_seen(const KEK_Level* level);
+
 /* kek_level_see, then every model of every room seen, in room order, under
-   KEK_TEXTURE_WARP_REPEAT, putting the warp mode back after. Needs a view
-   begun. */
+   KEK_TEXTURE_WARP_REPEAT and in its room's fog mode (kek_level_fog_room),
+   putting the warp mode and the fog mode back after. Needs a view begun. */
 void kek_level_draw(KEK_engine* e, KEK_Level* level);
 
 #ifdef __cplusplus

@@ -4,7 +4,8 @@
 #include "kek_profile.h"
 
 static const char* const KEK_PROFILE_STAGE_NAMES_[KEK_PROFILE_STAGES] = {
-    "update", "render", "level walk", "level draw", "entities", "sky", "transform", "raster", "hud", "present"
+    "update", "render", "level walk", "level draw", "entities", "sky", "transform", "triangles", "raster", "spans", "hud",
+    "present"
 };
 
 static const char* const KEK_PROFILE_LOOP_NAMES_[KEK_PROFILE_LOOPS] = {
@@ -86,7 +87,8 @@ int kek_profile_fine(const KEK_engine* e) {
 
 void kek_profile_begin(KEK_engine* e, KEK_ProfileStage stage) {
     if (!e || !e->profile.clock || (unsigned)stage >= KEK_PROFILE_STAGES
-        || (stage == KEK_PROFILE_RASTER && !e->profile.fine)) {
+        || ((stage == KEK_PROFILE_TRIANGLES || stage == KEK_PROFILE_RASTER || stage == KEK_PROFILE_SPANS)
+            && !e->profile.fine)) {
         return;
     }
     if (e->profile.depth[stage]++ == 0) {

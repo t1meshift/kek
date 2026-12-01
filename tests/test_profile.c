@@ -178,8 +178,12 @@ void test_stages_are_timed_by_the_clock_and_nest(void) {
     kek_profile_end(&e, KEK_PROFILE_HUD);
     kek_profile_end(&e, KEK_PROFILE_HUD);
     /* Off until kek_profile_set_fine: no reads. */
+    kek_profile_begin(&e, KEK_PROFILE_TRIANGLES);
     kek_profile_begin(&e, KEK_PROFILE_RASTER);
+    kek_profile_begin(&e, KEK_PROFILE_SPANS);
+    kek_profile_end(&e, KEK_PROFILE_SPANS);
     kek_profile_end(&e, KEK_PROFILE_RASTER);
+    kek_profile_end(&e, KEK_PROFILE_TRIANGLES);
     kek_profile_next_frame(&e);
 
     /* Reads 1..5 this frame: HUD at 1 and 4, PRESENT at 2 and 3, the next
@@ -190,11 +194,18 @@ void test_stages_are_timed_by_the_clock_and_nest(void) {
     TEST_ASSERT_EQUAL_FLOAT(5.f, frame->frame_ms);
     TEST_ASSERT_EQUAL_UINT32(5, frame->counters.clock_reads);
 
+    /* Reads 1..6 here, the next frame at 7. */
     kek_profile_set_fine(&e, 1);
+    kek_profile_begin(&e, KEK_PROFILE_TRIANGLES);
     kek_profile_begin(&e, KEK_PROFILE_RASTER);
+    kek_profile_begin(&e, KEK_PROFILE_SPANS);
+    kek_profile_end(&e, KEK_PROFILE_SPANS);
     kek_profile_end(&e, KEK_PROFILE_RASTER);
+    kek_profile_end(&e, KEK_PROFILE_TRIANGLES);
     kek_profile_next_frame(&e);
-    TEST_ASSERT_EQUAL_FLOAT(1.f, frame->ms[KEK_PROFILE_RASTER]);
+    TEST_ASSERT_EQUAL_FLOAT(5.f, frame->ms[KEK_PROFILE_TRIANGLES]);
+    TEST_ASSERT_EQUAL_FLOAT(3.f, frame->ms[KEK_PROFILE_RASTER]);
+    TEST_ASSERT_EQUAL_FLOAT(1.f, frame->ms[KEK_PROFILE_SPANS]);
 }
 
 void test_a_stage_open_across_frames_is_split_between_them(void) {

@@ -27,9 +27,11 @@ from the outer begin to the outer end.
 Each begin and end reads the clock once. What a read costs is the platform's:
 rdtsc is a few dozen cycles; DJGPP's uclock() latches and reads the timer
 chip through I/O ports, microseconds on an ISA bus. The engine's own stages
-read it a few dozen times a frame (two reads a model for TRANSFORM); RASTER,
-two reads a triangle, is off until kek_profile_set_fine turns it on, since
-thousands of uclock() reads would be most of what they measure.
+read it a few dozen times a frame (two reads a model for TRANSFORM); the fine
+stages, two reads a triangle and two a row, are off until
+kek_profile_set_fine turns them on, since thousands of uclock() reads would
+be most of what they measure. Under rdtsc they add about a millisecond to a
+Pentium 100's frame of five thousand rows.
 counters.clock_reads says how many a frame took.
 */
 
@@ -52,7 +54,13 @@ typedef enum KEK_ProfileStage {
     KEK_PROFILE_ENTITIES,   /* kek_entity_draw*. Engine */
     KEK_PROFILE_SKY,        /* kek_3d_draw_sky. Engine */
     KEK_PROFILE_TRANSFORM,  /* a model's vertices into view and onto the screen. Engine */
-    KEK_PROFILE_RASTER,     /* triangles' rows and pixels, under kek_profile_set_fine. Engine */
+    /* The three fine stages, timed only under kek_profile_set_fine, nest:
+       TRIANGLES less RASTER is setting triangles up, RASTER less SPANS is
+       walking their edges, SPANS is the pixel loops and what each row works
+       out before them. */
+    KEK_PROFILE_TRIANGLES,  /* a model's triangles from the rasteriser's entry to its return. Engine */
+    KEK_PROFILE_RASTER,     /* triangles' rows and pixels. Engine */
+    KEK_PROFILE_SPANS,      /* each row's span call. Engine */
     KEK_PROFILE_HUD,        /* the 2D on top. The game marks it */
     KEK_PROFILE_PRESENT,    /* the frame to the screen. The platform marks it */
     KEK_PROFILE_STAGES
@@ -145,7 +153,7 @@ int kek_profile_enabled(void);
 /* clock is read at every begin and end; ticks_per_second converts its ticks
    to milliseconds. A null clock, or a rate not above 0, turns timing off. */
 void kek_profile_set_clock(KEK_engine* engine, KEK_ProfileClock clock, void* context, float ticks_per_second);
-/* RASTER timed around every triangle's rows: off by default, see above. */
+/* The fine stages, TRIANGLES, RASTER and SPANS: off by default, see above. */
 void kek_profile_set_fine(KEK_engine* engine, int on);
 int kek_profile_fine(const KEK_engine* engine);
 

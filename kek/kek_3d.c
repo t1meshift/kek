@@ -485,7 +485,9 @@ static void kek_3d_walk(KEK_engine* engine, const KEK_3D_Setup_* s, KEK_3D_SpanF
 
             if (first <= last) {
                 KEK_PROFILE_COUNT_(engine, rows, 1);
+                KEK_PROFILE_BEGIN_(engine, KEK_PROFILE_SPANS);
                 span(engine, context, y, first, last);
+                KEK_PROFILE_END_(engine, KEK_PROFILE_SPANS);
             }
             kek_3d_edge_step(&long_edge);
             kek_3d_edge_step(&short_edge);
@@ -2143,11 +2145,13 @@ static void kek_3d_draw_triangle_(KEK_engine* e, KEK_3D_ProjectedVertex pv[3], c
                                   uint8_t color) {
     KEK_IVec2 sv[3] = {pv[0].screen, pv[1].screen, pv[2].screen};
     if (!kek_3d_screen_visible_(e, sv)) return;
+    KEK_PROFILE_BEGIN_(e, KEK_PROFILE_TRIANGLES);
     if (texture) {
         kek_3d_triangle_textured_bounded_(e, pv, texture);
     } else {
         kek_3d_triangle_bounded_(e, pv, color);
     }
+    KEK_PROFILE_END_(e, KEK_PROFILE_TRIANGLES);
 }
 
 /* Rare path: a triangle clipped by five planes has at most eight corners.
@@ -2462,11 +2466,13 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
                 pv[k].shade    = shade[k];
                 pv[k].fog      = p->fog;
             }
+            KEK_PROFILE_BEGIN_(e, KEK_PROFILE_TRIANGLES);
             if (face_texture) {
                 kek_3d_triangle_textured_bounded_(e, pv, face_texture);
             } else {
                 kek_3d_triangle_bounded_(e, pv, color);
             }
+            KEK_PROFILE_END_(e, KEK_PROFILE_TRIANGLES);
             continue;
         }
 

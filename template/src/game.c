@@ -12,7 +12,7 @@ starting from nothing.
 Controls: W/A/S/D walk, Shift runs, Space jumps, arrows look, F strikes, Tab
 shows which rooms the portals let through (and, pressed again, draws them
 all). F1-F4 switch parts of the frame off; F5 shows where the frame goes, in
-a kek built with KEK_PROFILE, and F6 adds the time spent in triangles' rows.
+a kek built with KEK_PROFILE, and F6 splits the triangles' time into setup, edges and spans.
 */
 #include <math.h>
 #include <stdio.h>
@@ -254,8 +254,8 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
               | (kek_key_pressed(e, KEK_SCANCODE_F3) ? GAME_OFF_SKY : 0u)
               | (kek_key_pressed(e, KEK_SCANCODE_F4) ? GAME_OFF_THINGS : 0u);
 
-    /* F5 the profiler's overlay; F6 times every triangle's rows (RASTER),
-       which costs two clock reads a triangle. kek_update has just closed
+    /* F5 the profiler's overlay; F6 times every triangle, its rows and its
+       spans, two clock reads each. kek_update has just closed
        the frame before this one, so kek_profile_frame is a whole frame. */
     if (kek_key_pressed(e, KEK_SCANCODE_F5)) {
         s->profile_shown = !s->profile_shown;
@@ -357,9 +357,15 @@ static void game_profile_overlay_(const GAME_MainScene* s, KEK_engine* e) {
         (void)snprintf(lines[count++], GAME_PROFILE_LINE, "walk %.1f draw %.1f ents %.1f sky %.1f hud %.1f",
                        f->ms[KEK_PROFILE_LEVEL_WALK] / n, f->ms[KEK_PROFILE_LEVEL_DRAW] / n,
                        f->ms[KEK_PROFILE_ENTITIES] / n, f->ms[KEK_PROFILE_SKY] / n, f->ms[KEK_PROFILE_HUD] / n);
-        (void)snprintf(lines[count++], GAME_PROFILE_LINE, "rest %.1f transform %.1f raster %.1f (F6 %s)",
-                       rest / n, f->ms[KEK_PROFILE_TRANSFORM] / n, f->ms[KEK_PROFILE_RASTER] / n,
+        /* The fine stages nest (kek_profile.h): the parts are differences. */
+        (void)snprintf(lines[count++], GAME_PROFILE_LINE, "rest %.1f xform %.1f faces %.1f (F6 %s)",
+                       rest / n, f->ms[KEK_PROFILE_TRANSFORM] / n,
+                       (f->ms[KEK_PROFILE_LEVEL_DRAW] + f->ms[KEK_PROFILE_ENTITIES] - f->ms[KEK_PROFILE_TRANSFORM]
+                        - f->ms[KEK_PROFILE_TRIANGLES]) / n,
                        kek_profile_fine(e) ? "on" : "off");
+        (void)snprintf(lines[count++], GAME_PROFILE_LINE, "tris: setup %.1f edges %.1f spans %.1f",
+                       (f->ms[KEK_PROFILE_TRIANGLES] - f->ms[KEK_PROFILE_RASTER]) / n,
+                       (f->ms[KEK_PROFILE_RASTER] - f->ms[KEK_PROFILE_SPANS]) / n, f->ms[KEK_PROFILE_SPANS] / n);
         (void)snprintf(lines[count++], GAME_PROFILE_LINE, "models %.0f culled %.0f verts %.0f faces %.0f",
                        c->models / n, c->models_culled / n, c->vertices / n, c->faces / n);
         (void)snprintf(lines[count++], GAME_PROFILE_LINE, "faces: depth %.0f off %.0f back %.0f clip %.0f",
@@ -384,7 +390,7 @@ static void game_profile_overlay_(const GAME_MainScene* s, KEK_engine* e) {
     kek_2d_rect(e, (KEK_IVec2){0, top - 2}, (KEK_IVec2){e->w, top + count * step}, 0);
     y = top;
     for (int i = 0; i < count; ++i, y += step) {
-        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, y}, lines[i], i < 3 ? 14 : 15);
+        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, y}, lines[i], i < 4 ? 14 : 15);
     }
 }
 

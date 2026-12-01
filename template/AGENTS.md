@@ -47,8 +47,9 @@ present; the level's walk and draw, entities, sky, the HUD, and "rest", the
 render the engine's stages do not cover, which is the props), then what the
 engine counted: models, vertices, faces and where they went, triangles by
 path, rows, and each pixel loop's spans, pixels looked at and pixels written,
-the difference being what depth threw away. F6 adds the time spent in
-triangles' rows (`raster`), at two clock reads a triangle. Without the
+the difference being what depth threw away. F6 splits the draws further:
+the models' face loop, and the triangles' setup, edge walking and spans, at
+two clock reads a triangle and two a row. Without the
 profiler F5 says so. `game_headless --profile -` prints the same over a run.
 The engine times its own stages; a game that adds stages of its own brackets
 them with `kek_profile_begin`/`_end` (`kek_profile.h`), as `game.c` does the

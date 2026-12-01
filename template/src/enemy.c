@@ -247,14 +247,20 @@ int game_enemies_strike(GAME_Enemies* g, KEK_engine* e, KEK_FVec3 eye, KEK_FVec3
 
 void game_enemies_draw(const GAME_Enemies* g, KEK_engine* e, const KEK_Level* level) {
     KEK_model* puff = kek_model_get(e, g->puff);
+    uint8_t fog_mode = e->light.fog_mode;
 
-    /* The grunts the level saw, each in its room's baked light. */
+    /* The grunts the level saw, each in its room's baked light and fog. */
     kek_entity_draw_level(e, g->entities, GAME_ENEMIES_MAX, level);
     for (int i = 0; puff && i < GAME_PUFFS_MAX; ++i) {
         const GAME_Puff* p = &g->puffs[i];
         float s = GAME_PUFF_SIZE * (1.f - p->age / GAME_PUFF_LIFE);
         if (p->age < GAME_PUFF_LIFE) {
+            /* Dust keeps no room of its own: found where it is, for its
+               fog, so that a puff across the open room dissolves into the
+               sky as the grunt that kicked it up does. */
+            (void)kek_level_fog_room(e, level, kek_level_locate(level, p->at, KEK_LEVEL_ROOM_NONE));
             kek_3d_draw_model(e, puff, (KEK_Transform3D){p->at, {0.f, p->age * 4.f, 0.f}, {s, s * 0.6f, s}});
         }
     }
+    kek_3d_set_fog_mode(e, (KEK_FogMode)fog_mode);
 }

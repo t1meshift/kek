@@ -14,7 +14,8 @@ Every room is lists of brushes, each list one model: walls, drawn with a
 texture mapped in world space, and plain brushes (floors, ceilings, stairs,
 platforms) drawn in their own palette colour. Then its volume, the boxes of
 air it is made of, which say what room the camera and everything else is in.
-Rooms meet at portals, the doorways, which is all the engine looks through
+Last, whether it is open to the sky: a room without a ceiling, whose fog
+dissolves into the sky rather than fading to the fog colour. Rooms meet at portals, the doorways, which is all the engine looks through
 when it decides what to draw. To change the level, change the boxes;
 collision follows by itself.
 
@@ -124,8 +125,9 @@ static const KEK_Brush ROOM_DOORWAY[] = {
 };
 
 /* Rooms in the order of GAME_ROOM_*: walls, plain brushes, the doorway's
-   floor, then the volume. A group is brushes, a count, a texture from
-   GAME_TEXTURES or NO_TEXTURE, and the texture's repeat. */
+   floor, then the volume and its count, then 1 for open to the sky or 0
+   for a roof. A group is brushes, a count, a texture from GAME_TEXTURES or
+   NO_TEXTURE, and the texture's repeat. */
 static const KEK_FileLevelRoom GAME_ROOMS[] = {
     {{{HALL_WALLS, COUNT(HALL_WALLS), TEXTURE_WALL, GAME_WALL_REPEAT},
       {HALL_PLAIN, COUNT(HALL_PLAIN), NO_TEXTURE, 0.f},
@@ -141,7 +143,10 @@ static const KEK_FileLevelRoom GAME_ROOMS[] = {
       {ROOM_PLAIN, COUNT(ROOM_PLAIN), NO_TEXTURE, 0.f},
       {ROOM_DOORWAY, COUNT(ROOM_DOORWAY), NO_TEXTURE, 0.f}},
      /* The room, and the doorway south out of it. */
-     {BOX(-8.f, 1.f, 14.f, 8.f, 7.f, 26.f), BOX(-1.f, 1.f, 13.5f, 1.f, 3.5f, 14.f)}, 2, 0},
+     {BOX(-8.f, 1.f, 14.f, 8.f, 7.f, 26.f), BOX(-1.f, 1.f, 13.5f, 1.f, 3.5f, 14.f)}, 2,
+     /* Open to the sky: no ceiling, so its fog dissolves into the sky and
+        the sky is drawn whenever it is seen. */
+     1},
 };
 
 /* At the corridor's two ends, where its volume meets the doorways', each the

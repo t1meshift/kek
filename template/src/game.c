@@ -29,10 +29,14 @@ all).
 #include "level.h"
 #include "player.h"
 
-/* The sky's horizon colour, which fog fades to so that far walls meet the
-   sky there rather than at a line: scripts/make_sky.py in kek paints the
-   faces below from 77 at the horizon up. */
-#define GAME_SKY_COLOR 77u
+/* Fog. Indoors (the hall and the corridor, rooms with a ceiling) far walls
+   fade into a dark warm brown, the colour of an unlit room; in the second
+   room, open to the sky, they dissolve into the sky instead (kek_level.h,
+   fog and the sky): the level picks the mode by the room, the game only
+   the distances and the indoor colour. */
+#define GAME_FOG_START 6.f
+#define GAME_FOG_END 30.f
+#define GAME_INDOOR_FOG_COLOR 210u /* 16, 12, 8 of 63 in the default palette */
 /* The sky's faces, in KEK_SkyFace order (kek_3d.h has the layout). */
 static const char* const GAME_SKY_FACES[KEK_SKY_FACES] = {
     "sky_px.kif", "sky_nx.kif", "sky_py.kif", "sky_ny.kif", "sky_pz.kif", "sky_nz.kif"
@@ -121,8 +125,8 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     s->mark = kek_arena_mark(e);
 
     kek_3d_set_light(e, (KEK_FVec3){0.4f, -1.f, 0.6f}, 0.45f);
-    kek_3d_set_fog(e, 15.f, 40.f);
-    kek_3d_set_fog_color(e, GAME_SKY_COLOR);
+    kek_3d_set_fog(e, GAME_FOG_START, GAME_FOG_END);
+    kek_3d_set_fog_color(e, GAME_INDOOR_FOG_COLOR);
 
     /* The level, its textures and the models its instances use, all after
        the mark. A level that does not load is a bug to see at once, not to
@@ -131,7 +135,7 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
                                          &s->instances_count);
     game_player_spawn(&s->player, s->level.spawn, s->level.spawn_yaw);
     /* The sky, six 128 x 128 faces, 96 KB of the arena. A face that does
-       not load is drawn in the fog colour, which is the sky's horizon. */
+       not load is drawn in the fog colour. */
     for (int i = 0; i < KEK_SKY_FACES; ++i) {
         s->sky.faces[i] = kek_file_image_load(e, GAME_SKY_FACES[i]);
     }
@@ -281,13 +285,14 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
         /* The rooms the portals let the camera see, and only those: after
            this, level.seen says which, for everything else in them. */
         kek_level_draw(e, &s->level);
-        /* Props take the baked light of the room they are in, as the
-           entity pass does for the grunts; the light set in enter() is what
-           is left for a level without baked light. */
+        /* Props take the baked light and the fog of the room they are in,
+           as the entity pass does for the grunts; the light set in enter()
+           is what is left for a level without baked light. */
         light = e->light;
         for (int i = 0; pyramid && i < s->pyramids_count; ++i) {
             if (game_level_seen_(&s->level, s->pyramid_rooms[i])) {
                 (void)kek_level_light_room(e, &s->level, s->pyramid_rooms[i]);
+                (void)kek_level_fog_room(e, &s->level, s->pyramid_rooms[i]);
                 kek_3d_draw_model(e, pyramid, s->pyramids[i]);
             }
         }
@@ -299,6 +304,7 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
             }
             at.y += 0.1f * sinf(2.f * s->elapsed + (float)i);
             (void)kek_level_light_room(e, &s->level, p->room);
+            (void)kek_level_fog_room(e, &s->level, p->room);
             kek_3d_draw_model(e, cube, (KEK_Transform3D){
                 at, {0.3f, p->spin * s->elapsed, 0.f},
                 {GAME_PICKUP_SIZE, GAME_PICKUP_SIZE, GAME_PICKUP_SIZE}});
@@ -306,9 +312,14 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
         e->light = light;
         game_enemies_draw(&s->enemies, e, &s->level);
         /* Last of the 3D: it fills only what nothing above drew, so it
-           costs the sky that shows, in the hall only a scan of the depth
-           buffer, and no background has to be cleared to a colour first. */
-        kek_3d_draw_sky(e, &s->sky);
+           costs the sky that shows, and no background has to be cleared to
+           a colour first. Where no room seen is open, in the hall facing
+           away from the corridor, nothing is left for it, and the call and
+           its scan of the depth buffer are skipped. A level that did not
+           load draws nothing, so the sky is all there is. */
+        if (kek_level_sky_seen(&s->level) || s->level.rooms_count == 0) {
+            kek_3d_draw_sky(e, &s->sky);
+        }
     }
 
     /* A blow landed: the edges of the screen go red for a moment. */

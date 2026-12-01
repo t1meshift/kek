@@ -5,9 +5,11 @@
 
 writes OUT_DIR/sky_px.kif, sky_nx.kif, sky_py.kif, sky_ny.kif, sky_pz.kif and
 sky_nz.kif, in the engine's default palette: a gradient from palette index 77
-at the horizon, the colour the template and the demo fog to, through 78 to 79
-overhead, and clouds of 102, 30 and 31 that thin out towards the horizon.
-Below the horizon it stays 77, which is what a fogged floor fades to.
+at the horizon, the colour the demo fogs to, through 78 to 79 overhead, and
+clouds of 102, 30 and 31 that thin out towards the horizon. Below the
+horizon it stays 77, which is what a floor fogged in that colour fades to.
+(The template's open room dissolves into the sky instead, KEK_FOG_DISSOLVE,
+and has no colour to match.)
 
 Every texel is coloured from the direction it stands for, never from where it
 is on its face, which is what makes the faces meet: kek_3d.h says how the

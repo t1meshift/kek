@@ -116,14 +116,16 @@ order `KEK_SKY_POS_X, NEG_X, POS_Y` (up), `NEG_Y` (down), `POS_Z, NEG_Z`;
 `game.c` loads `assets/sky_*.kif` into one in `enter`. It is drawn after
 the world into the pixels whose depth is still empty, so it costs only the
 sky that shows: the open part of the frame in the second room, which has
-no ceiling, and in the hall, which has one, only a scan of the depth
-buffer that finds nothing (about what clearing it costs, 3.3 ms on a
-Pentium 100; a game that knows no open room is seen may skip the call).
-Anything the level leaves open shows sky, a gap between brushes included.
+no ceiling. Where no room open to the sky is seen it would find nothing
+and still scan the depth buffer (about what clearing it costs, 3.3 ms on a
+Pentium 100), so `game.c` skips it unless `kek_level_sky_seen(&level)`
+says an open room was seen this frame (below).
+Anything the level leaves open shows sky where it is drawn, a gap between
+brushes included; where it is skipped, the gap stays the clear's black.
 Things to know:
-- **Fog does not reach it.** Fog fades walls to the fog colour, so set
-  that to the sky's colour at the horizon (`GAME_SKY_COLOR`, 77), and far
-  walls melt into the sky rather than into a band of another colour.
+- **Fog does not reach it**, but it can reach fog: in a room open to the
+  sky, fog dissolves far things into it (below), so there is no colour to
+  match to its horizon.
 - **Faces**: sides a power of two, up to 256 × 256; 128 × 128 here, 96 KB of
   the arena for the six. `kek_3d.h` has which way each face is laid out:
   the four sides upright in the order +Z, +X, -Z, -X turning right, the top
@@ -138,7 +140,8 @@ Things to know:
   bound render target (a mirror) it draws into the target from that view.
 - A room open to the sky must be the tallest thing around it, or what
   stands above its walls outside is not drawn (no portal shows it) and the
-  sky shows in its place. The second room in `level.c` is.
+  sky shows in its place. The second room in `level.c` is, and says so
+  with `sky = 1` (below).
 
 **Colour.** Every colour is a palette index, 0..255. The default palette is
 VGA's own: 0..15 the classic 16 colours (0 black, 1 blue, 2 green, 4 red, 7
@@ -156,7 +159,17 @@ off). Shading is flat, one shade per face, dithered.
 `kek_3d_set_light_brightness(e, b)` dims everything (1 by default): a model in
 a dark room. In a level the light is baked (below), and a model takes its
 room's with `kek_level_light_room`. `kek_3d_set_fog(e, start, end)` and
-`kek_3d_set_fog_color(e, index)` fade by view depth.
+`kek_3d_set_fog_color(e, index)` fade by view depth, in one of two modes
+(`kek_3d_set_fog_mode`): `KEK_FOG_COLOR`, the default, paints a dithered
+share of a far pixel the fog colour, so distance fades into it;
+`KEK_FOG_DISSOLVE` skips that share instead, colour and depth, so what is
+drawn behind shows through it: the sky, in the open. Near, a thing is
+whole; further, more sky shows through it; past the fog's end it is gone,
+and costs nothing. Only where the sky is behind: dissolving a wall with a
+ceiling over it shows the sky through the wall. In a level the mode is the
+room's (below), so `game.c` sets only the distances
+(`GAME_FOG_START`/`GAME_FOG_END`) and the indoor colour
+(`GAME_INDOOR_FOG_COLOR`, a dark brown).
 
 **Models.** `kek_model_create(e, verts, faces, uvs, flags)` with
 `KEK_MODEL_FACE_COLORS` (a palette index per face) and/or `KEK_MODEL_FACE_UVS`
@@ -258,7 +271,16 @@ In it:
   its **volume**: one to four boxes of the air inside it (`volume`,
   `volume_count`). An L-shaped room is two boxes; a doorway's tunnel is a
   box of the room that owns it. The volumes say which room the camera, an
-  enemy or a pickup is in.
+  enemy or a pickup is in. Last, `sky`: 1 for a room open to the sky (no
+  ceiling), 0 for one with a roof. The file keeps it, and it decides two
+  things. Fog: an open room's walls, and everything in it, dissolve into
+  the sky; a closed room's fade to the fog colour, also when it is seen
+  through a doorway from an open one, so the hall far down the corridor
+  from the second room is a dark doorway, not sky through its far wall.
+  And the sky: `kek_level_sky_seen(&level)`, after `kek_level_draw`, is 1
+  when a room seen this frame is open, which is when `game.c` draws it.
+  A room wrongly marked open shows the sky through its walls far off; a
+  room wrongly marked closed fades to the fog colour against the sky.
 - A **portal** (`KEK_LevelPortalDesc`) is a rectangle, flat on one axis
   (`min` equals `max` there), between two rooms: `rect`, `rooms`, `closed`.
   It has to lie on a face of a box of each room's volume, one on each side;
@@ -316,10 +338,12 @@ In it:
 - **Models in a room take its light**: the bake works out a direction,
   brightness and ambient for each room from its lights, and
   `kek_entity_draw_level(e, ents, n, &level)` draws each entity in its
-  room's (grunts in `enemy.c`); for things that are not entities,
-  `kek_level_light_room(e, &level, room)` before the draw and the old
-  `e->light` back after (pickups and pyramids in `game.c`). A level with no
-  bake keeps the light set in `enter`.
+  room's, and in its room's fog (grunts in `enemy.c`); for things that are
+  not entities, `kek_level_light_room(e, &level, room)` and
+  `kek_level_fog_room(e, &level, room)` before the draw and the old
+  `e->light` back after (pickups and pyramids in `game.c`; dust in
+  `enemy.c` finds its room with `kek_level_locate`). A level with no bake
+  keeps the light set in `enter`.
 - Only four shading levels exist with the default palette: gradients are
   dither between them, smooth from a distance, a fine pattern close up.
   Warm materials go grey-blue in the dark rows until the game has a palette

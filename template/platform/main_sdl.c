@@ -45,6 +45,13 @@ static App APP;
 #define APP_ASSET_BUDGET GAME_ASSET_BUDGET
 static unsigned char APP_ENGINE_MEMORY[KEK_MEMORY_SIZE(APP_FRAME_WIDTH, APP_FRAME_HEIGHT) + APP_ASSET_BUDGET];
 
+/* The profiler's clock: the performance counter, of which only differences
+   are taken, so its low 32 bits will do. */
+static uint32_t app_profile_clock(void* context) {
+    (void)context;
+    return (uint32_t)SDL_GetPerformanceCounter();
+}
+
 static void app_build_palette(App* app) {
     for (int i = 0; i < 256; ++i) {
         KEK_palette_item c = app->engine.palette[i];
@@ -130,6 +137,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
 
     app->next_frame_ticks = SDL_GetTicks();
     app->last_update_ticks = app->next_frame_ticks;
+    /* Does nothing unless kek was built with KEK_PROFILE (kek_profile.h). */
+    kek_profile_set_clock(&app->engine, app_profile_clock, NULL, (float)SDL_GetPerformanceFrequency());
     return SDL_APP_CONTINUE;
 }
 
@@ -156,7 +165,9 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 
     kek_update(&app->engine, dt);
     kek_render(&app->engine);
+    kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);
     app_present(app);
+    kek_profile_end(&app->engine, KEK_PROFILE_PRESENT);
 
     return SDL_APP_CONTINUE;
 }

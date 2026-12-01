@@ -21,6 +21,8 @@
 #include <time.h>
 
 #include "../platform_assets_fs.h"
+#include "../profile_report.h"
+#include "platform_dos_clock.h"
 #include "platform_dos_keyboard.h"
 #include <game.h>
 #include <kek.h>
@@ -37,9 +39,16 @@ typedef struct App {
     int graphics_mode_set;
     int keyboard_installed;
     int nearptr_enabled;
+    /* The profiler (kek_profile.h), when kek has it: every frame averaged
+       into PROFILE.TXT at exit, for reading after a run on a machine with
+       no way to look at the overlay closely. 8.3, for DOS. */
+    int profiling;
+    DosClock clock;
+    ProfileReport profile;
 } App;
 
 static App APP;
+#define APP_PROFILE_FILE "PROFILE.TXT"
 #define APP_ASSET_BUDGET GAME_ASSET_BUDGET
 static unsigned char APP_ENGINE_MEMORY[KEK_MEMORY_SIZE(APP_FRAME_WIDTH, APP_FRAME_HEIGHT) + APP_ASSET_BUDGET];
 
@@ -71,6 +80,29 @@ static void app_present_(App* app) {
     memcpy(app->vga_fb, e->fb, (size_t)e->w * e->h);
 }
 
+/* Each frame but the first, which kek_update closes before anything ran. */
+static void app_profile_frame_(App* app, long frame) {
+    if (app->profiling && frame > 0) {
+        profile_report_add(&app->profile, kek_profile_frame(&app->engine));
+    }
+}
+
+static void app_profile_write_(App* app) {
+    char note[96];
+    FILE* out;
+
+    if (!app->profiling) {
+        return;
+    }
+    out = fopen(APP_PROFILE_FILE, "w");
+    if (!out) {
+        return;
+    }
+    dos_clock_describe(&app->clock, note, sizeof note);
+    profile_report_print(&app->profile, out, note);
+    (void)fclose(out);
+}
+
 /* Runs however main() fails or ends: text mode and INT 09h are DOS-wide
    state, not this process's, so leaving either behind is a hung keyboard or
    a garbled screen for whatever runs next. */
@@ -93,6 +125,7 @@ int main(void) {
     App* app = &APP;
     uclock_t next_frame_ticks;
     uclock_t last_update_ticks;
+    long frame = 0;
 
     if (!kek_init(&app->engine, &(KEK_desc){ .width = APP_FRAME_WIDTH, .height = APP_FRAME_HEIGHT },
                   APP_ENGINE_MEMORY, sizeof(APP_ENGINE_MEMORY))) {
@@ -118,6 +151,9 @@ int main(void) {
     }
     app->keyboard_installed = 1;
 
+    profile_report_init(&app->profile);
+    app->profiling = dos_clock_install(&app->engine, &app->clock);
+
     next_frame_ticks = uclock();
     last_update_ticks = next_frame_ticks;
     for (;;) {
@@ -141,10 +177,14 @@ int main(void) {
         }
 
         kek_update(&app->engine, dt);
+        app_profile_frame_(app, frame++);
         kek_render(&app->engine);
+        kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);
         app_push_palette_(app);
         app_present_(app);
+        kek_profile_end(&app->engine, KEK_PROFILE_PRESENT);
     }
 
+    app_profile_write_(app);
     return 0;
 }

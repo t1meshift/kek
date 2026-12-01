@@ -160,6 +160,8 @@ else()
     platform/headless/png_write.c
     platform/platform_assets_fs.h
     platform/platform_assets_fs.c
+    platform/profile_report.h
+    platform/profile_report.c
   )
   set_target_properties(kek_demo_headless PROPERTIES
     C_STANDARD 99
@@ -202,6 +204,10 @@ else() # DJGPP
 add_executable(kek_demo_dos
   platform/platform_assets_fs.h
   platform/platform_assets_fs.c
+  platform/profile_report.h
+  platform/profile_report.c
+  platform/dos/platform_dos_clock.h
+  platform/dos/platform_dos_clock.c
   platform/dos/platform_dos_keyboard.h
   platform/dos/platform_dos_keyboard.c
   platform/dos/main_dos.c

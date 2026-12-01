@@ -94,10 +94,11 @@ local green is not CI green.
 ## Copies that have to agree
 
 `template/platform/` is a copy of the demo's platform layer, so that a game
-needs nothing from this tree. `png_write.*` and `platform_assets_fs.*` are
-identical copies; `main_headless.c` differs only in its header comment and the
-block that names the scene and memory; `main_sdl.c` also takes its sizes from
-`game.h` and rebuilds the palette every frame; `dos/platform_dos_keyboard.*`
+needs nothing from this tree. `png_write.*`, `platform_assets_fs.*` and
+`profile_report.*` are identical copies; `main_headless.c` differs only in its
+header comment, its includes' paths and the block that names the scene and
+memory; `main_sdl.c` also takes its sizes from `game.h` and rebuilds the
+palette every frame; `dos/platform_dos_keyboard.*` and `dos/platform_dos_clock.*`
 are identical copies, and `dos/main_dos.c` takes its sizes and scene from
 `game.h`, pushes the palette every frame and has no `--frames` measurement.
 Fix a bug in one, fix it in the other.

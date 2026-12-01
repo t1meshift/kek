@@ -21,6 +21,8 @@
 #include <time.h>
 
 #include "../platform_assets_fs.h"
+#include "../profile_report.h"
+#include "platform_dos_clock.h"
 #include "platform_dos_keyboard.h"
 #include <demo.h>
 #include <kek.h>
@@ -37,9 +39,16 @@ typedef struct App {
     int graphics_mode_set;
     int keyboard_installed;
     int nearptr_enabled;
+    /* The profiler (kek_profile.h), when kek has it: every frame averaged
+       into PROFILE.TXT at exit, for reading after a run on a machine with
+       no way to look at the overlay closely. 8.3, for DOS. */
+    int profiling;
+    DosClock clock;
+    ProfileReport profile;
 } App;
 
 static App APP;
+#define APP_PROFILE_FILE "PROFILE.TXT"
 #define APP_ASSET_BUDGET ((size_t)256u * 1024u)
 static unsigned char APP_ENGINE_MEMORY[KEK_MEMORY_SIZE(APP_FRAME_WIDTH, APP_FRAME_HEIGHT) + APP_ASSET_BUDGET];
 
@@ -70,6 +79,29 @@ static void app_present_(App* app) {
        exact layout: no per-row pitch to account for, unlike a windowed
        framebuffer. */
     memcpy(app->vga_fb, e->fb, (size_t)e->w * e->h);
+}
+
+/* Each frame but the first, which kek_update closes before anything ran. */
+static void app_profile_frame_(App* app, long frame) {
+    if (app->profiling && frame > 0) {
+        profile_report_add(&app->profile, kek_profile_frame(&app->engine));
+    }
+}
+
+static void app_profile_write_(App* app) {
+    char note[96];
+    FILE* out;
+
+    if (!app->profiling) {
+        return;
+    }
+    out = fopen(APP_PROFILE_FILE, "w");
+    if (!out) {
+        return;
+    }
+    dos_clock_describe(&app->clock, note, sizeof note);
+    profile_report_print(&app->profile, out, note);
+    (void)fclose(out);
 }
 
 /* Runs however app_init() fails or SDL_AppQuit's DOS equivalent (falling out
@@ -110,6 +142,7 @@ int main(int argc, char** argv) {
     uclock_t next_frame_ticks;
     uclock_t last_update_ticks;
     long measure = app_measure_frames_(argc, argv);
+    long frame = 0;
 
     if (!kek_init(&app->engine, &(KEK_desc){ .width = APP_FRAME_WIDTH, .height = APP_FRAME_HEIGHT },
                   APP_ENGINE_MEMORY, sizeof(APP_ENGINE_MEMORY))) {
@@ -130,6 +163,8 @@ int main(int argc, char** argv) {
     app_set_video_mode_(VGA_MODE_13H);
     app->graphics_mode_set = 1;
     app_push_palette_(app);
+    profile_report_init(&app->profile);
+    app->profiling = dos_clock_install(&app->engine, &app->clock);
 
     if (measure > 0) {
         /* A fixed step, so every run draws the same frames. */
@@ -138,10 +173,13 @@ int main(int argc, char** argv) {
         for (long f = 0; f < measure; ++f) {
             uclock_t a = uclock(), b, c;
             kek_update(&app->engine, dt);
+            app_profile_frame_(app, f);
             b = uclock();
             kek_render(&app->engine);
             c = uclock();
+            kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);
             app_present_(app);
+            kek_profile_end(&app->engine, KEK_PROFILE_PRESENT);
             t_update += b - a;
             t_render += c - b;
             t_present += uclock() - c;
@@ -155,6 +193,7 @@ int main(int argc, char** argv) {
                    (double)t_render * 1000.0 / (double)UCLOCKS_PER_SEC / (double)measure,
                    (double)t_present * 1000.0 / (double)UCLOCKS_PER_SEC / (double)measure);
         }
+        app_profile_write_(app);
         return 0;
     }
 
@@ -186,9 +225,13 @@ int main(int argc, char** argv) {
         }
 
         kek_update(&app->engine, dt);
+        app_profile_frame_(app, frame++);
         kek_render(&app->engine);
+        kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);
         app_present_(app);
+        kek_profile_end(&app->engine, KEK_PROFILE_PRESENT);
     }
 
+    app_profile_write_(app);
     return 0;
 }

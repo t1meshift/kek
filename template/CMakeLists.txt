@@ -153,6 +153,8 @@ if(NOT EMSCRIPTEN)
     platform/png_write.c
     platform/platform_assets_fs.h
     platform/platform_assets_fs.c
+    platform/profile_report.h
+    platform/profile_report.c
   )
   set_target_properties(game_headless PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   game_warnings(game_headless)
@@ -256,10 +258,14 @@ endif()
 if(DJGPP)
   add_executable(game_dos
     platform/dos/main_dos.c
+    platform/dos/platform_dos_clock.h
+    platform/dos/platform_dos_clock.c
     platform/dos/platform_dos_keyboard.h
     platform/dos/platform_dos_keyboard.c
     platform/platform_assets_fs.h
     platform/platform_assets_fs.c
+    platform/profile_report.h
+    platform/profile_report.c
   )
   # DJGPP's <dpmi.h>/<go32.h> hide the declarations the DOS layer needs
   # behind __STRICT_ANSI__, which -std=c99 sets; the game itself stays strict.

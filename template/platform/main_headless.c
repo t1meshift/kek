@@ -9,6 +9,7 @@ for main_sdl.c, so a frame here is a frame there.
 
     game_headless [--assets DIR] [--frames N] [--dt MS] [--scale N]
                       [--hold KEY[:FROM[-TO]]]... [--shot [FRAME:]PATH]...
+                      [--profile PATH]
 
   --assets DIR   where assets are looked up, default ./assets/
   --frames N     frames to run, default 1
@@ -21,6 +22,10 @@ for main_sdl.c, so a frame here is a frame there.
                  lalt, ralt, f1..f12, or a scancode number (kek_keyboard.h)
   --shot N:PATH  writes frame N, counted from 0, to PATH. Without N, the last
                  frame. Without any --shot, the last frame goes to shot.png
+  --profile PATH writes the profiler's frames, averaged, to PATH, - for
+                 stdout (profile_report.h). Counters only in a kek built with
+                 KEK_PROFILE; times from clock(), which is CPU time and, on
+                 some systems, coarse
 
 Every frame shot, and the last one either way, is reported on stdout with a
 CRC-32 of its palette indices: two runs that print the same CRC drew the same
@@ -31,9 +36,11 @@ picture, which is quicker to compare than two PNGs.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <kek.h>
 #include "game.h"
 #include "platform_assets_fs.h"
+#include "profile_report.h"
 #include "png_write.h"
 
 #define APP_FRAME_WIDTH GAME_FRAME_WIDTH
@@ -61,6 +68,7 @@ static KEK_engine APP_ENGINE;
 static FS_AssetProvider APP_ASSETS;
 static HL_Hold HL_HOLDS[HL_MAX_HOLDS];
 static HL_Shot HL_SHOTS[HL_MAX_SHOTS];
+static ProfileReport HL_PROFILE;
 static char HL_ASSET_ROOT[HL_PATH_MAX];
 
 typedef struct HL_KeyName {
@@ -195,9 +203,35 @@ static int hl_parse_shot_(const char* spec, HL_Shot* out) {
 static void hl_usage_(const char* argv0) {
     (void)fprintf(stderr,
             "usage: %s [--assets DIR] [--frames N] [--dt MS] [--scale N]\n"
-            "          [--hold KEY[:FROM[-TO]]]... [--shot [FRAME:]PATH]...\n"
+            "          [--hold KEY[:FROM[-TO]]]... [--shot [FRAME:]PATH]... [--profile PATH]\n"
             "See the comment at the top of main_headless.c.\n",
             argv0);
+}
+
+/* The profiler's clock: clock(), the one C99 has. CPU time, which for a
+   runner that never waits is close enough to the wall's. */
+static uint32_t hl_clock_(void* context) {
+    (void)context;
+    return (uint32_t)clock();
+}
+
+/* --profile: 0 if written. */
+static int hl_write_profile_(const char* path) {
+    FILE* out = strcmp(path, "-") == 0 ? stdout : fopen(path, "w");
+    int failed;
+
+    if (!out) {
+        (void)fprintf(stderr, "could not write %s\n", path);
+        return 1;
+    }
+    profile_report_print(&HL_PROFILE, out,
+                         kek_profile_enabled() ? "kek profile, timed by clock()"
+                                               : "kek built without KEK_PROFILE: nothing counted");
+    failed = out == stdout ? fflush(out) != 0 : fclose(out) != 0;
+    if (failed) {
+        (void)fprintf(stderr, "could not write %s\n", path);
+    }
+    return failed;
 }
 
 static void hl_palette_rgb_(const KEK_engine* e, uint8_t rgb[768]) {
@@ -219,6 +253,7 @@ int main(int argc, char** argv) {
     int holds = 0;
     int shots = 0;
     int failed = 0;
+    const char* profile = NULL;
     size_t len;
     uint8_t rgb[768];
 
@@ -262,6 +297,8 @@ int main(int argc, char** argv) {
                 return 2;
             }
             ++holds;
+        } else if (!strcmp(arg, "--profile")) {
+            profile = value;
         } else if (!strcmp(arg, "--shot")) {
             if (shots == HL_MAX_SHOTS || !hl_parse_shot_(value, &HL_SHOTS[shots])) {
                 (void)fprintf(stderr, "bad --shot, or more than %d: %s\n", HL_MAX_SHOTS, value);
@@ -316,6 +353,8 @@ int main(int argc, char** argv) {
     fs_asset_provider_init(&APP_ASSETS, HL_ASSET_ROOT);
     e->assets = &APP_ASSETS.base;
     kek_set_scene(e, APP_INIT_SCENE());
+    kek_profile_set_clock(e, hl_clock_, NULL, (float)CLOCKS_PER_SEC);
+    profile_report_init(&HL_PROFILE);
 
     for (long f = 0; f < frames; ++f) {
         uint32_t crc;
@@ -335,6 +374,10 @@ int main(int argc, char** argv) {
         }
 
         kek_update(e, dt);
+        /* That closed the frame before; the first closed nothing. */
+        if (f > 0) {
+            profile_report_add(&HL_PROFILE, kek_profile_frame(e));
+        }
         kek_render(e);
 
         crc = png_crc32(e->fb, (uint32_t)e->w * e->h);
@@ -356,7 +399,12 @@ int main(int argc, char** argv) {
             (void)printf("frame %ld crc %08lx\n", f, (unsigned long)crc);
         }
     }
+    kek_profile_next_frame(e);
+    profile_report_add(&HL_PROFILE, kek_profile_frame(e));
 
+    if (profile && hl_write_profile_(profile)) {
+        failed = 1;
+    }
     kek_set_scene(e, NULL);
     return failed;
 }

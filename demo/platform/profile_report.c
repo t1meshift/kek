@@ -36,13 +36,15 @@ static void profile_report_average_(const KEK_ProfileFrame* f, double n, FILE* o
                   f->ms[KEK_PROFILE_LEVEL_WALK] / n, f->ms[KEK_PROFILE_LEVEL_DRAW] / n,
                   f->ms[KEK_PROFILE_ENTITIES] / n, f->ms[KEK_PROFILE_SKY] / n, f->ms[KEK_PROFILE_HUD] / n,
                   (f->ms[KEK_PROFILE_RENDER] - profile_report_render_parts_(f)) / n);
-    /* The fine stages nest, so the parts are differences; faces is the
-       models' loop over them, what neither transform nor triangles took. */
-    (void)fprintf(out, "in the draws: transform %.2f, faces %.2f, triangles %.2f%s\n",
-                  f->ms[KEK_PROFILE_TRANSFORM] / n,
+    /* The fine stages nest, so the parts are differences (kek_profile.h). */
+    (void)fprintf(out, "in the draws: models %.2f, transform %.2f, faces %.2f%s\n",
                   (f->ms[KEK_PROFILE_LEVEL_DRAW] + f->ms[KEK_PROFILE_ENTITIES] - f->ms[KEK_PROFILE_TRANSFORM]
-                   - f->ms[KEK_PROFILE_TRIANGLES]) / n,
-                  f->ms[KEK_PROFILE_TRIANGLES] / n, f->ms[KEK_PROFILE_TRIANGLES] > 0.f ? "" : " (fine timing off)");
+                   - f->ms[KEK_PROFILE_FACES]) / n,
+                  f->ms[KEK_PROFILE_TRANSFORM] / n, f->ms[KEK_PROFILE_FACES] / n,
+                  f->ms[KEK_PROFILE_FACES] > 0.f ? "" : " (fine timing off)");
+    (void)fprintf(out, "in the faces: culling %.2f, clip %.2f, triangles %.2f\n",
+                  (f->ms[KEK_PROFILE_FACES] - f->ms[KEK_PROFILE_CLIP] - f->ms[KEK_PROFILE_TRIANGLES]) / n,
+                  f->ms[KEK_PROFILE_CLIP] / n, f->ms[KEK_PROFILE_TRIANGLES] / n);
     (void)fprintf(out, "in the triangles: setup %.2f, edges %.2f, spans %.2f\n",
                   (f->ms[KEK_PROFILE_TRIANGLES] - f->ms[KEK_PROFILE_RASTER]) / n,
                   (f->ms[KEK_PROFILE_RASTER] - f->ms[KEK_PROFILE_SPANS]) / n, f->ms[KEK_PROFILE_SPANS] / n);

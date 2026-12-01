@@ -2225,6 +2225,8 @@ static void kek_3d_draw_triangle_(KEK_engine* e, KEK_3D_ProjectedVertex pv[3], c
                                   uint8_t color) {
     KEK_IVec2 sv[3] = {pv[0].screen, pv[1].screen, pv[2].screen};
     if (!kek_3d_screen_visible_(e, sv)) return;
+    /* Only the clipped faces come here: their triangles are not CLIP's. */
+    KEK_PROFILE_END_(e, KEK_PROFILE_CLIP);
     KEK_PROFILE_BEGIN_(e, KEK_PROFILE_TRIANGLES);
     if (texture) {
         kek_3d_triangle_textured_bounded_(e, pv, texture);
@@ -2232,6 +2234,7 @@ static void kek_3d_draw_triangle_(KEK_engine* e, KEK_3D_ProjectedVertex pv[3], c
         kek_3d_triangle_bounded_(e, pv, color);
     }
     KEK_PROFILE_END_(e, KEK_PROFILE_TRIANGLES);
+    KEK_PROFILE_BEGIN_(e, KEK_PROFILE_CLIP);
 }
 
 /* Rare path: a triangle clipped by five planes has at most eight corners.
@@ -2453,6 +2456,7 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
     KEK_PROFILE_END_(e, KEK_PROFILE_TRANSFORM);
 
     KEK_PROFILE_COUNT_(e, faces, mdl->faces_count);
+    KEK_PROFILE_BEGIN_(e, KEK_PROFILE_FACES);
     for (i = 0; i < mdl->faces_count; ++i) {
         KEK_model_face face = mdl->faces[i];
         uint8_t color = use_colors && i < mdl->colors_count ? mdl->face_colors[i] : 15;
@@ -2557,16 +2561,21 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
         }
 
         KEK_PROFILE_COUNT_(e, faces_clipped, 1);
+        KEK_PROFILE_BEGIN_(e, KEK_PROFILE_CLIP);
         if ((fv[0].z > near && projected[face.a].inv_z == 0.f)
             || (fv[1].z > near && projected[face.b].inv_z == 0.f)
             || (fv[2].z > near && projected[face.c].inv_z == 0.f)) {
             kek_3d_clip_sides_(e, &lens, near, fv, fuv, shade, face_texture, color);
+            KEK_PROFILE_END_(e, KEK_PROFILE_CLIP);
             continue;
         }
 
         /* Fix 3: clip triangle against near plane in view space */
         cn = kek_3d_clip_near(fv, fuv, shade, near, cv, cuv, cshade);
-        if (cn < 3) continue;
+        if (cn < 3) {
+            KEK_PROFILE_END_(e, KEK_PROFILE_CLIP);
+            continue;
+        }
 
         for (k = 0; k < cn; ++k) {
             if (!kek_3d_project_(&lens, cv[k], &clipped[k].screen, &clipped[k].inv_z)) break;
@@ -2578,6 +2587,7 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
         }
         if (k != cn) {
             kek_3d_clip_sides_(e, &lens, near, fv, fuv, shade, face_texture, color);
+            KEK_PROFILE_END_(e, KEK_PROFILE_CLIP);
             continue;
         }
 
@@ -2589,7 +2599,9 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
             pv[2] = clipped[t + 2];
             kek_3d_draw_triangle_(e, pv, face_texture, color);
         }
+        KEK_PROFILE_END_(e, KEK_PROFILE_CLIP);
     }
+    KEK_PROFILE_END_(e, KEK_PROFILE_FACES);
 
     kek_arena_temp_release(&e->arena, mark);
 }

@@ -358,11 +358,14 @@ static void game_profile_overlay_(const GAME_MainScene* s, KEK_engine* e) {
                        f->ms[KEK_PROFILE_LEVEL_WALK] / n, f->ms[KEK_PROFILE_LEVEL_DRAW] / n,
                        f->ms[KEK_PROFILE_ENTITIES] / n, f->ms[KEK_PROFILE_SKY] / n, f->ms[KEK_PROFILE_HUD] / n);
         /* The fine stages nest (kek_profile.h): the parts are differences. */
-        (void)snprintf(lines[count++], GAME_PROFILE_LINE, "rest %.1f xform %.1f faces %.1f (F6 %s)",
-                       rest / n, f->ms[KEK_PROFILE_TRANSFORM] / n,
+        (void)snprintf(lines[count++], GAME_PROFILE_LINE, "rest %.1f models %.1f xform %.1f (F6 %s)",
+                       rest / n,
                        (f->ms[KEK_PROFILE_LEVEL_DRAW] + f->ms[KEK_PROFILE_ENTITIES] - f->ms[KEK_PROFILE_TRANSFORM]
-                        - f->ms[KEK_PROFILE_TRIANGLES]) / n,
-                       kek_profile_fine(e) ? "on" : "off");
+                        - f->ms[KEK_PROFILE_FACES]) / n,
+                       f->ms[KEK_PROFILE_TRANSFORM] / n, kek_profile_fine(e) ? "on" : "off");
+        (void)snprintf(lines[count++], GAME_PROFILE_LINE, "faces: cull %.1f clip %.1f tris %.1f",
+                       (f->ms[KEK_PROFILE_FACES] - f->ms[KEK_PROFILE_CLIP] - f->ms[KEK_PROFILE_TRIANGLES]) / n,
+                       f->ms[KEK_PROFILE_CLIP] / n, f->ms[KEK_PROFILE_TRIANGLES] / n);
         (void)snprintf(lines[count++], GAME_PROFILE_LINE, "tris: setup %.1f edges %.1f spans %.1f",
                        (f->ms[KEK_PROFILE_TRIANGLES] - f->ms[KEK_PROFILE_RASTER]) / n,
                        (f->ms[KEK_PROFILE_RASTER] - f->ms[KEK_PROFILE_SPANS]) / n, f->ms[KEK_PROFILE_SPANS] / n);
@@ -390,7 +393,7 @@ static void game_profile_overlay_(const GAME_MainScene* s, KEK_engine* e) {
     kek_2d_rect(e, (KEK_IVec2){0, top - 2}, (KEK_IVec2){e->w, top + count * step}, 0);
     y = top;
     for (int i = 0; i < count; ++i, y += step) {
-        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, y}, lines[i], i < 4 ? 14 : 15);
+        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, y}, lines[i], i < 5 ? 14 : 15);
     }
 }
 

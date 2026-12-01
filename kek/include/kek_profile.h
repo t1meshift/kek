@@ -54,10 +54,16 @@ typedef enum KEK_ProfileStage {
     KEK_PROFILE_ENTITIES,   /* kek_entity_draw*. Engine */
     KEK_PROFILE_SKY,        /* kek_3d_draw_sky. Engine */
     KEK_PROFILE_TRANSFORM,  /* a model's vertices into view and onto the screen. Engine */
-    /* The three fine stages, timed only under kek_profile_set_fine, nest:
-       TRIANGLES less RASTER is setting triangles up, RASTER less SPANS is
-       walking their edges, SPANS is the pixel loops and what each row works
-       out before them. */
+    /* The fine stages, timed only under kek_profile_set_fine. FACES is the
+       models' loops over their faces, and LEVEL_DRAW and ENTITIES less
+       TRANSFORM and FACES what each model costs before them. Within FACES,
+       CLIP is cutting faces by the near plane and the frame's sides, their
+       triangles not included, and TRIANGLES the rasteriser; what is left is
+       the loop's own culling. TRIANGLES less RASTER is setting triangles up,
+       RASTER less SPANS is walking their edges, SPANS is the pixel loops and
+       what each row works out before them. */
+    KEK_PROFILE_FACES,      /* a model's loop over its faces. Engine */
+    KEK_PROFILE_CLIP,       /* cutting faces, without their triangles. Engine */
     KEK_PROFILE_TRIANGLES,  /* a model's triangles from the rasteriser's entry to its return. Engine */
     KEK_PROFILE_RASTER,     /* triangles' rows and pixels. Engine */
     KEK_PROFILE_SPANS,      /* each row's span call. Engine */

@@ -12,6 +12,7 @@
 #define GAME_PLAYER_GRAVITY 20.f   /* units a second, a second */
 #define GAME_PLAYER_JUMP 6.5f      /* takeoff speed: v^2 / 2g = 1.05 high */
 #define GAME_PLAYER_TURN 2.f       /* radians a second */
+#define GAME_PLAYER_STEP_TIME (1.f / 60.f) /* the longest physics step, seconds */
 #define GAME_PLAYER_FALL_LIMIT (-50.f)
 
 void game_player_spawn(GAME_Player* p, KEK_FVec3 feet, float yaw) {
@@ -55,14 +56,22 @@ void game_player_update(GAME_Player* p, const KEK_engine* e, const KEK_AABB* sol
     if (p->on_ground && kek_key_pressed(e, KEK_SCANCODE_SPACE)) {
         p->velocity.y = GAME_PLAYER_JUMP;
     }
-    p->velocity.y -= GAME_PLAYER_GRAVITY * dt;
 
-    delta = (KEK_FVec3){p->velocity.x * dt, p->velocity.y * dt, p->velocity.z * dt};
-    p->last_move = kek_move_aabb(solids, count, &p->body, delta, p->on_ground ? GAME_PLAYER_STEP : 0.f);
+    /* Gravity and the move in steps of at most GAME_PLAYER_STEP_TIME: one step
+       a frame made the jump depend on the frame rate. At 10 fps, a step of a
+       tenth of a second, it rose 0.75 instead of 1.05 and the platform in the
+       second room, 0.9 up, could not be reached on the Pentium. */
+    for (int steps = (int)ceilf(dt / GAME_PLAYER_STEP_TIME), i = 0; i < steps; ++i) {
+        float t = dt / (float)steps;
 
-    p->on_ground = (p->last_move & KEK_MOVE_GROUND) != 0;
-    if (p->on_ground || ((p->last_move & KEK_MOVE_CEILING) && p->velocity.y > 0.f)) {
-        p->velocity.y = 0.f;
+        p->velocity.y -= GAME_PLAYER_GRAVITY * t;
+        delta = (KEK_FVec3){p->velocity.x * t, p->velocity.y * t, p->velocity.z * t};
+        p->last_move = kek_move_aabb(solids, count, &p->body, delta, p->on_ground ? GAME_PLAYER_STEP : 0.f);
+
+        p->on_ground = (p->last_move & KEK_MOVE_GROUND) != 0;
+        if (p->on_ground || ((p->last_move & KEK_MOVE_CEILING) && p->velocity.y > 0.f)) {
+            p->velocity.y = 0.f;
+        }
     }
 
     /* Fell out of the world: stop falling forever. */

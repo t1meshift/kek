@@ -309,19 +309,10 @@ separates them, at ~8 seconds a frame in float, and it is not a target (see Sett
 
 The engine has a level of rooms, portals and solids (`kek_level.h`), drawn as far as the camera can
 see through the portals, stored as `.klf` (`kek_file_level.h`) with the instances placed in it, and
-lit by point lights baked per vertex, models by their room's light. The sky comes next.
+lit by point lights baked per vertex, models by their room's light, under a sky of six faces.
 Things in the level are entities (`kek_entity.h`), arrays the game owns; frames of a loaded model
 stay in the arena, shared by its instances, and an evicting model cache comes only if real levels
 need one.
-
-- **Sky: a cube, drawn last.** Today the frame is cleared to a colour and fog fades into it. Six
-  textures round the camera, drawn after the world and only into pixels whose depth is still empty.
-  Drawn first, it would cost a full textured screen, 28.8 ms on the Pentium 100 (the bench's textured
-  quad), before the walls covered most of it; drawn last it costs the sky that shows, and nothing in a
-  room without windows. That takes a span loop that tests for empty depth, a variant of its own rather
-  than a flag on the existing ones. Not Doom's panorama, though it is a blit: it scrolls with yaw but
-  cannot pitch, and with mouse-look reaching nearly straight up its edge shows and its proportions are
-  wrong near the zenith. Later, a room's ceiling can be sky, as in Quake.
 
 ## Tier 5 — Editor
 
@@ -340,7 +331,7 @@ need one.
 ## Tier 6 — Demo
 
 The game's own backlog lives with the game. The demo is one scene: a rotating cat, a tiled floor, a
-mirror, the animated grunt with its club, debug palette bars and camera coordinates
+mirror, the animated grunt with its club, a sky, debug palette bars and camera coordinates
 ([demo_scene_entry.c](demo/demo_scene_entry.c)).
 
 - **The demo is far under its frame rate on the Pentium 100.** `KEKDEMO.EXE --frames 300` (`f099512`):
@@ -374,6 +365,11 @@ mirror, the animated grunt with its club, debug palette bars and camera coordina
   bake left whole it would show as a corner-to-corner gradient. No lightmaps: they need a surface
   cache, a unique UV unwrap and a level compiler, and four shading levels in 256 colours would throw
   away most of their resolution.
+- **A room's ceiling as sky.** A room is open to the sky today by having no ceiling, so it has to
+  be the tallest thing around: what stands above its walls outside belongs to no portal and is not
+  drawn. Quake's sky brushes, a ceiling drawn as the sky behind it, would let a courtyard sit among
+  taller rooms. The same flag, a room that can show sky, would let the level say when none seen can,
+  and the game skip the sky's 3.3 ms scan of a covered frame (Pentium 100) indoors.
 - **Light brighter than the base colour.** Baked light saturates at the colour as it is (byte 255);
   overbright rows in the shading table, as Quake's colormap had, would let a light wash a wall
   brighter than its texture. Goes with a game's own palette, below.
@@ -523,6 +519,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | Assets could only be read | Nothing could write a level or a save. `open_write` on the provider, `write` and `flush` on the stream, null where a provider or stream does not write; the in-memory provider writes into buffers the caller owns, the SDL layer's file provider through stdio | `621c5b0` |
 | No level on disk | A level was C built at start-up, and what was placed in it was constants in the game. `.klf`: a header, a directory of tagged sections of fixed-size records (strings, texture and model paths, rooms, brushes, portals, spawn, instances), unknown sections skipped and larger records read for what is known; `kek_file_level_load` and `kek_file_level_write`, the writer the library's own rather than Python. The template's `level.c` is an exporter the build runs, and the game makes grunts, pickups and its pyramid from the instances by class | `5229e6c`, `3142c92` |
 | Levels lit by one sun | Rooms had no falloff and no shadows. Point lights baked per vertex by `kek_level_bake_light`, soft shadows traced against the brushes; sides cut on a 2-unit world grid only where the light varies, the cut stored in `.klf` (`LITE`, `BAKE`, `CUTS`, `SHAD`, `RLIT`) with the bytes; `KEK_MODEL_VERTEX_SHADE` at run time; models in their room's light (`kek_entity_draw_level`). The bench's lit row: 1776 → 5588 triangles, 68 → 118 ms on the Pentium 100, 225 → 395 on the 486. The template's level lit by three lights | `50da318`, `ee2f4df` |
+| No sky | The frame was cleared to a colour and fog faded into it. `kek_3d_draw_sky`: six faces round the camera, drawn after the world into pixels with empty depth by a span loop of its own, each pixel a direction and its face the largest component, so no gaps or seams at any pitch. A full screen 22 ms on the Pentium 100, a covered one 3.3 (the scan). The template's second room open to it, the demo and its mirror under it, `scripts/make_sky.py` | `0a93ac2`, `caf3ef3` |
 
 ### Tier 7
 

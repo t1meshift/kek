@@ -67,12 +67,14 @@ KEK_STATIC_ASSERT_DECL(kek_3d_shade_one_is_16, KEK_3D_SHADE_ONE == 16);
    row on exactly f of every 16 pixels in each 4x4 tile, spread as evenly as
    a tile allows, so four rows read as 49 steps and a slow gradient does not
    band. */
-static const uint8_t KEK_3D_BAYER4[4][4] = {
-    {  0,  8,  2, 10 },
-    { 12,  4, 14,  6 },
-    {  3, 11,  1,  9 },
-    { 15,  7, 13,  5 }
-};
+#define KEK_3D_BAYER4_ROWS_(ROW) \
+    ROW( 0,  8,  2, 10) \
+    ROW(12,  4, 14,  6) \
+    ROW( 3, 11,  1,  9) \
+    ROW(15,  7, 13,  5)
+#define KEK_3D_BAYER4_ROW_(a, b, c, d) { a, b, c, d },
+static const uint8_t KEK_3D_BAYER4[4][4] = { KEK_3D_BAYER4_ROWS_(KEK_3D_BAYER4_ROW_) };
+#undef KEK_3D_BAYER4_ROW_
 
 /* Offset fog's pattern from shade's so their two decisions do not lock
    together on the same pixels. */
@@ -606,26 +608,42 @@ static int kek_3d_shade_within_(int32_t s, int32_t ds, int n) {
     return s >= 0 && s <= most && last >= 0 && last <= most;
 }
 
-/* bias[x & 3] for the shift above, from a row's four thresholds. */
-static void kek_3d_shade_bias_(const uint8_t bayer[4], int32_t bias[4]) {
-    int k;
+/* The tables the loops index by x & 3, one row of each for y & 3, built from
+   the same rows as KEK_3D_BAYER4 so that they cannot disagree with it.
+   Worked out in a loop at every span instead, they were 3% of the
+   template's instructions at its spawn under callgrind.
 
-    for (k = 0; k < 4; ++k) {
-        bias[k] = (int32_t)(KEK_3D_SHADE_ONE - 1 - bayer[k]) << KEK_3D_SHADE_FRACTION_BITS;
-    }
-}
+   The shade's: bias[x & 3] for the shift above. */
+#define KEK_3D_SHADE_BIAS_(b) ((int32_t)(KEK_3D_SHADE_ONE - 1 - (b)) << KEK_3D_SHADE_FRACTION_BITS)
+#define KEK_3D_SHADE_BIAS_ROW_(a, b, c, d) \
+    { KEK_3D_SHADE_BIAS_(a), KEK_3D_SHADE_BIAS_(b), KEK_3D_SHADE_BIAS_(c), KEK_3D_SHADE_BIAS_(d) },
+static const int32_t KEK_3D_SHADE_BIAS[4][4] = { KEK_3D_BAYER4_ROWS_(KEK_3D_SHADE_BIAS_ROW_) };
+#undef KEK_3D_SHADE_BIAS_ROW_
 
 #define KEK_3D_SHADE_LEVEL_(shade, bias, x) \
     ((uint32_t)((shade) + (bias)[(x) & 3]) >> (KEK_3D_SHADE_FRACTION_BITS + 4))
 
-/* What kek_3d_fog_pixel compares a pixel's fog with, by x & 3, worked out
-   once a row rather than at every pixel: the same pixels fogged. */
-static void kek_3d_fog_limits_(const uint8_t thresholds[4], int32_t limit[4]) {
-    int k;
+/* The fog's: what kek_3d_fog_pixel compares a pixel's fog with, by x & 3,
+   for the row of thresholds kek_3d_fog_thresholds gives, which it reads at
+   (x + 2) & 3. The same pixels fogged. */
+#define KEK_3D_FOG_LIMIT_(t) (((int32_t)(t) * 2 + 1) * (KEK_3D_FOG_ONE / 32))
+#define KEK_3D_FOG_LIMIT_ROW_(a, b, c, d) \
+    { KEK_3D_FOG_LIMIT_(c), KEK_3D_FOG_LIMIT_(d), KEK_3D_FOG_LIMIT_(a), KEK_3D_FOG_LIMIT_(b) },
+static const int32_t KEK_3D_FOG_LIMIT_BY_ROW[4][4] = { KEK_3D_BAYER4_ROWS_(KEK_3D_FOG_LIMIT_ROW_) };
+#undef KEK_3D_FOG_LIMIT_ROW_
 
-    for (k = 0; k < 4; ++k) {
-        limit[k] = ((int32_t)thresholds[(k + 2) & 3] * 2 + 1) * (KEK_3D_FOG_ONE / 32);
-    }
+/* Row y's, copied into the loop's own array: the shade's dither is
+   KEK_3D_BAYER4[y & 3], the fog's kek_3d_fog_thresholds(y), the next row
+   down. A copy and not a pointer to the table: a local array is addressed
+   off the stack pointer, where a pointer wants one of x86-32's few
+   registers for the whole loop, and under callgrind the pointer cost the
+   spawn more than working the tables out had. */
+static void kek_3d_shade_bias_(int y, int32_t bias[4]) {
+    memcpy(bias, KEK_3D_SHADE_BIAS[y & 3], sizeof KEK_3D_SHADE_BIAS[0]);
+}
+
+static void kek_3d_fog_limits_(int y, int32_t limit[4]) {
+    memcpy(limit, KEK_3D_FOG_LIMIT_BY_ROW[(y + 1) & 3], sizeof KEK_3D_FOG_LIMIT_BY_ROW[0]);
 }
 
 /* An attribute's step per pixel between a span's ends, n pixels apart.
@@ -875,51 +893,87 @@ typedef struct KEK_3D_Flat_ {
     uint8_t inks[KEK_PALETTE_SHADING_LEVELS];
 } KEK_3D_Flat_;
 
-/* A flat row's colour for a pixel, in a row whose shade varies: from the
-   levels' inks when the row's shade stays inside the table (bias set),
-   otherwise clamped a pixel. */
-#define KEK_3D_FLAT_INK_(engine, f, within, bias, s, x, y) \
-    ((within) ? (f)->inks[KEK_3D_SHADE_LEVEL_(s, bias, x)] \
-              : kek_3d_shade_row_stepped(engine, s, x, y)[(f)->color])
-
-/* A flat row under KEK_FOG_DISSOLVE: as the colour fog's loop in
-   kek_3d_flat_span, but a fogged pixel is left as it was, depth and all.
-   Out of line, so the row that takes neither pays one more test only once
-   fog is on. */
-static void kek_3d_flat_dissolve_(KEK_engine* engine, const KEK_3D_Flat_* f, int y, int first, int last,
-                                  KEK_3D_Row_* r) {
+/* A fogged flat row, colour fog or, with dissolve, a fogged pixel left as
+   it was, depth and all. The fog is worked out every 32 pixels; between,
+   everything the loops step or read is a local of this function, and the
+   choice of how a pixel finds its colour is made once a row, a loop for
+   each. Written with the loops reading the triangle and the row through
+   pointers and choosing a pixel at a time, the char store into the frame
+   could alias all of them, and DJGPP's GCC reloaded each one at every
+   pixel: callgrind on the template's spawn, built for the Pentium, put
+   ~33 instructions on such a pixel. */
+static void kek_3d_flat_fogged_(KEK_engine* engine, const KEK_3D_Flat_* f, int y, int first, int last,
+                                KEK_3D_Row_* r, int dissolve) {
     uint16_t* db = engine->db + (size_t)y * engine->w;
     uint8_t* fb = engine->fb + (size_t)y * engine->w;
-    const uint8_t* rows[4] = {0};
+    const uint8_t fog_color = engine->light.fog_color;
+    uint8_t ink4[4], inks[KEK_PALETTE_SHADING_LEVELS];
     int32_t limit[4], bias[4];
-    int x, within = 0;
+    uint32_t z = r->z, dz = r->dz;
+    int32_t s = r->s, ds = r->ds;
+    int x, way;
     KEK_PROFILE_ONLY_(uint32_t written = 0;)
 
-    kek_3d_fog_limits_(kek_3d_fog_thresholds(y), limit);
+    kek_3d_fog_limits_(y, limit);
+    kek_3d_shade_bias_(y, bias);
     if (f->c.shade_uniform) {
+        const uint8_t* rows[4];
         kek_3d_dither_rows(&f->c, y, rows);
+        for (x = 0; x < 4; ++x) {
+            ink4[x] = rows[x][f->color];
+        }
+        way = 0;
+    } else if (kek_3d_shade_within_(s, ds, last - first)) {
+        memcpy(inks, f->inks, sizeof inks);
+        way = 1;
     } else {
-        within = kek_3d_shade_within_(r->s, r->ds, last - first);
-        kek_3d_shade_bias_(KEK_3D_BAYER4[y & 3], bias);
+        way = 2;
     }
+
+/* A pixel past the depth test, its fog in fog and its colour COLOR. */
+#define KEK_3D_FLAT_FOGGED_LOOP_(COLOR) \
+    for (; x <= end; ++x) { \
+        uint16_t depth = (uint16_t)(z >> 15); \
+        if (depth > db[x]) { \
+            if (fog > limit[x & 3]) { \
+                if (!dissolve) { \
+                    KEK_PROFILE_ONLY_(++written;) \
+                    db[x] = depth; \
+                    fb[x] = fog_color; \
+                } \
+            } else { \
+                KEK_PROFILE_ONLY_(++written;) \
+                db[x] = depth; \
+                fb[x] = (COLOR); \
+            } \
+        } \
+        z += dz; \
+        s += ds; \
+        fog += df; \
+    }
+
     for (x = first; x <= last;) {
         int end = x + 31 < last ? x + 31 : last;
+        int32_t fog, df;
+
         kek_3d_fog_span(&f->c, y, x, end, r);
-        for (; x <= end; ++x) {
-            uint16_t depth = (uint16_t)(r->z >> 15);
-            if (depth > db[x] && !(r->f > limit[x & 3])) {
-                KEK_PROFILE_ONLY_(++written;)
-                db[x] = depth;
-                fb[x] = f->c.shade_uniform ? rows[x & 3][f->color]
-                    : KEK_3D_FLAT_INK_(engine, f, within, bias, r->s, x, y);
-            }
-            r->z += r->dz;
-            r->s += r->ds;
-            r->f += r->df;
+        fog = r->f;
+        df = r->df;
+        if (way == 0) {
+            KEK_3D_FLAT_FOGGED_LOOP_(ink4[x & 3])
+        } else if (way == 1) {
+            KEK_3D_FLAT_FOGGED_LOOP_(inks[KEK_3D_SHADE_LEVEL_(s, bias, x)])
+        } else {
+            KEK_3D_FLAT_FOGGED_LOOP_(kek_3d_shade_row_stepped(engine, s, x, y)[f->color])
         }
     }
-    KEK_PROFILE_SPAN_(&engine->profile.counters, KEK_PROFILE_LOOP_FLAT_DISSOLVE, last - first + 1);
-    KEK_PROFILE_WRITTEN_(&engine->profile.counters, KEK_PROFILE_LOOP_FLAT_DISSOLVE, written);
+#undef KEK_3D_FLAT_FOGGED_LOOP_
+    r->z = z;
+    r->s = s;
+    KEK_PROFILE_SPAN_(&engine->profile.counters,
+                      dissolve ? KEK_PROFILE_LOOP_FLAT_DISSOLVE : KEK_PROFILE_LOOP_FLAT_FOG, last - first + 1);
+    KEK_PROFILE_WRITTEN_(&engine->profile.counters,
+                         dissolve ? KEK_PROFILE_LOOP_FLAT_DISSOLVE : KEK_PROFILE_LOOP_FLAT_FOG, written);
 }
 
 static void kek_3d_flat_span(KEK_engine* engine, const void* context, int y, int first, int last) {
@@ -932,70 +986,52 @@ static void kek_3d_flat_span(KEK_engine* engine, const void* context, int y, int
 
     kek_3d_row(&f->c, y, first, last, &r);
     if (f->c.fog_active) {
+        /* Two calls with the mode a constant, so that GCC's constant
+           propagation can make a copy of each without the test a pixel. */
         if (f->c.fog_dissolve) {
-            kek_3d_flat_dissolve_(engine, f, y, first, last, &r);
-            return;
-        }
-        KEK_PROFILE_ONLY_(loop = KEK_PROFILE_LOOP_FLAT_FOG;)
-        const uint8_t* rows[4] = {0};
-        int32_t limit[4], bias[4];
-        int within = 0;
-        kek_3d_fog_limits_(kek_3d_fog_thresholds(y), limit);
-        if (f->c.shade_uniform) {
-            kek_3d_dither_rows(&f->c, y, rows);
+            kek_3d_flat_fogged_(engine, f, y, first, last, &r, 1);
         } else {
-            within = kek_3d_shade_within_(r.s, r.ds, last - first);
-            kek_3d_shade_bias_(KEK_3D_BAYER4[y & 3], bias);
+            kek_3d_flat_fogged_(engine, f, y, first, last, &r, 0);
         }
-        for (x = first; x <= last;) {
-            int end = x + 31 < last ? x + 31 : last;
-            kek_3d_fog_span(&f->c, y, x, end, &r);
-            for (; x <= end; ++x) {
-                uint16_t depth = (uint16_t)(r.z >> 15);
-                if (depth > db[x]) {
-                    KEK_PROFILE_ONLY_(++written;)
-                    db[x] = depth;
-                    fb[x] = r.f > limit[x & 3] ? engine->light.fog_color
-                        : f->c.shade_uniform ? rows[x & 3][f->color]
-                        : KEK_3D_FLAT_INK_(engine, f, within, bias, r.s, x, y);
-                }
-                r.z += r.dz;
-                r.s += r.ds;
-                r.f += r.df;
-            }
-        }
+        return;
     } else if (f->c.shade_uniform) {
         /* One shade for the triangle: the dither leaves four inks a row. */
         const uint8_t* rows[4];
         uint8_t ink[4];
+        uint32_t z = r.z, dz = r.dz;
         KEK_PROFILE_ONLY_(loop = KEK_PROFILE_LOOP_FLAT;)
         kek_3d_dither_rows(&f->c, y, rows);
         for (x = 0; x < 4; ++x) {
             ink[x] = rows[x][f->color];
         }
         for (x = first; x <= last; ++x) {
-            uint16_t depth = (uint16_t)(r.z >> 15);
+            uint16_t depth = (uint16_t)(z >> 15);
             if (depth > db[x]) {
                 KEK_PROFILE_ONLY_(++written;)
                 db[x] = depth;
                 fb[x] = ink[x & 3];
             }
-            r.z += r.dz;
+            z += dz;
         }
     } else if (kek_3d_shade_within_(r.s, r.ds, last - first)) {
-        /* Baked light keeps a row inside the table: a level's ink a pixel. */
+        /* Baked light keeps a row inside the table: a level's ink a pixel,
+           everything stepped a local, as kek_3d_flat_fogged_ says why. */
         int32_t bias[4];
+        uint8_t inks[KEK_PALETTE_SHADING_LEVELS];
+        uint32_t z = r.z, dz = r.dz;
+        int32_t s = r.s, ds = r.ds;
         KEK_PROFILE_ONLY_(loop = KEK_PROFILE_LOOP_FLAT_SHADED;)
-        kek_3d_shade_bias_(KEK_3D_BAYER4[y & 3], bias);
+        kek_3d_shade_bias_(y, bias);
+        memcpy(inks, f->inks, sizeof inks);
         for (x = first; x <= last; ++x) {
-            uint16_t depth = (uint16_t)(r.z >> 15);
+            uint16_t depth = (uint16_t)(z >> 15);
             if (depth > db[x]) {
                 KEK_PROFILE_ONLY_(++written;)
                 db[x] = depth;
-                fb[x] = f->inks[KEK_3D_SHADE_LEVEL_(r.s, bias, x)];
+                fb[x] = inks[KEK_3D_SHADE_LEVEL_(s, bias, x)];
             }
-            r.z += r.dz;
-            r.s += r.ds;
+            z += dz;
+            s += ds;
         }
     } else {
         KEK_PROFILE_ONLY_(loop = KEK_PROFILE_LOOP_FLAT_SHADED;)
@@ -1455,23 +1491,22 @@ static uint32_t kek_3d_texels_shaded(uint16_t* db, uint8_t* fb, int x, int end, 
 /* Fogged textured spans keep light and fog independent. The un-fogged calls
    above retain their shorter, old pixel loops. */
 static uint32_t kek_3d_texels_fog(uint16_t* db, uint8_t* fb, int x, int end,
-                                  const uint8_t* const rows[4], const uint8_t* shading,
-                                  const uint8_t shade_bayer[4], const uint8_t fog_bayer[4],
+                                  const uint8_t* const rows[4], const uint8_t* shading, int y,
                                   uint8_t fog_color, const uint8_t* pixels, uint32_t u_mask, uint32_t v_mask,
                                   uint32_t z, uint32_t dz, int32_t* s, int32_t ds, int32_t* f, int32_t df,
                                   uint32_t tu, uint32_t du, uint32_t tv, uint32_t dv
                                   KEK_PROFILE_PARAM_(KEK_ProfileCounters* profile)) {
     const int32_t shade_most = (int32_t)KEK_3D_SHADE_MAX << KEK_3D_SHADE_FRACTION_BITS;
-    int32_t shade = *s, fog = *f;
+    const uint8_t* shade_bayer = KEK_3D_BAYER4[y & 3];
     int32_t limit[4], bias[4];
+    int32_t shade = *s, fog = *f;
     KEK_PROFILE_ONLY_(uint32_t written = 0;)
 
     /* A loop for each way to the shading row rather than a test at every
-       pixel; the fog's thresholds, and for a shade inside the table its
-       dither (kek_3d_shade_within_), worked out once a span. The same
-       pixels as one loop clamping and dividing at each. */
+       pixel, and the fog's thresholds and the shade's dither from tables
+       for row y. The same pixels as one loop clamping and dividing at each. */
     KEK_PROFILE_SPAN_(profile, KEK_PROFILE_LOOP_TEXELS_FOG, end - x);
-    kek_3d_fog_limits_(fog_bayer, limit);
+    kek_3d_fog_limits_(y, limit);
     if (rows) {
         for (; x < end; ++x) {
             uint16_t depth = (uint16_t)(z >> 15);
@@ -1488,7 +1523,7 @@ static uint32_t kek_3d_texels_fog(uint16_t* db, uint8_t* fb, int x, int end,
         }
         /* A uniform shade does not step: ds is 0. */
     } else if (kek_3d_shade_within_(shade, ds, end - x - 1)) {
-        kek_3d_shade_bias_(shade_bayer, bias);
+        kek_3d_shade_bias_(y, bias);
         for (; x < end; ++x) {
             uint16_t depth = (uint16_t)(z >> 15);
             if (depth > db[x]) {
@@ -1540,20 +1575,20 @@ static uint32_t kek_3d_texels_fog(uint16_t* db, uint8_t* fb, int x, int end,
    rather than a flag in the one above, which colour fog keeps as it was:
    these loops' layout has been measured to matter (BACKLOG.md, Tier 2). */
 static uint32_t kek_3d_texels_dissolve(uint16_t* db, uint8_t* fb, int x, int end,
-                                       const uint8_t* const rows[4], const uint8_t* shading,
-                                       const uint8_t shade_bayer[4], const uint8_t fog_bayer[4],
+                                       const uint8_t* const rows[4], const uint8_t* shading, int y,
                                        const uint8_t* pixels, uint32_t u_mask, uint32_t v_mask,
                                        uint32_t z, uint32_t dz, int32_t* s, int32_t ds, int32_t* f, int32_t df,
                                        uint32_t tu, uint32_t du, uint32_t tv, uint32_t dv
                                        KEK_PROFILE_PARAM_(KEK_ProfileCounters* profile)) {
     const int32_t shade_most = (int32_t)KEK_3D_SHADE_MAX << KEK_3D_SHADE_FRACTION_BITS;
-    int32_t shade = *s, fog = *f;
+    const uint8_t* shade_bayer = KEK_3D_BAYER4[y & 3];
     int32_t limit[4], bias[4];
+    int32_t shade = *s, fog = *f;
     KEK_PROFILE_ONLY_(uint32_t written = 0;)
 
     /* Split three ways as kek_3d_texels_fog is, for the same reason. */
     KEK_PROFILE_SPAN_(profile, KEK_PROFILE_LOOP_TEXELS_DISSOLVE, end - x);
-    kek_3d_fog_limits_(fog_bayer, limit);
+    kek_3d_fog_limits_(y, limit);
     if (rows) {
         for (; x < end; ++x) {
             uint16_t depth = (uint16_t)(z >> 15);
@@ -1569,7 +1604,7 @@ static uint32_t kek_3d_texels_dissolve(uint16_t* db, uint8_t* fb, int x, int end
         }
         /* A uniform shade does not step: ds is 0. */
     } else if (kek_3d_shade_within_(shade, ds, end - x - 1)) {
-        kek_3d_shade_bias_(shade_bayer, bias);
+        kek_3d_shade_bias_(y, bias);
         for (; x < end; ++x) {
             uint16_t depth = (uint16_t)(z >> 15);
             if (depth > db[x] && !(fog > limit[x & 3])) {
@@ -1771,15 +1806,13 @@ static void kek_3d_textured_span(KEK_engine* engine, const void* context, int y,
                nothing for it. */
             if (t->c.fog_dissolve) {
                 st.z = kek_3d_texels_dissolve(db, fb, x, end, t->c.shade_uniform ? rows : 0,
-                                              engine->shading_palette, KEK_3D_BAYER4[y & 3],
-                                              kek_3d_fog_thresholds(y), pixels,
+                                              engine->shading_palette, y, pixels,
                                               t->u_mask, t->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
                                               tu, du, tv, dv
                                           KEK_PROFILE_ARG_(&engine->profile.counters));
             } else {
                 st.z = kek_3d_texels_fog(db, fb, x, end, t->c.shade_uniform ? rows : 0,
-                                          engine->shading_palette, KEK_3D_BAYER4[y & 3],
-                                          kek_3d_fog_thresholds(y), engine->light.fog_color, pixels,
+                                          engine->shading_palette, y, engine->light.fog_color, pixels,
                                           t->u_mask, t->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
                                           tu, du, tv, dv
                                           KEK_PROFILE_ARG_(&engine->profile.counters));
@@ -1984,15 +2017,13 @@ static void kek_3d_affine_span(KEK_engine* engine, const void* context, int y, i
             kek_3d_fog_span(&a->c, y, x, end - 1, &st);
             if (a->c.fog_dissolve) {
                 st.z = kek_3d_texels_dissolve(db, fb, x, end, a->c.shade_uniform ? rows : 0,
-                                              engine->shading_palette, KEK_3D_BAYER4[y & 3],
-                                              kek_3d_fog_thresholds(y), pixels,
+                                              engine->shading_palette, y, pixels,
                                               a->u_mask, a->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
                                               tu_first, du, tv_first, dv
                                           KEK_PROFILE_ARG_(&engine->profile.counters));
             } else {
                 st.z = kek_3d_texels_fog(db, fb, x, end, a->c.shade_uniform ? rows : 0,
-                                          engine->shading_palette, KEK_3D_BAYER4[y & 3],
-                                          kek_3d_fog_thresholds(y), engine->light.fog_color, pixels,
+                                          engine->shading_palette, y, engine->light.fog_color, pixels,
                                           a->u_mask, a->v_mask, st.z, st.dz, &st.s, st.ds, &st.f, st.df,
                                           tu_first, du, tv_first, dv
                                           KEK_PROFILE_ARG_(&engine->profile.counters));

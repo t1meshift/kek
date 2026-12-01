@@ -1,6 +1,7 @@
 #include "kek_entity.h"
 
 #include <string.h>
+#include "kek_internal.h"
 
 void kek_entity_init(KEK_Entity* entity, KEK_ModelHandle model, KEK_Transform3D transform) {
     if (!entity) {
@@ -144,11 +145,13 @@ void kek_entity_draw_seen(KEK_engine* e, const KEK_Entity* entities, uint16_t co
     if (!entities) {
         return;
     }
+    KEK_PROFILE_BEGIN_(e, KEK_PROFILE_ENTITIES);
     for (uint16_t i = 0; i < count; ++i) {
         if (!kek_entity_skipped_(&entities[i], seen, rooms)) {
             kek_entity_draw_one_(e, &entities[i]);
         }
     }
+    KEK_PROFILE_END_(e, KEK_PROFILE_ENTITIES);
 }
 
 void kek_entity_draw_level(KEK_engine* e, const KEK_Entity* entities, uint16_t count, const KEK_Level* level) {
@@ -165,6 +168,7 @@ void kek_entity_draw_level(KEK_engine* e, const KEK_Entity* entities, uint16_t c
        found; the ones the caller had come back whichever, fog mode
        included, since it is part of the light. */
     light = e->light;
+    KEK_PROFILE_BEGIN_(e, KEK_PROFILE_ENTITIES);
     for (uint16_t i = 0; i < count; ++i) {
         const KEK_Entity* ent = &entities[i];
         if (kek_entity_skipped_(ent, level->seen, level->rooms_count)) {
@@ -176,5 +180,6 @@ void kek_entity_draw_level(KEK_engine* e, const KEK_Entity* entities, uint16_t c
         (void)kek_level_fog_room(e, level, ent->room);
         kek_entity_draw_one_(e, ent);
     }
+    KEK_PROFILE_END_(e, KEK_PROFILE_ENTITIES);
     e->light = light;
 }

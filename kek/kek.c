@@ -91,6 +91,9 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
     result.light.fog_mode = KEK_FOG_COLOR;
     result.light.fullbright = 0;
     memset(&result.keyboard, 0, sizeof(result.keyboard));
+#ifdef KEK_PROFILE
+    memset(&result.profile, 0, sizeof(result.profile));
+#endif
 
     memcpy(result.palette, KEK_DEFAULT_PALETTE, 256 * sizeof(KEK_palette_item));
     kek_invalidate_shading_palette(&result);
@@ -289,10 +292,13 @@ void kek_update(KEK_engine* e, float dt) {
         dt = KEK_MAX_FRAME_MS;
     }
 
+    KEK_PROFILE_NEXT_FRAME_(e);
+    KEK_PROFILE_BEGIN_(e, KEK_PROFILE_UPDATE);
     s = e->scene;
     if (s && s->update) {
         s->update(s, e, dt);
     }
+    KEK_PROFILE_END_(e, KEK_PROFILE_UPDATE);
 
     /* Before the switch, so that neither exit() nor the new scene's enter()
        sees edges the old scene's update has already had. Every event from here
@@ -306,12 +312,14 @@ void kek_render(KEK_engine* e) {
     /* A scene must restore its target before it returns. Recover the main
        frame if it does not, so a platform never presents the target's smaller
        buffer as though it were the screen. */
+    KEK_PROFILE_BEGIN_(e, KEK_PROFILE_RENDER);
     kek_target_restore(e);
     kek_flush_buffers(e);
-    
+
     KEK_scene* s = e->scene;
     if (s && s->render) {
         s->render(s, e);
     }
     kek_target_restore(e);
+    KEK_PROFILE_END_(e, KEK_PROFILE_RENDER);
 }

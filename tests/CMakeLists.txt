@@ -60,3 +60,40 @@ kek_add_test(test_camera_clip test_support.c)
 kek_add_test(test_affine test_support.c)
 kek_add_test(test_perspective test_support.c)
 kek_add_test(test_sky test_support.c)
+
+# The profiler's suite runs against a kek built with KEK_PROFILE. When the
+# build's own kek is not, a second copy of the library is built here with it,
+# so that every build, CI's included, compiles the profiler's hooks with its
+# warnings and checks what they count.
+if(KEK_PROFILE)
+  kek_add_test(test_profile test_support.c)
+else()
+  list(TRANSFORM KEK_ENGINE_SOURCES PREPEND "${PROJECT_SOURCE_DIR}/" OUTPUT_VARIABLE KEK_PROFILED_SOURCES)
+  add_library(kek_profiled STATIC ${KEK_PROFILED_SOURCES})
+  set_target_properties(kek_profiled PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+  )
+  kek_target_warnings(kek_profiled)
+  target_include_directories(kek_profiled PUBLIC "${PROJECT_SOURCE_DIR}/kek/include")
+  target_compile_definitions(kek_profiled PUBLIC
+    KEK_TARGET_FPS=${KEK_TARGET_FPS}u
+    KEK_PALETTE_SHADING_LEVELS=${KEK_PALETTE_SHADING_LEVELS}
+    KEK_PROFILE=1
+  )
+  if(UNIX OR DJGPP)
+    target_link_libraries(kek_profiled PUBLIC m)
+  endif()
+  # kek_add_test's, linked to this copy. test_support.c is compiled into the
+  # suite, so it sees the same KEK_engine.
+  add_executable(test_profile test_profile.c test_support.c)
+  set_target_properties(test_profile PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+  )
+  kek_target_warnings(test_profile)
+  target_link_libraries(test_profile PRIVATE kek_profiled unity)
+  add_test(NAME test_profile COMMAND test_profile)
+endif()

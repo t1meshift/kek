@@ -32,6 +32,38 @@ static inline void kek_line(KEK_engine* e, uint16_t y, uint16_t x0, uint16_t x1,
 }
 
 /*
+The profiler's hooks (kek_profile.h). Under KEK_PROFILE they count and time;
+without it every one expands to nothing, not even an argument, so the hot
+loops compile to what they were before the profiler: their layout has been
+measured to matter (BACKLOG.md, Tier 2). A loop that counts the pixels it
+writes takes the counters as an extra parameter (KEK_PROFILE_PARAM_) and
+keeps its count in a local until it returns, so that it does not store
+through a pointer every pixel.
+*/
+#ifdef KEK_PROFILE
+#define KEK_PROFILE_BEGIN_(e, stage) kek_profile_begin((e), (stage))
+#define KEK_PROFILE_END_(e, stage) kek_profile_end((e), (stage))
+#define KEK_PROFILE_NEXT_FRAME_(e) kek_profile_next_frame(e)
+#define KEK_PROFILE_COUNT_(e, field, n) ((e)->profile.counters.field += (uint32_t)(n))
+#define KEK_PROFILE_SPAN_(counters, loop, n) \
+    ((counters)->spans[loop] += 1u, (counters)->pixels_tested[loop] += (uint32_t)(n))
+#define KEK_PROFILE_WRITTEN_(counters, loop, n) ((counters)->pixels_written[loop] += (uint32_t)(n))
+#define KEK_PROFILE_PARAM_(declaration) , declaration
+#define KEK_PROFILE_ARG_(argument) , argument
+#define KEK_PROFILE_ONLY_(code) code
+#else
+#define KEK_PROFILE_BEGIN_(e, stage) ((void)0)
+#define KEK_PROFILE_END_(e, stage) ((void)0)
+#define KEK_PROFILE_NEXT_FRAME_(e) ((void)0)
+#define KEK_PROFILE_COUNT_(e, field, n) ((void)0)
+#define KEK_PROFILE_SPAN_(counters, loop, n) ((void)0)
+#define KEK_PROFILE_WRITTEN_(counters, loop, n) ((void)0)
+#define KEK_PROFILE_PARAM_(declaration)
+#define KEK_PROFILE_ARG_(argument)
+#define KEK_PROFILE_ONLY_(code)
+#endif
+
+/*
 The arena, kek_arena.c. Every pointer handed out is on a KEK_MEMORY_ALIGN
 boundary, and a zero-size request succeeds with a pointer that must not be
 dereferenced. Each returns null, and changes nothing, when the two ends would

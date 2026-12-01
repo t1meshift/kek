@@ -15,6 +15,7 @@ extern "C" {
 #include "kek_light.h"
 #include "kek_pool.h"
 #include "kek_math.h"
+#include "kek_profile.h"
 
 typedef struct KEK_camera {
     KEK_FVec3 position;
@@ -80,6 +81,10 @@ struct KEK_engine {
     KEK_TextureWarpMode texture_warp_mode;
     KEK_light light;
     KEK_KeyboardState keyboard;
+#ifdef KEK_PROFILE
+    /* Last, so that every field above is where it is without the profiler. */
+    KEK_Profile profile;
+#endif
 };
 
 /* What an engine is made with. Fields may be added; a caller that fills it with

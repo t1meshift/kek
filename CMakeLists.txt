@@ -67,6 +67,9 @@ if(KEK_BUILD_TESTS)
 endif()
 
 set(KEK_TARGET_FPS 30 CACHE STRING "Frames per second the platform layer paces to")
+# Counters in the hot path and time per stage (kek_profile.h). Off, the
+# engine's hooks expand to nothing and its loops are the code they were.
+option(KEK_PROFILE "Build kek with its profiler's counters and stage timing" OFF)
 set(KEK_PALETTE_SHADING_LEVELS 4 CACHE STRING "Max shading levels")
 
 # The output directories below are per-configuration, and with a single-config
@@ -137,6 +140,7 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_3d.h
   kek/include/kek_texture.h
   kek/include/kek_pool.h
+  kek/include/kek_profile.h
   kek/include/kek_file_image.h
   kek/include/kek_file_model.h
   kek/include/kek_file_level.h
@@ -156,6 +160,7 @@ set(KEK_ENGINE_SOURCES
   kek/kek_3d.c
   kek/kek_texture.c
   kek/kek_pool.c
+  kek/kek_profile.c
   kek/kek_file_image.c
   kek/kek_file_model.c
   kek/kek_file_level.c
@@ -181,6 +186,11 @@ target_compile_definitions(kek PUBLIC
   KEK_TARGET_FPS=${KEK_TARGET_FPS}u
   KEK_PALETTE_SHADING_LEVELS=${KEK_PALETTE_SHADING_LEVELS}
 )
+# PUBLIC: KEK_engine holds the profiler's state under it, so whatever links
+# kek has to see the struct the library was built with.
+if(KEK_PROFILE)
+  target_compile_definitions(kek PUBLIC KEK_PROFILE=1)
+endif()
 if(UNIX OR DJGPP)
   # sqrtf/sinf/cosf/tanf/floorf/roundf/fabsf. Recent glibc folds libm into libc,
   # but older ones, musl and DJGPP's fdlibm still need the explicit link.

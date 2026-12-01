@@ -980,7 +980,9 @@ static uint16_t kek_level_see_everything_(KEK_Level* level, KEK_LevelRect screen
     return level->seen_count;
 }
 
-uint16_t kek_level_see(KEK_engine* e, KEK_Level* level) {
+/* kek_level_see past its checks, with seen and rects cleared: the walk,
+   which the profiler times from outside, whichever way it returns. */
+static uint16_t kek_level_walk_(KEK_engine* e, KEK_Level* level) {
     /* The work list: rooms whose rectangle grew since they were last walked
        from. A room is on it at most once, so it never holds more than every
        room. */
@@ -989,16 +991,6 @@ uint16_t kek_level_see(KEK_engine* e, KEK_Level* level) {
     unsigned head = 0, length = 0, steps = 0;
     KEK_LevelView_ v;
     uint16_t room;
-
-    if (!level) {
-        return 0;
-    }
-    memset(level->seen, 0, sizeof(level->seen));
-    memset(level->rects, 0, sizeof(level->rects));
-    level->seen_count = 0;
-    if (!e || !e->view_valid) {
-        return 0;
-    }
 
     v.camera = e->view_camera.position;
     v.rotation = e->view_rotation;
@@ -1040,6 +1032,7 @@ uint16_t kek_level_see(KEK_engine* e, KEK_Level* level) {
         if (++steps > KEK_LEVEL_WALK_STEPS_) {
             return kek_level_see_everything_(level, v.screen);
         }
+        KEK_PROFILE_COUNT_(e, rooms_walked, 1);
         r = &level->rooms[from];
         within = level->rects[from];
 
@@ -1051,6 +1044,7 @@ uint16_t kek_level_see(KEK_engine* e, KEK_Level* level) {
             if (p->closed) {
                 continue;
             }
+            KEK_PROFILE_COUNT_(e, portals_tested, 1);
             if (kek_level_portal_distance2_(p, v.camera) < v.near * v.near) {
                 through = within;
             } else if (!kek_level_portal_rect_(&v, p, &through)) {
@@ -1061,6 +1055,7 @@ uint16_t kek_level_see(KEK_engine* e, KEK_Level* level) {
             if (kek_level_rect_holds_(level->rects[to], through)) {
                 continue;
             }
+            KEK_PROFILE_COUNT_(e, portals_passed, 1);
             level->rects[to] = kek_level_rect_union_(level->rects[to], through);
             level->seen[to] = 1;
             if (!queued[to]) {
@@ -1075,6 +1070,25 @@ uint16_t kek_level_see(KEK_engine* e, KEK_Level* level) {
         level->seen_count = (uint16_t)(level->seen_count + level->seen[r]);
     }
     return level->seen_count;
+}
+
+uint16_t kek_level_see(KEK_engine* e, KEK_Level* level) {
+    uint16_t seen;
+
+    if (!level) {
+        return 0;
+    }
+    memset(level->seen, 0, sizeof(level->seen));
+    memset(level->rects, 0, sizeof(level->rects));
+    level->seen_count = 0;
+    if (!e || !e->view_valid) {
+        return 0;
+    }
+    KEK_PROFILE_BEGIN_(e, KEK_PROFILE_LEVEL_WALK);
+    seen = kek_level_walk_(e, level);
+    KEK_PROFILE_COUNT_(e, rooms_seen, seen);
+    KEK_PROFILE_END_(e, KEK_PROFILE_LEVEL_WALK);
+    return seen;
 }
 
 int kek_level_fog_room(KEK_engine* e, const KEK_Level* level, uint16_t room) {
@@ -1105,6 +1119,7 @@ void kek_level_draw(KEK_engine* e, KEK_Level* level) {
     if (!e || !level || !kek_level_see(e, level)) {
         return;
     }
+    KEK_PROFILE_BEGIN_(e, KEK_PROFILE_LEVEL_DRAW);
     warp = kek_texture_get_warp_mode(e);
     fog_mode = e->light.fog_mode;
     kek_texture_set_warp_mode(e, KEK_TEXTURE_WARP_REPEAT);
@@ -1116,10 +1131,12 @@ void kek_level_draw(KEK_engine* e, KEK_Level* level) {
         for (unsigned g = 0; g < KEK_LEVEL_ROOM_MODELS; ++g) {
             KEK_model* m = kek_model_get(e, level->rooms[r].models[g]);
             if (m) {
+                KEK_PROFILE_COUNT_(e, room_models, 1);
                 kek_3d_draw_model(e, m, identity);
             }
         }
     }
     kek_texture_set_warp_mode(e, warp);
     e->light.fog_mode = fog_mode;
+    KEK_PROFILE_END_(e, KEK_PROFILE_LEVEL_DRAW);
 }

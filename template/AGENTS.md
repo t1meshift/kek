@@ -33,7 +33,11 @@ After any change that affects what is drawn, take a shot and look at it.
 
 `./build/Debug/game_sdl` is the same game in a window, for a human. The HUD's
 top right is the frame rate, which on a target machine is the number that
-matters; the window and the headless runner pace it at 30.
+matters; the window and the headless runner pace it at 30. F1-F4 switch
+parts of the frame off to see what each costs: F1 the light
+(`kek_3d_set_fullbright`), F2 the fog, F3 the sky, F4 the things (grunts,
+pickups, pyramids); what is off is listed under the frame rate. Tab is the
+portals, as below.
 
 For DOS, build with kek's DJGPP toolchain file and the level exporter from a
 native build (the cross-built one cannot run here):

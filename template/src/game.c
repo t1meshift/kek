@@ -94,7 +94,15 @@ typedef struct GAME_MainScene {
     int fps_frames;
     float fps_seconds;
     float fps;
+    /* GAME_OFF_* bits, F1-F4: parts of the frame switched off, to see on the
+       target what each costs by the frame rate it gives back. */
+    unsigned off;
 } GAME_MainScene;
+
+#define GAME_OFF_LIGHT 1u  /* F1: fullbright, kek_3d_set_fullbright */
+#define GAME_OFF_FOG 2u    /* F2 */
+#define GAME_OFF_SKY 4u    /* F3 */
+#define GAME_OFF_THINGS 8u /* F4: grunts, pickups, pyramids not drawn */
 
 static GAME_MainScene GAME_MAIN;
 
@@ -190,6 +198,7 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     s->fps_frames = 0;
     s->fps_seconds = 0.f;
     s->fps = 0.f;
+    s->off = 0u;
 }
 
 static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
@@ -225,6 +234,11 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
         (void)game_enemies_strike(&s->enemies, e, game_player_eye(&s->player), game_player_forward(&s->player));
     }
     game_enemies_update(&s->enemies, e, &s->level, game_player_feet(&s->player), t);
+
+    s->off ^= (kek_key_pressed(e, KEK_SCANCODE_F1) ? GAME_OFF_LIGHT : 0u)
+              | (kek_key_pressed(e, KEK_SCANCODE_F2) ? GAME_OFF_FOG : 0u)
+              | (kek_key_pressed(e, KEK_SCANCODE_F3) ? GAME_OFF_SKY : 0u)
+              | (kek_key_pressed(e, KEK_SCANCODE_F4) ? GAME_OFF_THINGS : 0u);
 
     if (kek_key_pressed(e, KEK_SCANCODE_TAB)) {
         s->debug = (GAME_Debug)((s->debug + 1) % GAME_DEBUG_COUNT);
@@ -298,6 +312,12 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     int cx = e->w / 2, cy = e->h / 2;
     char hud[96];
 
+    kek_3d_set_fullbright(e, (s->off & GAME_OFF_LIGHT) != 0u);
+    if (s->off & GAME_OFF_FOG) {
+        kek_3d_set_fog(e, 0.f, 0.f);
+    } else {
+        kek_3d_set_fog(e, GAME_FOG_START, GAME_FOG_END);
+    }
     if (kek_3d_begin_view(e, &camera)) {
         /* The rooms the portals let the camera see, and only those: after
            this, level.seen says which, for everything else in them. */
@@ -306,6 +326,10 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
            as the entity pass does for the grunts; the light set in enter()
            is what is left for a level without baked light. */
         light = e->light;
+        if (s->off & GAME_OFF_THINGS) {
+            pyramid = 0;
+            cube = 0;
+        }
         for (int i = 0; pyramid && i < s->pyramids_count; ++i) {
             if (game_level_seen_(&s->level, s->pyramid_rooms[i])) {
                 (void)kek_level_light_room(e, &s->level, s->pyramid_rooms[i]);
@@ -327,14 +351,16 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
                 {GAME_PICKUP_SIZE, GAME_PICKUP_SIZE, GAME_PICKUP_SIZE}});
         }
         e->light = light;
-        game_enemies_draw(&s->enemies, e, &s->level);
+        if (!(s->off & GAME_OFF_THINGS)) {
+            game_enemies_draw(&s->enemies, e, &s->level);
+        }
         /* Last of the 3D: it fills only what nothing above drew, so it
            costs the sky that shows, and no background has to be cleared to
            a colour first. Where no room seen is open, in the hall facing
            away from the corridor, nothing is left for it, and the call and
            its scan of the depth buffer are skipped. A level that did not
            load draws nothing, so the sky is all there is. */
-        if (kek_level_sky_seen(&s->level) || s->level.rooms_count == 0) {
+        if (!(s->off & GAME_OFF_SKY) && (kek_level_sky_seen(&s->level) || s->level.rooms_count == 0)) {
             kek_3d_draw_sky(e, &s->sky);
         }
     }
@@ -363,6 +389,12 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, s->taken == s->pickups_count ? 14 : 15);
     (void)snprintf(hud, sizeof hud, "%4.1f fps", s->fps);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){e->w - 4 - 6 * 8, 4}, hud, 15);
+    if (s->off) {
+        int n = snprintf(hud, sizeof hud, "off:%s%s%s%s", (s->off & GAME_OFF_LIGHT) ? " light" : "",
+                         (s->off & GAME_OFF_FOG) ? " fog" : "", (s->off & GAME_OFF_SKY) ? " sky" : "",
+                         (s->off & GAME_OFF_THINGS) ? " things" : "");
+        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){e->w - 4 - 6 * n, 14}, hud, 14);
+    }
     (void)snprintf(hud, sizeof hud, "%.1f %.1f %.1f %s aim %.1f", feet.x, feet.y, feet.z,
                    s->player.on_ground ? "ground" : "air", s->aim);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, e->h - 12}, hud, 15);

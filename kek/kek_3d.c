@@ -2273,3 +2273,281 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
 
     kek_arena_temp_release(&e->arena, mark);
 }
+
+/* ---- The sky ----
+
+   Not the cube's twelve triangles through the rasteriser. Those would be cut
+   by the near plane and the frame's sides with the camera at the cube's
+   centre, their corners projected far off, and two faces' edges would have
+   to round to the same pixels at every turn of the view or leave a crack.
+   Instead each pixel the sky fills is a direction from the camera, linear
+   along a row, and the face it lands on is the one its largest component
+   points at. A row is cut where that changes, at the roots of four linear
+   functions, so every pixel belongs to exactly one face: no edge to leave a
+   gap or a seam at any orientation, straight up and down included.
+
+   Across a face whose axis component is n, the texel is (n + right) / n and
+   (n - up) / n, both scaled to the texture: linear numerators over a linear
+   n, which is a perspective-textured span with n for 1/z. So it is drawn as
+   walls are, divided every KEK_3D_SPAN pixels and stepped in between, by a
+   loop of its own that tests for the empty depth the clear leaves and
+   writes no depth: the world's loops are hot, and how their code is laid
+   out has been measured to matter (BACKLOG.md, Tier 2), so they take no
+   flag for it. */
+
+/* A face's axis, the axes its texture runs along as seen from inside the
+   cube, and their signs, in KEK_SkyFace order; kek_3d.h has the picture. */
+typedef struct KEK_3D_SkyAxes_ {
+    int axis, right, up;
+    float sign, right_sign, up_sign;
+} KEK_3D_SkyAxes_;
+
+static const KEK_3D_SkyAxes_ KEK_3D_SKY_AXES[KEK_SKY_FACES] = {
+    { 0, 2, 1,  1.f, -1.f,  1.f }, /* +X: right is -Z */
+    { 0, 2, 1, -1.f,  1.f,  1.f }, /* -X: right is +Z */
+    { 1, 0, 2,  1.f,  1.f, -1.f }, /* +Y: right +X, up -Z */
+    { 1, 0, 2, -1.f,  1.f,  1.f }, /* -Y: right +X, up +Z */
+    { 2, 0, 1,  1.f,  1.f,  1.f }, /* +Z: right +X */
+    { 2, 0, 1, -1.f, -1.f,  1.f }  /* -Z: right -X */
+};
+
+/* A face's texture as the loop addresses it, or no pixels for a face drawn
+   in the fog colour. */
+typedef struct KEK_3D_SkyFace_ {
+    const uint8_t* pixels;
+    uint32_t width, u_mask, v_mask;
+    /* Half a texel short of the far edges, in 16.16, as CLAMP holds a wall. */
+    int32_t u_most, v_most;
+    float half_w, half_h;
+} KEK_3D_SkyFace_;
+
+/* The loop steps v in rows times the width in 16.16, which fits 32 bits up
+   to 65,536 texels; and u up to 4,096 a side keeps its far edge in an
+   int32_t. */
+static void kek_3d_sky_face_(KEK_engine* e, KEK_TextureHandle handle, KEK_3D_SkyFace_* face) {
+    const KEK_texture* t = kek_texture_get(e, handle);
+    int log2_w = t ? kek_3d_log2(t->width) : -1;
+    int log2_h = t ? kek_3d_log2(t->height) : -1;
+
+    face->pixels = 0;
+    if (!t || !t->data || log2_w < 0 || log2_h < 0 || log2_w + log2_h > 16 || log2_w > 12 || log2_h > 12) {
+        return;
+    }
+    face->pixels = t->data;
+    face->width = (uint32_t)t->width;
+    face->u_mask = face->width - 1u;
+    face->v_mask = ((uint32_t)t->height - 1u) * face->width;
+    face->u_most = (int32_t)t->width * 65536 - 32768;
+    face->v_most = (int32_t)t->height * 65536 - 32768;
+    face->half_w = (float)t->width * 0.5f;
+    face->half_h = (float)t->height * 0.5f;
+}
+
+/* The sky's span loop: only where the depth is still the clear's. */
+static void kek_3d_sky_texels_(const uint16_t* db, uint8_t* fb, int x, int end, const uint8_t* pixels,
+                               uint32_t u_mask, uint32_t v_mask, uint32_t tu, uint32_t du, uint32_t tv, uint32_t dv) {
+    for (; x < end; ++x) {
+        if (db[x] == 0) {
+            fb[x] = pixels[((tv >> 16) & v_mask) | ((tu >> 16) & u_mask)];
+        }
+        tu += du;
+        tv += dv;
+    }
+}
+
+/* A texel coordinate in 16.16 from its numerator over n, clamped into the
+   face. n is never small: the view-space direction has z = 1, so it is at
+   least 1 long, and n is its largest component, at least 1 / sqrt(3), or
+   within a pixel's rounding of it where a row crosses to the next face. */
+static int32_t kek_3d_sky_texel_(float t, float n, int32_t most) {
+    return kek_3d_clamp32(kek_3d_round32((double)(t / n) * 65536.0), 0, most);
+}
+
+/* Pixels first..last of row y, all on one face; d is the direction at first
+   and step its change per pixel. */
+static void kek_3d_sky_segment_(const KEK_3D_SkyFace_* face, const KEK_3D_SkyAxes_* axes, const uint16_t* db,
+                                uint8_t* fb, const float d[3], const float step[3], int first, int last,
+                                uint8_t fog_color) {
+    float n0 = axes->sign * d[axes->axis], nx = axes->sign * step[axes->axis];
+    float r0 = axes->right_sign * d[axes->right], rx = axes->right_sign * step[axes->right];
+    float p0 = axes->up_sign * d[axes->up], px = axes->up_sign * step[axes->up];
+    float u0 = face->half_w * (n0 + r0), ux = face->half_w * (nx + rx);
+    float v0 = face->half_h * (n0 - p0), vx = face->half_h * (nx - px);
+    int32_t fu, fv;
+    int x = first;
+
+    if (!face->pixels) {
+        for (; x <= last; ++x) {
+            if (db[x] == 0) {
+                fb[x] = fog_color;
+            }
+        }
+        return;
+    }
+    fu = kek_3d_sky_texel_(u0, n0, face->u_most);
+    fv = kek_3d_sky_texel_(v0, n0, face->v_most);
+    while (x <= last) {
+        int count = last - x + 1;
+        int steps;
+        float k, n;
+        int32_t fu_next, fv_next;
+        uint32_t du, dv;
+
+        /* As the walls' spans: a full one ends on the next one's first pixel,
+           the last on the segment's last. */
+        if (count > KEK_3D_SPAN) {
+            count = steps = KEK_3D_SPAN;
+        } else {
+            steps = count - 1;
+        }
+        /* From the segment's start each time, not accumulated: no drift. */
+        k = (float)(x + steps - first);
+        n = n0 + nx * k;
+        fu_next = kek_3d_sky_texel_(u0 + ux * k, n, face->u_most);
+        fv_next = kek_3d_sky_texel_(v0 + vx * k, n, face->v_most);
+        du = kek_3d_texel_step32((uint32_t)fu, (uint32_t)fu_next, steps);
+        dv = kek_3d_texel_step32((uint32_t)fv, (uint32_t)fv_next, steps) * face->width;
+        kek_3d_sky_texels_(db, fb, x, x + count, face->pixels, face->u_mask, face->v_mask,
+                           (uint32_t)fu, du, (uint32_t)fv * face->width, dv);
+        fu = fu_next;
+        fv = fv_next;
+        x += count;
+    }
+}
+
+/* Row y from first to last, cut into faces. base is the direction at x = 0,
+   step its change per pixel. */
+static void kek_3d_sky_row_(const KEK_3D_SkyFace_ faces[KEK_SKY_FACES], const uint16_t* db, uint8_t* fb,
+                            const float base[3], const float step[3], int first, int last, uint8_t fog_color) {
+    int x = first;
+
+    while (x <= last) {
+        float d[3], n, nx;
+        const KEK_3D_SkyAxes_* axes;
+        int a, f, k, end = last;
+
+        for (k = 0; k < 3; ++k) {
+            d[k] = base[k] + step[k] * (float)x;
+        }
+        a = fabsf(d[0]) >= fabsf(d[1]) ? 0 : 1;
+        if (fabsf(d[2]) > fabsf(d[a])) {
+            a = 2;
+        }
+        f = a * 2 + (d[a] < 0.f);
+        axes = &KEK_3D_SKY_AXES[f];
+        n = axes->sign * d[a];
+        nx = axes->sign * step[a];
+        /* The face holds while n is at least each of the other two
+           components and their negatives: four linear functions of x, each
+           of which, falling, ends it where it crosses zero. Rounding may
+           take a pixel either side of the true edge, which the clamp keeps
+           inside the texture; it cannot leave a pixel to no face. */
+        for (k = 0; k < 4; ++k) {
+            int b = k < 2 ? axes->right : axes->up;
+            float s = (k & 1) ? -1.f : 1.f;
+            float g = n - s * d[b], gx = nx - s * step[b];
+
+            if (gx < 0.f) {
+                float reach = g / -gx;
+                if (reach < (float)(end - x)) {
+                    end = x + (reach > 0.f ? (int)reach : 0);
+                }
+            }
+        }
+        kek_3d_sky_segment_(&faces[f], axes, db, fb, d, step, x, end, fog_color);
+        x = end + 1;
+    }
+}
+
+/* Whether either of two depths read as one 32-bit word is the clear's 0:
+   the borrow out of a zero half sets its top bit where neither half's own
+   was set. Exact as a yes or no, which is all the scans ask of it. */
+static int kek_3d_sky_pair_empty_(const uint16_t* db) {
+    uint32_t pair;
+
+    memcpy(&pair, db, sizeof pair);
+    return ((pair - 0x00010001u) & ~pair & 0x80008000u) != 0;
+}
+
+/* Where a row's sky can start and end: the first pixel from x to last with
+   empty depth, or last + 1; and the last from x down to first, which is
+   known to be empty itself. Two pixels a read, from an aligned address: a
+   frame the world fills is all scan and no sky, and on the emulated Pentium
+   100 these took the bench's room with the sky behind it from 3.9 ms more
+   than the room alone to 3.3 (one executable, both scans behind a switch).
+   What is left is reading 128 KB of depth, about what clearing it costs. */
+static int kek_3d_sky_first_(const uint16_t* db, int x, int last) {
+    while (x <= last && ((uintptr_t)(db + x) & 3u) != 0) {
+        if (db[x] == 0) {
+            return x;
+        }
+        ++x;
+    }
+    while (x + 1 <= last && !kek_3d_sky_pair_empty_(db + x)) {
+        x += 2;
+    }
+    while (x <= last && db[x] != 0) {
+        ++x;
+    }
+    return x;
+}
+
+static int kek_3d_sky_last_(const uint16_t* db, int first, int x) {
+    while (x > first && ((uintptr_t)(db + x - 1) & 3u) != 0) {
+        if (db[x] == 0) {
+            return x;
+        }
+        --x;
+    }
+    /* Never past first: a pair that holds it holds an empty pixel. */
+    while (x >= first + 1 && !kek_3d_sky_pair_empty_(db + x - 1)) {
+        x -= 2;
+    }
+    while (db[x] != 0) {
+        --x;
+    }
+    return x;
+}
+
+void kek_3d_draw_sky(KEK_engine* e, const KEK_Sky* sky) {
+    KEK_3D_SkyFace_ faces[KEK_SKY_FACES];
+    const float* m;
+    float kx, ky, x0, step[3];
+    int y, k;
+
+    if (!e || !sky || !e->view_valid) {
+        return;
+    }
+    for (k = 0; k < KEK_SKY_FACES; ++k) {
+        kek_3d_sky_face_(e, sky->faces[k], &faces[k]);
+    }
+    /* The direction through the centre of pixel (x, y) in view space, as
+       the projection inverts: ((x + 0.5) * kx - aspect / f, 1 / f -
+       (y + 0.5) * ky, 1). Into the world by the transpose of the view
+       rotation, which is a row of the matrix per view axis. */
+    m = e->view_rotation.m;
+    kx = e->view_aspect_ratio / (e->view_focal_length * e->view_half_w);
+    ky = 1.f / (e->view_focal_length * e->view_half_h);
+    x0 = 0.5f * kx - e->view_aspect_ratio / e->view_focal_length;
+    for (k = 0; k < 3; ++k) {
+        step[k] = kx * m[k];
+    }
+    for (y = 0; y < e->h; ++y) {
+        const uint16_t* db = e->db + (size_t)y * e->w;
+        int first, last = e->w - 1;
+        float y0 = 1.f / e->view_focal_length - ((float)y + 0.5f) * ky;
+        float base[3];
+
+        /* Only from the first empty pixel to the last: a row the world
+           covers costs this scan and nothing else. */
+        first = kek_3d_sky_first_(db, 0, last);
+        if (first > last) {
+            continue;
+        }
+        last = kek_3d_sky_last_(db, first, last);
+        for (k = 0; k < 3; ++k) {
+            base[k] = x0 * m[k] + y0 * m[3 + k] + m[6 + k];
+        }
+        kek_3d_sky_row_(faces, db, e->fb + (size_t)y * e->w, base, step, first, last, e->light.fog_color);
+    }
+}

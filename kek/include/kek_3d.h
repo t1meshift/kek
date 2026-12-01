@@ -102,6 +102,61 @@ void kek_3d_draw_model(KEK_engine* e, KEK_model* model, KEK_Transform3D transfor
    kek_anim_frame (kek_anim.h) says which frame a playing clip is on. */
 void kek_3d_draw_model_frame(KEK_engine* e, KEK_model* model, uint16_t frame, KEK_Transform3D transform);
 
+/* A sky: six textures on a cube round the camera, at infinity, so it turns
+   and pitches with the view and never moves with its position. Faces in
+   this order, named by the world axis each one faces (Y is up):
+
+       KEK_SKY_POS_X, KEK_SKY_NEG_X, KEK_SKY_POS_Y (up), KEK_SKY_NEG_Y (down),
+       KEK_SKY_POS_Z, KEK_SKY_NEG_Z
+
+   Each is drawn as seen from inside the cube, row 0 at the top. The four
+   sides stand upright (row 0 towards +Y) and run left to right as the view
+   turns from one to the next: +Z, +X, -Z, -X, then +Z again, so that +Z's
+   right edge meets +X's left one. The top and bottom are as seen pitching
+   straight up or down from looking at +Z: +Y's bottom row meets +Z's top
+   row and -Y's top row +Z's bottom row, with +X on the right of both.
+   Unfolded, the cross a cube map is painted on:
+
+                 [ +Y ]
+          [ -X ] [ +Z ] [ +X ] [ -Z ]
+                 [ -Y ]
+
+   A face's texels are clamped at its border, never wrapped, whatever the
+   warp mode, so nothing of its far side bleeds into an edge: faces meet
+   without a seam when each one's outermost row or column continues the
+   picture on its neighbour, which is what rendering the six from the
+   centre of the cube with a 90-degree view gives. Sides a power of two, at
+   most 4,096 each and 65,536 texels in all (256 x 256); a face need not be
+   square, nor the six alike. A face whose handle does not resolve or whose texture does
+   not fit is drawn in the fog colour. */
+typedef enum KEK_SkyFace {
+    KEK_SKY_POS_X,
+    KEK_SKY_NEG_X,
+    KEK_SKY_POS_Y,
+    KEK_SKY_NEG_Y,
+    KEK_SKY_POS_Z,
+    KEK_SKY_NEG_Z,
+    KEK_SKY_FACES
+} KEK_SkyFace;
+
+typedef struct KEK_Sky {
+    KEK_TextureHandle faces[KEK_SKY_FACES];
+} KEK_Sky;
+
+/* Draws the sky into every pixel of the current view the world left empty:
+   depth still what the clear left (0), so call it after the world and
+   before the HUD, which 2D draws without depth and the sky would cover. It
+   costs the sky that shows; a view the world fills costs a scan of the
+   depth buffer, about what clearing it costs (3.3 ms on a Pentium 100). A
+   game that knows no sky can show (indoors, every room seen closed) may
+   skip the call. It neither writes depth nor is shaded or fogged: a fogged
+   world fades to the fog colour, not into the sky, so a game sets the fog
+   colour to its sky's horizon (kek_3d_set_fog_color) and the far walls
+   meet the sky there. Within a bound render target it draws into the
+   target, from that view's camera, like everything else. Nothing without
+   a valid view (kek_3d_begin_view). */
+void kek_3d_draw_sky(KEK_engine* e, const KEK_Sky* sky);
+
 #ifdef __cplusplus
 }
 #endif

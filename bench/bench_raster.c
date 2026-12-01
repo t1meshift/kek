@@ -48,9 +48,9 @@ uclock_t uclock(void);
 #define BENCH_SECONDS() ((double)clock() / (double)CLOCKS_PER_SEC)
 #endif
 
-/* Room for the cat, its 256x256 texture, the staging to load them, and the
-   rooms in a row twice, lit and not. */
-static unsigned char memory[KEK_MEMORY_SIZE(BENCH_W, BENCH_H) + (size_t)512u * 1024u];
+/* Room for the cat, its 256x256 texture, the staging to load them, the
+   rooms in a row twice, lit and not, and the sky's six faces. */
+static unsigned char memory[KEK_MEMORY_SIZE(BENCH_W, BENCH_H) + (size_t)640u * 1024u];
 static KEK_engine e;
 static KEK_model flat_cube;
 
@@ -521,6 +521,54 @@ static void scene_row_lit_wall(int frame) {
     draw_row(&row_lit, frame, 1, 0);
 }
 
+/* The sky (kek_3d_draw_sky), six 128 x 128 faces, the size the template's
+   are: a face of 16 KB is twice the Pentium's data cache, as a real sky's
+   would be. Made after everything else, so the arena the other scenes use
+   is laid out as it was. Drawn alone, looking up in the open and turning,
+   so every pixel is sky and the faces' edges cross the frame; after the
+   300-triangle room, which fills the depth buffer, so what is left is the
+   scan that finds no sky; after the textured cube, the sky round it. */
+#define BENCH_SKY_SIZE 128
+
+static KEK_Sky sky;
+
+static void build_sky(void) {
+    int f, i;
+
+    for (f = 0; f < KEK_SKY_FACES; ++f) {
+        KEK_texture* t;
+        sky.faces[f] = kek_texture_create(&e, BENCH_SKY_SIZE, BENCH_SKY_SIZE);
+        t = kek_texture_get(&e, sky.faces[f]);
+        if (!t) {
+            return;
+        }
+        /* Bands down the face and a check across it, a colour per face. */
+        for (i = 0; i < BENCH_SKY_SIZE * BENCH_SKY_SIZE; ++i) {
+            unsigned x = (unsigned)i % BENCH_SKY_SIZE, y = (unsigned)i / BENCH_SKY_SIZE;
+            t->data[i] = (uint8_t)(32u + (unsigned)f * 24u + y / 16u + (((x ^ y) >> 4) & 1u) * 8u);
+        }
+    }
+}
+
+static void scene_sky(int frame) {
+    KEK_camera camera = KEK_DEFAULT_CAMERA;
+
+    camera.rotation.x = 0.6f;
+    camera.rotation.y = (float)frame * 0.05f;
+    kek_3d_begin_view(&e, &camera);
+    kek_3d_draw_sky(&e, &sky);
+}
+
+static void scene_sky_behind_room(int frame) {
+    draw_room(frame, &room_small.model, 0.f);
+    kek_3d_draw_sky(&e, &sky);
+}
+
+static void scene_sky_round_cube(int frame) {
+    draw_cube(frame, kek_model_get(&e, kek_default_cube_model_handle(&e)));
+    kek_3d_draw_sky(&e, &sky);
+}
+
 typedef struct Scene {
     const char* name;
     void (*draw)(int frame);
@@ -549,7 +597,10 @@ static const Scene SCENES[] = {
     { "rooms, facing a wall", scene_row_wall, 0 },
     { "rooms, wall, all drawn", scene_row_wall_all, 0 },
     { "rooms in a row, lit", scene_row_lit_down, 0 },
-    { "rooms, wall, lit", scene_row_lit_wall, 0 }
+    { "rooms, wall, lit", scene_row_lit_wall, 0 },
+    { "sky, looking up", scene_sky, 0 },
+    { "sky behind a room", scene_sky_behind_room, 0 },
+    { "sky round the cube", scene_sky_round_cube, 0 }
 };
 
 static uint32_t checksum(void) {
@@ -640,6 +691,11 @@ int main(int argc, char** argv) {
             (void)fprintf(stderr, "cannot load the cat from %s\n", assets_dir);
             return 1;
         }
+    }
+    build_sky();
+    if (!kek_texture_get(&e, sky.faces[KEK_SKY_FACES - 1])) {
+        (void)fprintf(stderr, "the sky does not fit\n");
+        return 1;
     }
     if (dump_path) {
         dump = fopen(dump_path, "wb");

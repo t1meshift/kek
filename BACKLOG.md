@@ -359,6 +359,17 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   is an optional experiment for distant, pixel-heavy surfaces: it could skip half their pixel
   work, but not triangle or row setup. Compare it with lower-resolution rendering, including
   reconstruction cost and artifacts on moving edges at 320×200, before considering it for the engine.
+- **A profiler for the hot path.** What a frame spends is found today by cutting stages out of the
+  bench one at a time on the VM (Tier 2) or reading a whole-frame number off the HUD. The template on
+  the 86Box Pentium 100 drew 10 fps at its spawn and nothing says where the 100 ms went. Wanted:
+  counters in the engine, compiled in only under a `KEK_PROFILE` switch so the hot loops are the
+  same bytes without it (vertices transformed, faces culled, triangles set up, rows walked, spans
+  per loop variant, pixels written and rejected by depth), and time per stage (update, the level's
+  walk and draw, entities, sky, HUD, present) from a clock the platform hands in (`uclock` or
+  `rdtsc` on DOS, the performance counter on SDL). The bench prints them beside each scene; the
+  game shows them on a debug overlay and the DOS build can write them to a file at exit. Measuring a
+  change still means one executable with both variants (see the DOS notes below); the profiler says
+  where to look, not by how much a change won.
 
 - **Dynamic light.** Baked level light (Tier 4, Done) does not move: muzzle flashes and explosions
   want extra shade for the vertices within a radius, added to the baked bytes for a frame. The cut

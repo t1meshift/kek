@@ -1938,6 +1938,10 @@ void kek_3d_set_fog_mode(KEK_engine* engine, KEK_FogMode mode) {
     engine->light.fog_mode = (uint8_t)(mode == KEK_FOG_DISSOLVE ? KEK_FOG_DISSOLVE : KEK_FOG_COLOR);
 }
 
+void kek_3d_set_fullbright(KEK_engine* engine, int on) {
+    engine->light.fullbright = (uint8_t)(on != 0);
+}
+
 /* cross(b - a, c - a), in view space: it points out of the face, the way the
    winding the backface cull keeps faces. A model stores no normals, since
    this is all flat shading needs of one. */
@@ -2345,7 +2349,9 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
             : (double)normal.x * fv[0].x + (double)normal.y * fv[0].y + (double)normal.z * fv[0].z >= 0.) {
             continue;
         }
-        if (vertex_shades) {
+        if (e->light.fullbright) {
+            shade[0] = shade[1] = shade[2] = 0.f;
+        } else if (vertex_shades) {
             shade[0] = (float)(255 - vertex_shades[face.a]) * shade_step;
             shade[1] = (float)(255 - vertex_shades[face.b]) * shade_step;
             shade[2] = (float)(255 - vertex_shades[face.c]) * shade_step;

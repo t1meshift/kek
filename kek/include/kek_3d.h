@@ -89,6 +89,14 @@ void kek_3d_set_fog_color(KEK_engine* engine, uint8_t color);
    drops them. The fogged pixels are skipped by span loops of their own, so
    unfogged triangles and colour fog draw exactly as before. */
 void kek_3d_set_fog_mode(KEK_engine* engine, KEK_FogMode mode);
+/* Every face drawn at its full colour, as Quake's r_fullbright did: a
+   model's baked vertex shade and the directional light are both ignored, so
+   every triangle takes the span loops for one shade. For finding out what
+   light costs on a target, not for a game's look: the triangles the light
+   grid cut stay cut, so what is left over the unlit level is their setup.
+   Fog is not touched (kek_3d_set_fog with end <= start turns it off). Read
+   per face, like the light; kek_level_light_room leaves it alone. */
+void kek_3d_set_fullbright(KEK_engine* engine, int on);
 /* Prepare a view after binding its render target, before drawing models.
    Returns 0 and invalidates the view for invalid camera parameters. Rebind a
    view after restoring a target, even if its camera is unchanged. */

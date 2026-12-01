@@ -536,6 +536,22 @@ static void test_vertex_shades_replace_the_light(void) {
     TEST_ASSERT_EQUAL_INT(painted, kek_test_frame_count(&e, darkest));
 }
 
+/* Fullbright draws a baked square at its full colour whatever its bytes say,
+   and a model without them in no light at its full colour too. */
+static void test_fullbright_ignores_shade_and_light(void) {
+    int painted;
+
+    kek_3d_set_light(&e, (KEK_FVec3){0.f, 0.f, 0.f}, 0.f);
+    kek_3d_set_fullbright(&e, 1);
+    draw_square(shaded_square(0, 40), 3.f);
+    painted = kek_test_frame_painted(&e);
+    TEST_ASSERT_TRUE(painted > 1000);
+    TEST_ASSERT_EQUAL_INT(painted, kek_test_frame_count(&e, 15));
+    kek_3d_set_fullbright(&e, 0);
+    draw_square(shaded_square(0, 40), 3.f);
+    TEST_ASSERT_EQUAL_INT(0, kek_test_frame_count(&e, 15));
+}
+
 static void test_vertex_shades_are_interpolated(void) {
     uint8_t darkest = e.shading_palette[256 * (KEK_PALETTE_SHADING_LEVELS - 1) + 15];
     int left_bright = 0, right_dark = 0;
@@ -682,6 +698,7 @@ int main(void) {
     RUN_TEST(test_the_bake_refuses_what_does_not_fit);
     RUN_TEST(test_the_build_refuses_a_bake_that_does_not_fit);
     RUN_TEST(test_vertex_shades_replace_the_light);
+    RUN_TEST(test_fullbright_ignores_shade_and_light);
     RUN_TEST(test_vertex_shades_are_interpolated);
     RUN_TEST(test_vertex_shades_survive_the_near_clip);
     RUN_TEST(test_brightness_dims_a_lit_model);

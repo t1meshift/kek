@@ -50,6 +50,9 @@ typedef struct KEK_light {
     float fog_end;
     uint8_t fog_color; /* index in the current palette */
     uint8_t fog_mode;  /* KEK_FogMode; KEK_FOG_COLOR at init */
+    /* Nonzero: every face at its full colour, baked shade and the light
+       above ignored (kek_3d_set_fullbright). 0 at init. */
+    uint8_t fullbright;
 } KEK_light;
 
 #ifdef __cplusplus

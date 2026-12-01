@@ -370,10 +370,6 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   outside belongs to no portal and is not drawn. Quake's sky brushes, a ceiling drawn as the sky
   behind it, would let a courtyard sit among taller rooms. The flag, the fog it picks and skipping
   the sky when no open room is seen are done (below); the sky brushes are what is left.
-- **Dissolving beside a doorway.** A room seen through a portal is drawn whole, not cut to the
-  portal, so where an open room's wall dissolves near a doorway the room beyond can show through
-  the holes instead of the sky, in its own fog. Not seen in the template's shots; clipping what a
-  portal shows to its rectangle would settle it and cost a scissor per room.
 - **Light brighter than the base colour.** Baked light saturates at the colour as it is (byte 255);
   overbright rows in the shading table, as Quake's colormap had, would let a light wash a wall
   brighter than its texture. Goes with a game's own palette, below.
@@ -544,6 +540,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | A clamp and a divide per lit pixel | The shaded span loop clamped every pixel's shade and found its dither level with a divide, a modulo and a compare. A span in range at both ends, as baked light's always are, takes a loop with neither: the lit wall −19%, the lit row −9% on the Pentium 100, unlit scenes unchanged, measured in one executable | `9726bfc` |
 | Fog only faded into a colour | Fog painted a dithered share of a far pixel the fog colour, so an open sky needed its horizon matched and interiors fogged into sky blue. `KEK_FOG_DISSOLVE` leaves that share empty for the sky, in loops of its own; rooms open to the sky (`KEK_LevelRoom.sky`, a byte of `.klf`'s room record that was reserved) dissolve, closed ones keep colour fog, entities by their room; `kek_level_sky_seen` lets a game skip the sky. Pentium 100, one executable: unfogged scenes unchanged within layout noise, dissolving as cheap as colour fog. The template's open room dissolves, its hall fogs dark | `ae6a94f`, `3f6b7c7` |
 | No profiler for the hot path | What a frame spent was found by cutting stages out of the bench on the VM or read as one number off the HUD; the template's 100 ms at its spawn had no breakdown. `-DKEK_PROFILE=ON` (`kek_profile.h`): counters per engine (faces by where they went, triangles by path, rows, divides, spans and pixels tested and written per pixel loop, the level's walk) and stage times from a clock the platform hands in (`rdtsc` or `uclock()` on DOS, the performance counter on SDL, `clock()` headless); the hooks compile to nothing without it. The bench prints them under each scene, the template's F5 is an overlay, `--profile` and DOS's `PROFILE.TXT` average a run. It says where to look, not by how much a change won: that is still one executable with both variants | `8d8ce95`, `d1d8faf`, `0276f8a`, `8008f89` |
+| Rooms drawn whole behind their doorways | A room seen through a portal was drawn whole: what lay outside its doorway was set up and walked for the depth test to reject, ~9,400 pixels a frame of the template's open room through the dissolving loop alone, and the room beyond could show through an open room's dissolving wall. `kek_3d_set_scissor`; `kek_level_draw` cuts each room to the rectangle `kek_level_see` found for it. Pentium 100, one executable, the template's spawn: 105.9 → 87.4 ms | `3b8e88f` |
 
 ### Found on the way, not from a backlog item
 

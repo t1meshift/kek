@@ -25,6 +25,15 @@ outside `build/Debug` pass `--assets build/Debug/assets` (or `assets`).
 - `--hold KEY:A-B` holds a key through frames A..B; `KEY:A` taps it on frame A;
   `KEY` holds it all run. Keys: letters, digits, `space enter escape tab
   backspace up down left right lshift rshift lctrl rctrl lalt ralt f1..f12`.
+- `--mouse DX,DY:A-B` feeds that relative motion every update A..B (`:N` for one
+  update, no range for all of them): right and down are positive, and the view
+  turns only while the game holds the mouse captured, as it does outside the
+  menu. `--cursor X,Y:N` puts the absolute cursor at that frame pixel from
+  update N (repeatable; without `:N` from the start). `--click left:A-B` holds a
+  button (`left`, `right`, `middle`; `BUTTON:A` taps it, like `--hold`) and
+  `--wheel S:N` sends S wheel steps on update N. For example the menu with the
+  cursor over a row: `--hold escape:2 --cursor 150,60:4`; a turn:
+  `--mouse 40,0:0-20`.
 - `--shot N:PATH` writes frame N; `--shot PATH` the last frame. `--scale 2` or
   `3` makes text readable.
 - Each shot prints a CRC-32 of the frame. Same arguments, same CRC: use it to
@@ -38,9 +47,11 @@ top right is the frame rate, which on a target machine is the number that
 matters; the window and the headless runner pace it at 30. Escape opens the
 pause/settings menu (`src/settings.c`: `Resume`, `Lighting`, `Fog`, `Sky`,
 `Translucency`, `Sound`, `SFX Volume`, `Music Volume`, `Audio Rate`, `Audio Mode`,
-`Quit`),
-which previews changes live and persists `[video]` and `[audio]` to
-`kek.cfg` via `e->storage`. F1-F4 switch parts of the frame off to see what
+`Mouse Speed`, `Invert Mouse`, `Quit`), 13 rows, which previews changes live
+and persists `[video]`, `[audio]` and `[input]` to `kek.cfg` via
+`e->storage`. The mouse looks around (click the window in a browser to
+capture it), the left button strikes like F, and in the menu it is a cursor:
+hover a row, click to activate, wheel to change. F1-F4 switch parts of the frame off to see what
 each costs: F1-F3 drive `KEK_GraphicsSettings` live (lighting, fog, sky), F4
 hides the things (grunts, pickups, pyramids); any reduced/off setting is listed
 under the frame rate. Tab is the portals, as below.
@@ -90,10 +101,10 @@ frames, so a walk from the spawn to elsewhere shows both.
 | `src/level.h` | What the game and the exporter agree on: room and portal indices, instance class names and what their params mean |
 | `src/player.c` | First-person player: walk, run, jump, climb steps, camera |
 | `src/enemy.c` | Grunts with clubs through the entity pass: patrol, chase, swing, die; their dust, a sprite |
-| `src/settings.c` | `kek.cfg` load/save over `e->storage` (`kek_cfg.h`, `kek_settings.h`) and the Escape pause/settings overlay |
-| `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
+| `src/settings.c` | `kek.cfg` load/save over `e->storage` (`kek_cfg.h`, `kek_settings.h`) and the Escape pause/settings overlay, with its mouse cursor |
+| `platform/main_sdl.c` | Window, keyboard, mouse (relative mode / pointer lock), pacing. SDL3 |
 | `platform/main_headless.c` | The headless runner above |
-| `platform/dos/` | DOS: VGA mode 13h, the keyboard and a Sound Blaster straight to the hardware, for a 486 or a Pentium, and the profiler's clock. `game_dos` in a DJGPP build, below |
+| `platform/dos/` | DOS: VGA mode 13h, the keyboard, the mouse (INT 33h, polled) and a Sound Blaster straight to the hardware, for a 486 or a Pentium, and the profiler's clock. `game_dos` in a DJGPP build, below |
 | `platform/platform_assets_fs.c` | Assets from files under a root directory |
 | `platform/png_write.c` | Indexed PNG writer for the runner |
 | `platform/profile_report.c` | The profiler's frames averaged and printed, for `--profile` and DOS's `PROFILE.TXT` |
@@ -140,7 +151,48 @@ below 10 fps (the HUD's does).
 **Input.** Poll in `update`: `kek_key_held(e, KEK_SCANCODE_W)`,
 `kek_key_pressed` (went down since last update), `kek_key_released`. Each edge
 is seen by exactly one update. Scancodes are in `kek_keyboard.h` (USB HID
-numbering, same as SDL). There is no mouse or gamepad yet.
+numbering, same as SDL). There is no gamepad yet.
+
+**The mouse** (`kek_mouse.h`) is polled the same way, and a button's edges
+follow the keyboard's rules exactly (a tap inside one frame is pressed and
+released in the same update; a scene switch carries no press over):
+
+```c
+int32_t dx, dy;
+kek_mouse_delta(e, &dx, &dy);          /* motion since the last update, raw device units */
+kek_mouse_x(e), kek_mouse_y(e);        /* the cursor, in frame pixels (0..w-1, 0..h-1) */
+kek_mouse_pressed(e, KEK_MOUSE_LEFT);  /* also _held, _released; _RIGHT, _MIDDLE */
+kek_mouse_wheel_delta(e);              /* steps this update, positive away from the user */
+kek_mouse_present(e);                  /* 0 on DOS without a mouse driver */
+kek_mouse_set_captured(e, 1);          /* ask the platform to hand over motion only */
+```
+
+The engine does not scale motion. The game does, with the player's setting:
+`KEK_InputSettings` (`kek_settings.h`: `sensitivity` 0.1..10, `invert_y`,
+`kek_get_input_settings` / `kek_set_input_settings`, `[input]` in `kek.cfg`),
+as `game_player_update` in `player.c` does (`GAME_PLAYER_MOUSE` radians a unit
+times `sensitivity`, only while `kek_mouse_captured`; arrow keys still turn).
+Motion and the wheel are summed between updates and cleared after the scene's
+update, like edges, so each is seen by exactly one update.
+
+**Capture.** The game asks and the platform obeys: while
+`kek_mouse_captured(e)` the platform delivers relative motion and leaves the
+absolute position alone, and when it is off the position follows the cursor.
+`game.c` captures while playing and lets go while the Escape menu is open
+(and in `exit`). SDL turns it into relative mouse mode; in the browser that is
+pointer lock, which only a click can grant, so on start, after Escape in the
+browser or after focus is lost, the next click takes the mouse back (and is
+not also a strike). The OS cursor is hidden over the window at all times: a
+game draws its own where it wants one, as the menu does (`settings.c`, a small
+arrow at `kek_mouse_x/y`). On DOS (`platform/dos/platform_dos_mouse.c`) the
+INT 33h driver is polled once a frame; without one `kek_mouse_present` is 0
+and the game runs on the keyboard. A platform layer feeds the engine with
+`kek_mouse_motion`, `kek_mouse_position` (already in frame pixels: the
+layer maps window or letterbox coordinates and the engine clamps),
+`kek_mouse_button`, `kek_mouse_wheel` and `kek_mouse_set_present`.
+
+The menu by mouse: hovering a row selects it (when the cursor moves), the left
+button activates it like Enter, the wheel changes its value like Left/Right.
 
 **Coordinates.** Y is up. At yaw 0 the camera looks down +Z, and +X is to the
 right. A `KEK_camera` has `position`, `rotation` (radians, Euler), `fov` in
@@ -302,7 +354,8 @@ is the only call that says whether the file came out whole. Keep names 8.3 if
 the game is to run on DOS. `kek_cfg.h` provides a no-alloc INI reader/writer
 and pure-ASCII parsers, `kek_settings.h` provides `KEK_GraphicsSettings`
 (`kek_set_graphics_settings`, `kek_get_graphics_settings`, and `[video]` INI
-helpers), and `kek_audio.h` provides `KEK_AudioSettings` (`kek_set_audio_settings`,
+helpers) and `KEK_InputSettings` (`[input]`: `sensitivity`, `invert_y`),
+and `kek_audio.h` provides `KEK_AudioSettings` (`kek_set_audio_settings`,
 `kek_get_audio_settings`, and `[audio]` INI helpers). For tests, `kek_asset_memory.h` writes into buffers the caller owns
 (`kek_asset_memory_set_files`) and reads them back.
 
@@ -672,7 +725,7 @@ and `KEK_AudioSettings`), `kek_file_sound.h` (`.ksb` sound banks), `kek_music.h`
 
 - **A level editor.** A level is written in C (`level.c`) and exported to
   `.klf` by the build.
-- **Mouse and gamepad.** Not yet wired.
+- **Gamepad and joystick.** Not yet wired.
 - **A ceiling as sky.** Quake's sky brushes, a ceiling that shows the sky
   through it, are not there: a room is open to the sky by having no
   ceiling.

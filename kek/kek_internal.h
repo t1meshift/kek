@@ -119,6 +119,13 @@ KEK_TextureHandle kek_pool_texture_create_named(KEK_engine* e, uint16_t width, u
    found yet. */
 void kek_pool_texture_discard(KEK_engine* e, KEK_TextureHandle handle);
 
+/* kek_mouse.c, for kek.c: the starting state, and the two ends of a frame
+   (kek_update clears what the scene's update has seen; kek_set_scene clears
+   edges only). */
+void kek_mouse_init_state_(KEK_MouseState* m, int w, int h);
+void kek_mouse_consume_edges_(KEK_engine* e);
+void kek_mouse_consume_motion_(KEK_engine* e);
+
 /* kek_3d.c, for kek_sprite.c: the rasteriser's own dither and conversions, so
    that sprites shade and fog by the tables the span loops do and not by
    copies of them. */

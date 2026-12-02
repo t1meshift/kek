@@ -1,6 +1,8 @@
 #include <math.h>
 #include <kek_3d.h>
 #include <kek_keyboard.h>
+#include <kek_mouse.h>
+#include <kek_settings.h>
 #include "player.h"
 
 #define GAME_PLAYER_HALF_WIDTH 0.3f
@@ -12,6 +14,11 @@
 #define GAME_PLAYER_GRAVITY 20.f   /* units a second, a second */
 #define GAME_PLAYER_JUMP 6.5f      /* takeoff speed: v^2 / 2g = 1.05 high */
 #define GAME_PLAYER_TURN 2.f       /* radians a second */
+/* Mouse look: radians per device unit at sensitivity 1. SDL's relative motion
+   is about one unit per physical count and a count is 1/400 to 1/1600 inch,
+   so 0.0025 turns a full circle in about 2500 counts, a few centimetres of
+   desk at a high DPI; the DOS layer scales its mickeys to the same units. */
+#define GAME_PLAYER_MOUSE 0.0025f
 #define GAME_PLAYER_STEP_TIME (1.f / 60.f) /* the longest physics step, seconds */
 #define GAME_PLAYER_FALL_LIMIT (-50.f)
 
@@ -40,6 +47,18 @@ void game_player_update(GAME_Player* p, const KEK_engine* e, const KEK_AABB* sol
 
     p->yaw += game_player_axis_(e, KEK_SCANCODE_LEFT, KEK_SCANCODE_RIGHT) * GAME_PLAYER_TURN * dt;
     p->pitch += game_player_axis_(e, KEK_SCANCODE_UP, KEK_SCANCODE_DOWN) * GAME_PLAYER_TURN * dt;
+    /* The view follows the mouse only while the game holds it captured: with
+       the menu open the mouse is a cursor, and its motion is not a turn.
+       Left is +yaw (as the arrow key is), so a move right (dx > 0) subtracts;
+       up on screen is dy < 0, which looks up unless the player inverted it. */
+    if (kek_mouse_captured(e)) {
+        KEK_InputSettings in = kek_get_input_settings(e);
+        int32_t dx, dy;
+
+        kek_mouse_delta(e, &dx, &dy);
+        p->yaw -= (float)dx * GAME_PLAYER_MOUSE * in.sensitivity;
+        p->pitch -= (float)dy * GAME_PLAYER_MOUSE * in.sensitivity * (in.invert_y ? -1.f : 1.f);
+    }
     if (p->pitch > 1.5f) p->pitch = 1.5f;
     if (p->pitch < -1.5f) p->pitch = -1.5f;
 

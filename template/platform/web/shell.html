@@ -138,8 +138,9 @@
       <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Walk / strafe</dd>
       <dt><kbd>Shift</kbd> / <kbd>Space</kbd></dt><dd>Run / jump</dd>
       <dt><kbd>&larr;</kbd> <kbd>&rarr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt><dd>Look around</dd>
-      <dt><kbd>F</kbd></dt><dd>Strike a grunt in front of you</dd>
-      <dt><kbd>Esc</kbd></dt><dd>Settings menu (graphics &amp; audio)</dd>
+      <dt>Mouse</dt><dd>Look around (click the canvas to capture it; <kbd>Esc</kbd> releases it)</dd>
+      <dt><kbd>F</kbd> / left button</dt><dd>Strike a grunt in front of you</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Settings menu (graphics, audio &amp; mouse); click or use the wheel on a row to change it</dd>
       <dt><kbd>Tab</kbd></dt><dd>Cycle portal visibility debug overlay (rooms seen / all rooms)</dd>
       <dt><kbd>F1</kbd>–<kbd>F4</kbd></dt><dd>Toggle lighting, fog, sky, and entities</dd>
     </dl>
@@ -191,6 +192,8 @@
     }
   });
   canvasElement.addEventListener('click', function () { canvasElement.focus(); });
+  // The right button is the game's, not the browser's menu.
+  canvasElement.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 </script>
 
 {{{ SCRIPT }}}

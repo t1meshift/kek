@@ -9,6 +9,8 @@ for main_sdl.c, so a frame here is a frame there.
 
     game_headless [--assets DIR] [--storage DIR] [--frames N] [--dt MS] [--scale N]
                       [--hold KEY[:FROM[-TO]]]... [--shot [FRAME:]PATH]...
+                      [--mouse DX,DY[:FROM[-TO]]]... [--cursor X,Y[:FRAME]]...
+                      [--click BUTTON[:FROM[-TO]]]... [--wheel STEPS:FRAME]...
                       [--profile PATH]
 
   --assets DIR   where assets are looked up, default ./assets/
@@ -21,6 +23,19 @@ for main_sdl.c, so a frame here is a frame there.
                  them. KEY is a letter, a digit, space, enter, escape, tab,
                  backspace, up, down, left, right, lshift, rshift, lctrl, rctrl,
                  lalt, ralt, f1..f12, or a scancode number (kek_keyboard.h)
+  --mouse DX,DY:A-B  relative mouse motion of DX,DY device units (kek_mouse_motion,
+                 signed; right and down are positive) fed on every update A..B;
+                 :N once, on update N; without a range, on every update. The game
+                 only looks with it while it holds the mouse captured, as it
+                 does outside its menu
+  --cursor X,Y:N the absolute cursor, in frame pixels (kek_mouse_position),
+                 from update N on; without :N, from the start. Repeat it to
+                 move the cursor later
+  --click BUTTON:A-B  a mouse button, left, right or middle, held through
+                 updates A..B; BUTTON:A taps it on update A; BUTTON alone,
+                 for the whole run. Like --hold
+  --wheel S:N    S wheel steps (kek_mouse_wheel; positive is away from the
+                 user) on update N
   --shot N:PATH  writes frame N, counted from 0, to PATH. Without N, the last
                  frame. Without any --shot, the last frame goes to shot.png
   --profile PATH writes the profiler's frames, averaged, to PATH, - for
@@ -51,6 +66,7 @@ picture, which is quicker to compare than two PNGs.
 
 #define HL_MAX_HOLDS 64
 #define HL_MAX_SHOTS 64
+#define HL_MAX_MOUSE 64
 #define HL_PATH_MAX 1024
 
 typedef struct HL_Hold {
@@ -58,6 +74,28 @@ typedef struct HL_Hold {
     long from;
     long to; /* inclusive */
 } HL_Hold;
+
+typedef struct HL_Move {
+    long dx, dy;
+    long from;
+    long to; /* inclusive */
+} HL_Move;
+
+typedef struct HL_Cursor {
+    long x, y;
+    long from;
+} HL_Cursor;
+
+typedef struct HL_Click {
+    int button;
+    long from;
+    long to; /* inclusive */
+} HL_Click;
+
+typedef struct HL_Wheel {
+    long steps;
+    long frame;
+} HL_Wheel;
 
 typedef struct HL_Shot {
     long frame; /* -1: the last one */
@@ -71,6 +109,10 @@ static FS_AssetProvider APP_ASSETS;
 static FS_AssetProvider APP_STORAGE;
 static HL_Hold HL_HOLDS[HL_MAX_HOLDS];
 static HL_Shot HL_SHOTS[HL_MAX_SHOTS];
+static HL_Move HL_MOVES[HL_MAX_MOUSE];
+static HL_Cursor HL_CURSORS[HL_MAX_MOUSE];
+static HL_Click HL_CLICKS[HL_MAX_MOUSE];
+static HL_Wheel HL_WHEELS[HL_MAX_MOUSE];
 static ProfileReport HL_PROFILE;
 static char HL_ASSET_ROOT[HL_PATH_MAX];
 static char HL_STORAGE_ROOT[HL_PATH_MAX];
@@ -206,10 +248,100 @@ static int hl_parse_shot_(const char* spec, HL_Shot* out) {
     return out->path[0] != '\0';
 }
 
+/* A whole number with an optional sign, or 0 with *end untouched. */
+static int hl_parse_signed_(const char* s, long* out, const char** end_out) {
+    char* end;
+    const char* digits = (s[0] == '-' || s[0] == '+') ? s + 1 : s;
+
+    if (!hl_is_digit_(digits[0])) {
+        return 0;
+    }
+    *out = strtol(s, &end, 10);
+    *end_out = end;
+    return 1;
+}
+
+/* The ":A-B", ":N" or nothing after a mouse spec, as for --hold. */
+static int hl_parse_range_(const char* p, long* from, long* to) {
+    if (*p == '\0') {
+        *from = 0;
+        *to = -1; /* to the end; fixed up once --frames is known */
+        return 1;
+    }
+    if (*p != ':') {
+        return 0;
+    }
+    *from = hl_parse_count_(p + 1, &p);
+    if (*from < 0) {
+        return 0;
+    }
+    if (*p == '\0') {
+        *to = *from;
+        return 1;
+    }
+    if (*p != '-') {
+        return 0;
+    }
+    *to = hl_parse_count_(p + 1, &p);
+    return *to >= *from && *p == '\0';
+}
+
+/* "DX,DY" and what follows it; 0 when it is not two numbers. */
+static const char* hl_parse_pair_(const char* s, long* a, long* b) {
+    const char* p;
+
+    if (!hl_parse_signed_(s, a, &p) || *p != ',') {
+        return NULL;
+    }
+    if (!hl_parse_signed_(p + 1, b, &p)) {
+        return NULL;
+    }
+    return p;
+}
+
+static int hl_parse_move_(const char* spec, HL_Move* out) {
+    const char* p = hl_parse_pair_(spec, &out->dx, &out->dy);
+
+    return p && hl_parse_range_(p, &out->from, &out->to);
+}
+
+static int hl_parse_cursor_(const char* spec, HL_Cursor* out) {
+    const char* p = hl_parse_pair_(spec, &out->x, &out->y);
+    long to;
+
+    return p && hl_parse_range_(p, &out->from, &to) && (*p == '\0' || to == out->from);
+}
+
+static int hl_parse_click_(const char* spec, HL_Click* out) {
+    static const char* const names[] = {"left", "right", "middle"};
+    const char* colon = strchr(spec, ':');
+    size_t n = colon ? (size_t)(colon - spec) : strlen(spec);
+
+    out->button = -1;
+    for (int i = 0; i < 3; ++i) {
+        if (hl_equal_nocase_(spec, names[i], n)) {
+            out->button = i;
+        }
+    }
+    return out->button >= 0 && hl_parse_range_(colon ? colon : spec + n, &out->from, &out->to);
+}
+
+static int hl_parse_wheel_(const char* spec, HL_Wheel* out) {
+    const char* p;
+    long to;
+
+    if (!hl_parse_signed_(spec, &out->steps, &p)) {
+        return 0;
+    }
+    return *p == ':' && hl_parse_range_(p, &out->frame, &to) && to == out->frame;
+}
+
 static void hl_usage_(const char* argv0) {
     (void)fprintf(stderr,
             "usage: %s [--assets DIR] [--storage DIR] [--frames N] [--dt MS] [--scale N]\n"
             "          [--hold KEY[:FROM[-TO]]]... [--shot [FRAME:]PATH]... [--profile PATH]\n"
+            "          [--mouse DX,DY[:FROM[-TO]]]... [--cursor X,Y[:FRAME]]...\n"
+            "          [--click BUTTON[:FROM[-TO]]]... [--wheel STEPS:FRAME]...\n"
             "See the comment at the top of main_headless.c.\n",
             argv0);
 }
@@ -273,6 +405,10 @@ int main(int argc, char** argv) {
     long scale = 1;
     int holds = 0;
     int shots = 0;
+    int moves = 0;
+    int cursors = 0;
+    int clicks = 0;
+    int wheels = 0;
     int failed = 0;
     const char* profile = NULL;
     uint8_t rgb[768];
@@ -319,6 +455,30 @@ int main(int argc, char** argv) {
                 return 2;
             }
             ++holds;
+        } else if (!strcmp(arg, "--mouse")) {
+            if (moves == HL_MAX_MOUSE || !hl_parse_move_(value, &HL_MOVES[moves])) {
+                (void)fprintf(stderr, "bad --mouse, or more than %d: %s\n", HL_MAX_MOUSE, value);
+                return 2;
+            }
+            ++moves;
+        } else if (!strcmp(arg, "--cursor")) {
+            if (cursors == HL_MAX_MOUSE || !hl_parse_cursor_(value, &HL_CURSORS[cursors])) {
+                (void)fprintf(stderr, "bad --cursor, or more than %d: %s\n", HL_MAX_MOUSE, value);
+                return 2;
+            }
+            ++cursors;
+        } else if (!strcmp(arg, "--click")) {
+            if (clicks == HL_MAX_MOUSE || !hl_parse_click_(value, &HL_CLICKS[clicks])) {
+                (void)fprintf(stderr, "bad --click, or more than %d: %s\n", HL_MAX_MOUSE, value);
+                return 2;
+            }
+            ++clicks;
+        } else if (!strcmp(arg, "--wheel")) {
+            if (wheels == HL_MAX_MOUSE || !hl_parse_wheel_(value, &HL_WHEELS[wheels])) {
+                (void)fprintf(stderr, "bad --wheel, or more than %d: %s\n", HL_MAX_MOUSE, value);
+                return 2;
+            }
+            ++wheels;
         } else if (!strcmp(arg, "--profile")) {
             profile = value;
         } else if (!strcmp(arg, "--shot")) {
@@ -350,6 +510,17 @@ int main(int argc, char** argv) {
     for (int h = 0; h < holds; ++h) {
         if (HL_HOLDS[h].to < 0) {
             HL_HOLDS[h].to = frames - 1;
+        }
+    }
+
+    for (int m = 0; m < moves; ++m) {
+        if (HL_MOVES[m].to < 0) {
+            HL_MOVES[m].to = frames - 1;
+        }
+    }
+    for (int c = 0; c < clicks; ++c) {
+        if (HL_CLICKS[c].to < 0) {
+            HL_CLICKS[c].to = frames - 1;
         }
     }
 
@@ -395,6 +566,34 @@ int main(int argc, char** argv) {
         for (int h = 0; h < holds; ++h) {
             if (HL_HOLDS[h].from == f) {
                 kek_key_down(e, HL_HOLDS[h].key);
+            }
+        }
+
+        /* Releases before presses here too, and the cursor before the buttons,
+           so a click lands where the cursor was put on the same update. */
+        for (int c = 0; c < clicks; ++c) {
+            if (HL_CLICKS[c].to + 1 == f) {
+                kek_mouse_button(e, HL_CLICKS[c].button, 0);
+            }
+        }
+        for (int c = 0; c < cursors; ++c) {
+            if (HL_CURSORS[c].from == f) {
+                kek_mouse_position(e, (int32_t)HL_CURSORS[c].x, (int32_t)HL_CURSORS[c].y);
+            }
+        }
+        for (int c = 0; c < clicks; ++c) {
+            if (HL_CLICKS[c].from == f) {
+                kek_mouse_button(e, HL_CLICKS[c].button, 1);
+            }
+        }
+        for (int m = 0; m < moves; ++m) {
+            if (HL_MOVES[m].from <= f && f <= HL_MOVES[m].to) {
+                kek_mouse_motion(e, (int32_t)HL_MOVES[m].dx, (int32_t)HL_MOVES[m].dy);
+            }
+        }
+        for (int w = 0; w < wheels; ++w) {
+            if (HL_WHEELS[w].frame == f) {
+                kek_mouse_wheel(e, (int32_t)HL_WHEELS[w].steps);
             }
         }
 

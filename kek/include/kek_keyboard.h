@@ -133,8 +133,8 @@ typedef enum KEK_scancode {
    bookkeeping: 192 bytes is not worth a static buffer and a pointer, and this
    way two engines do not share a keyboard. Read it through kek_key_held() and
    friends in kek.h — that is where the contract for when edges appear and
-   disappear is written down. Mouse and gamepad state would sit beside it in
-   the engine, not in here. */
+   disappear is written down. The mouse (kek_mouse.h) sits beside it in the
+   engine, and a gamepad would too. */
 typedef struct KEK_KeyboardState {
     uint8_t held[KEK_SCANCODE_SIZE / 8];
     uint8_t pressed[KEK_SCANCODE_SIZE / 8];

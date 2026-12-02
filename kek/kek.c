@@ -96,6 +96,9 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
     result.light.fullbright = 0;
     result.graphics = kek_graphics_settings_default();
     memset(&result.keyboard, 0, sizeof(result.keyboard));
+    kek_mouse_init_state_(&result.mouse, result.w, result.h);
+    result.input = kek_input_settings_default();
+    result.input_settings_version = 1u;
     result.quit_requested = 0;
     result.palette_version = 1u;
     result.audio = 0;
@@ -167,6 +170,7 @@ void kek_set_scene(KEK_engine *e, KEK_scene *scene) {
        from its own key_down callback would otherwise hand the triggering press
        straight to the new scene's first update. */
     kek_keyboard_consume_edges(e);
+    kek_mouse_consume_edges_(e);
 
     if (e->scene && e->scene->exit) {
         e->scene->exit(e->scene, e);
@@ -361,6 +365,8 @@ void kek_update(KEK_engine* e, float dt) {
        sees edges the old scene's update has already had. Every event from here
        to the next kek_update() belongs to the next update. */
     kek_keyboard_consume_edges(e);
+    kek_mouse_consume_edges_(e);
+    kek_mouse_consume_motion_(e);
 
     kek_apply_scene_switch_(e);
 }

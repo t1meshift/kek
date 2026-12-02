@@ -9,7 +9,8 @@ engine's entity pass (enemy.c), 3D then a 2D HUD, and everything loaded after
 an arena mark and freed at exit — so replace it piece by piece rather than
 starting from nothing.
 
-Controls: W/A/S/D walk, Shift runs, Space jumps, arrows look, F strikes, Tab
+Controls: W/A/S/D walk, Shift runs, Space jumps, the mouse or the arrows look,
+F or the left button strikes, Tab
 shows which rooms the portals let through (and, pressed again, draws them
 all). F1-F4 switch parts of the frame off; F5 shows where the frame goes, in
 a kek built with KEK_PROFILE, and F6 splits the triangles' time into setup, edges and spans.
@@ -350,6 +351,7 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
 
 static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
+    kek_mouse_set_captured(e, 0);
     kek_arena_release(e, s->mark);
     s->level.rooms_count = 0;
     s->instances_count = 0;
@@ -396,8 +398,15 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
     const float t = dt / 1000.f;
     KEK_RayHit hit;
+    int in_menu;
 
-    if (game_menu_update(&s->menu, e)) {
+    /* The mouse looks while playing and is a cursor in the menu: the platform
+       captures it (hides it, confines it, reports motion only) when asked. The
+       frame the menu closes is still "in the menu", so a click on Resume
+       does not strike. */
+    in_menu = game_menu_update(&s->menu, e);
+    kek_mouse_set_captured(e, !s->menu.open);
+    if (in_menu) {
         /* The menu holds the game still, and the music with it. */
         kek_music_pause(e->audio);
         game_main_profile_step_(s, e);
@@ -432,7 +441,7 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
         }
     }
 
-    if (kek_key_pressed(e, KEK_SCANCODE_F)) {
+    if (kek_key_pressed(e, KEK_SCANCODE_F) || kek_mouse_pressed(e, KEK_MOUSE_LEFT)) {
         (void)kek_audio_play_bank(e->audio, &s->sounds, "swing", 1.f, 0.f, 1.f);
         (void)game_enemies_strike(&s->enemies, e, game_player_eye(&s->player), game_player_forward(&s->player));
     }

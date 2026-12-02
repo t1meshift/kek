@@ -12,6 +12,10 @@ typedef struct GAME_Menu {
     int open;
     int selected;
     const KEK_SoundBank* sounds;
+    /* Where the mouse was at the last update: hovering selects a row only
+       when it has moved. */
+    int mouse_x;
+    int mouse_y;
 } GAME_Menu;
 
 /* Loads graphics and audio settings from GAME_SETTINGS_FILE via e->storage.

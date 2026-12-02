@@ -265,6 +265,8 @@ if(DJGPP)
     platform/dos/platform_dos_clock.c
     platform/dos/platform_dos_keyboard.h
     platform/dos/platform_dos_keyboard.c
+    platform/dos/platform_dos_mouse.h
+    platform/dos/platform_dos_mouse.c
     platform/dos/platform_dos_sb.h
     platform/dos/platform_dos_sb.c
     platform/platform_assets_fs.h

@@ -12,11 +12,16 @@ for main_headless.c.
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/html5.h>
+#endif
 #include "platform_assets_fs.h"
 #include <kek.h>
 #include <kek_audio.h>
+#include <kek_mouse.h>
 #include "game.h"
 
 /* 256 colours, one byte per pixel, which is what the engine's frame is. The
@@ -47,6 +52,11 @@ typedef struct App {
     uint32_t palette_version;
     uint64_t next_frame_ticks;
     uint64_t last_update_ticks;
+    /* What the game last asked of the mouse (kek_mouse_captured), to act only
+       when it changes, and the fractions of motion and wheel that did not
+       make a whole unit yet: SDL reports floats, the engine counts integers. */
+    int mouse_wanted;
+    float mouse_rem_x, mouse_rem_y, wheel_rem;
 } App;
 
 static App APP;
@@ -171,6 +181,83 @@ static void app_present(App* app) {
     SDL_RenderPresent(app->renderer);
 }
 
+/* A window position as a frame pixel, through the logical presentation that
+   scales and letterboxes the frame. The engine clamps what falls outside it. */
+static void app_mouse_position_(App* app, float window_x, float window_y) {
+    float x = 0.f, y = 0.f;
+
+    SDL_RenderCoordinatesFromWindow(app->renderer, window_x, window_y, &x, &y);
+    kek_mouse_position(&app->engine, (int32_t)floorf(x), (int32_t)floorf(y));
+}
+
+/* Relative mode is how a desktop captures the mouse and, under Emscripten,
+   pointer lock: motion without limit, cursor confined and still. */
+static void app_mouse_capture_(App* app, int on) {
+    (void)SDL_SetWindowRelativeMouseMode(app->window, on != 0);
+    if (!on) {
+        /* Where the cursor came back to, so the menu's own starts there. */
+        float x = 0.f, y = 0.f;
+
+        (void)SDL_GetMouseState(&x, &y);
+        app_mouse_position_(app, x, y);
+    }
+    app->mouse_rem_x = app->mouse_rem_y = 0.f;
+}
+
+/* After each update the platform obeys what the game asked: capture while it
+   plays, a free cursor in its menu. A browser grants pointer lock only to a
+   user gesture, so a request made here, with no click behind it, may be
+   refused; app_mouse_click_ asks again on the next one. */
+static void app_mouse_sync_(App* app) {
+    int want = kek_mouse_captured(&app->engine);
+
+    if (want != app->mouse_wanted) {
+        app->mouse_wanted = want;
+        app_mouse_capture_(app, want);
+    }
+}
+
+/* A click while the game wants the mouse and the platform does not have it:
+   focus was lost, or the browser dropped the lock (Escape), or it never
+   granted it. Returns 1 when the click was spent getting it back, so that it
+   does not also strike. The browser may leave SDL's flag on after the lock
+   went, hence the toggle there. */
+static int app_mouse_click_(App* app) {
+    if (!app->mouse_wanted) {
+        return 0;
+    }
+#ifdef __EMSCRIPTEN__
+    {
+        /* The browser's own word on the lock, not SDL's flag: toggling on
+           every click would drop and retake the lock on each strike. */
+        EmscriptenPointerlockChangeEvent st;
+
+        if (emscripten_get_pointerlock_status(&st) == EMSCRIPTEN_RESULT_SUCCESS && st.isActive) {
+            return 0;
+        }
+    }
+    app_mouse_capture_(app, 0);
+    app_mouse_capture_(app, 1);
+    return 1;
+#else
+    if (SDL_GetWindowRelativeMouseMode(app->window)) {
+        return 0;
+    }
+    app_mouse_capture_(app, 1);
+    return 1;
+#endif
+}
+
+/* SDL reports mouse buttons by its own numbers. */
+static int app_mouse_button_(uint8_t sdl_button) {
+    switch (sdl_button) {
+        case SDL_BUTTON_LEFT: return KEK_MOUSE_LEFT;
+        case SDL_BUTTON_RIGHT: return KEK_MOUSE_RIGHT;
+        case SDL_BUTTON_MIDDLE: return KEK_MOUSE_MIDDLE;
+        default: return -1;
+    }
+}
+
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     App* app = &APP;
 #ifdef __EMSCRIPTEN__
@@ -229,6 +316,10 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     SDL_SetRenderLogicalPresentation(app->renderer, app->engine.w, app->engine.h,
                                      SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
 
+    /* The game draws its own cursor where it wants one (its menu). */
+    (void)SDL_HideCursor();
+    app->mouse_wanted = 0;
+
     app->next_frame_ticks = SDL_GetTicks();
     app->last_update_ticks = app->next_frame_ticks;
     /* Does nothing unless kek was built with KEK_PROFILE (kek_profile.h). */
@@ -261,6 +352,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     if (kek_quit_requested(&app->engine)) {
         return SDL_APP_SUCCESS;
     }
+    app_mouse_sync_(app);
     app_audio_pump(app);
     kek_render(&app->engine);
     kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);
@@ -290,7 +382,41 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
             (void)SDL_ResumeAudioStreamDevice(app->audio_stream);
             app->audio_unlocked = 1;
         }
+        if (!app_mouse_click_(app)) {
+            kek_mouse_button(&app->engine, app_mouse_button_(event->button.button), 1);
+        }
         break;
+
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        kek_mouse_button(&app->engine, app_mouse_button_(event->button.button), 0);
+        break;
+
+        case SDL_EVENT_MOUSE_MOTION:
+        if (SDL_GetWindowRelativeMouseMode(app->window)) {
+            /* Captured: motion only, as the engine's own cursor stays put.
+               Motion made while free is not fed, or the first frame after a
+               menu would turn the view by wherever the cursor wandered. */
+            float sx = app->mouse_rem_x + event->motion.xrel;
+            float sy = app->mouse_rem_y + event->motion.yrel;
+            int32_t wx = (int32_t)sx;
+            int32_t wy = (int32_t)sy;
+
+            app->mouse_rem_x = sx - (float)wx;
+            app->mouse_rem_y = sy - (float)wy;
+            kek_mouse_motion(&app->engine, wx, wy);
+        } else {
+            app_mouse_position_(app, event->motion.x, event->motion.y);
+        }
+        break;
+
+        case SDL_EVENT_MOUSE_WHEEL: {
+            float sum = app->wheel_rem + event->wheel.y;
+            int32_t steps = (int32_t)sum;
+
+            app->wheel_rem = sum - (float)steps;
+            kek_mouse_wheel(&app->engine, steps);
+            break;
+        }
 
         case SDL_EVENT_KEY_UP:
         kek_key_up(&app->engine, event->key.scancode);

@@ -1,7 +1,9 @@
 /* The game's DOS platform layer: VGA mode 13h through DJGPP, on real or
    emulated 486/Pentium hardware. A copy of kek's demo/platform/dos/main_dos.c
    that takes its frame, memory and first scene from game.h, as main_sdl.c
-   does; platform_dos_keyboard.* are identical copies of the demo's.
+   does; platform_dos_keyboard.* are identical copies of the demo's. The
+   mouse (platform_dos_mouse.*, INT 33h, polled once a frame) is the game's
+   own addition.
 
    Mode 13h is exactly the engine's frame: 320x200, one byte a pixel, indexed
    into a 256-colour palette in the VGA DAC's own 0-63 range. Presenting is a
@@ -29,6 +31,7 @@
 #include "../profile_report.h"
 #include "platform_dos_clock.h"
 #include "platform_dos_keyboard.h"
+#include "platform_dos_mouse.h"
 #include "platform_dos_sb.h"
 #include <game.h>
 #include <kek.h>
@@ -64,6 +67,7 @@ typedef struct App {
     uint8_t* vga_fb; /* 0xA0000, through the near-pointer window */
     int graphics_mode_set;
     int keyboard_installed;
+    int mouse_installed;
     int nearptr_enabled;
     /* The profiler (kek_profile.h), when kek has it: every frame averaged
        into PROFILE.TXT at exit, for reading after a run on a machine with
@@ -182,6 +186,10 @@ static void app_shutdown_(void) {
         dos_keyboard_remove();
         APP.keyboard_installed = 0;
     }
+    if (APP.mouse_installed) {
+        dos_mouse_remove();
+        APP.mouse_installed = 0;
+    }
     if (APP.nearptr_enabled) {
         __djgpp_nearptr_disable();
         APP.nearptr_enabled = 0;
@@ -225,6 +233,8 @@ int main(void) {
         return 1;
     }
     app->keyboard_installed = 1;
+    /* No driver is no mouse, not an error: the game runs on the keyboard. */
+    app->mouse_installed = dos_mouse_install(&app->engine);
 
     profile_report_init(&app->profile);
     /* After game_init(), which loads kek.cfg and with it [audio] blaster;
@@ -249,6 +259,7 @@ int main(void) {
         last_update_ticks = ticks;
 
         dos_keyboard_pump(&app->engine);
+        dos_mouse_pump(&app->engine);
         kek_update(&app->engine, dt);
         if (kek_quit_requested(&app->engine)) {
             /* Keep owning IRQ1 until Escape is released, so an Escape repeat

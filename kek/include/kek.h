@@ -12,6 +12,7 @@ extern "C" {
 #include "kek_config.h"
 #include "kek_palette.h"
 #include "kek_keyboard.h"
+#include "kek_mouse.h"
 #include "kek_light.h"
 #include "kek_pool.h"
 #include "kek_math.h"
@@ -94,6 +95,9 @@ struct KEK_engine {
     KEK_light light;
     KEK_GraphicsSettings graphics;
     KEK_KeyboardState keyboard;
+    KEK_MouseState mouse;
+    KEK_InputSettings input;
+    uint32_t input_settings_version;
     uint8_t quit_requested;
     uint32_t palette_version;
     KEK_Audio* audio;

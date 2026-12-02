@@ -132,6 +132,7 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_entity.h
   kek/include/kek_level.h
   kek/include/kek_keyboard.h
+  kek/include/kek_mouse.h
   kek/include/kek_light.h
   kek/include/kek_macro.h
   kek/include/kek_math.h
@@ -175,6 +176,7 @@ set(KEK_ENGINE_SOURCES
   kek/kek_pool.c
   kek/kek_profile.c
   kek/kek_settings.c
+  kek/kek_mouse.c
   kek/kek_file_image.c
   kek/kek_file_model.c
   kek/kek_file_level.c

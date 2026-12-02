@@ -385,6 +385,15 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
     DX2-66 8.2 at 22050 stereo, 2.6 at 11025 mono 8-bit; DX4-100 5.5 and 1.7. The template still
     defaults to 22050 stereo everywhere; on a 486 11025 is the sane default, which wants a way to
     pick defaults per platform (or by CPU) without overriding a user's `kek.cfg`.
+  - *Music slows down below ~7 fps on DOS*: heard on the 486DX4-100 (the template runs 4–10 fps
+    there). The SB ring's lead is capped at half the ring (32 KB at 22050 stereo, ~185 ms); a
+    frame longer than that lets the DMA replay old data, `dos_sb_pump` resyncs the write position
+    past the cursor, and the frames the card played meanwhile were never mixed, so the song's
+    clock (frames mixed) falls behind real time and the tracker audibly slows, SFX stutter.
+    Fix in two parts: on a resync, advance the mixer by the skipped frames without mixing (a
+    public `kek_audio_skip()`; the muted path in `kek_audio_mix` already does it), so tempo holds
+    and a stall is a gap, not a slowdown; and a larger ring (the 16-bit channel takes 128 KB, the
+    8-bit 64 KB) so frames up to ~0.7 s never underrun.
   - *A real card*: nothing has been heard outside 86Box yet.
   - *An A/B tool*: the libopenmpt-vs-kek renderer that checked the player lived in a scratchpad;
     a `tools/` version would let any `.mod` be checked the same way.

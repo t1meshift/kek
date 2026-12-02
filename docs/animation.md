@@ -194,7 +194,7 @@ Not built now, but nothing above may rule it out:
 
 ## The prototype
 
-[demo/art/proto.blend](../demo/art/proto.blend), built by an agent through
+[template/art/proto.blend](../template/art/proto.blend), built by an agent through
 the Blender MCP on 2026-11-29 following the conventions above: a person of
 12 box parts on an 11-bone armature, parts parented to bones, nothing
 weighted. 144 triangles, 96 vertices (parts share none). Clips at 10 fps:
@@ -221,7 +221,7 @@ forearm.
 
 ## The grunt: a whole character
 
-[demo/art/grunt.blend](../demo/art/grunt.blend), built the same way on
+[template/art/grunt.blend](../template/art/grunt.blend), built the same way on
 2026-11-29, Tomb Raider 1 as the reference: 12 shaped rigid parts
 (hexagonal torso and pelvis tapering to the waist, tapered limbs, hands,
 feet, the textured test head) on a copy of the prototype's rig, playing its
@@ -252,7 +252,7 @@ Nothing special: UVs are shared by every frame, so a texture moves with the
 part it is on. A character is one atlas (one texture per model), with flat
 `pal_<N>` faces where a texture is not worth it. Shaped parts are unwrapped
 and painted by projection from a turnaround sheet, tested on a 72-triangle
-head ([demo/art/head.blend](../demo/art/head.blend)); the `kek-models` skill
+head ([template/art/head.blend](../template/art/head.blend)); the `kek-models` skill
 has the steps.
 
 ## Plan
@@ -266,11 +266,11 @@ has the steps.
    `kek_anim.h`, tested in `test_anim`. Drawing frame 0 is unchanged: the
    bench's 16 frame checksums match the previous commit.
 4. ~~`game_model_view --clip`, and the skill's animation section~~ — and the
-   grunt in the demo (`demo/assets/grunt.kmf`): 1 walk, 2 attack, 3 death.
+   grunt in the template/demo (`template/assets/grunt.kmf`).
 5. ~~Tags and attached models; the entity pass; an enemy in the
    template~~ — tags in KMF version 2 and `kek_anim_tag`, `tag_<name>`
    empties in the exporter, `kek_entity.h`; `tag_hand_r` on the grunt and a
-   club (`demo/art/club.blend`, 48 triangles) on it in the demo and in
+   club (`template/art/club.blend`, 48 triangles) on it in the template/demo.
    `game_model_view --attach`; two grunts in the template (`src/enemy.c`)
    that patrol, chase, swing — `hit` lands the blow, `step` kicks up dust —
    and die.

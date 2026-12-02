@@ -137,8 +137,8 @@ without asking. The MCP runs any Python you send, with no real sandbox.
 
 Boxes can take a texture per side. Anything shaped — a head, a hand, a
 creature — needs an unwrap, and the painting is done on pictures of the model,
-not on the unwrap. Tested on `demo/art/head.blend` (72 triangles, 64×64) and
-a whole character, `demo/art/grunt.blend` (248 triangles).
+not on the unwrap. Tested on `art/head.blend` (72 triangles, 64×64) and
+a whole character, `art/grunt.blend` (248 triangles).
 
 0. **Texture only where there is a drawing.** A face, a logo, buttons and a
    belt need texels; a sleeve, trousers, boots do not: give those faces a
@@ -202,7 +202,7 @@ a whole character, `demo/art/grunt.blend` (248 triangles).
 Characters are rigid parts, PS1 style: separate mesh objects, each parented
 to a bone of one armature, nothing weight-painted. The exporter bakes every
 frame into the model, so the engine draws a character in one call. Reference:
-`demo/art/grunt.blend` (kek's tree), 248 triangles, three clips.
+`art/grunt.blend` (template), 248 triangles, three clips.
 
 - **Conventions** (what `scripts/blender_to_kmf.py` reads):
   - the model is a collection `kek_<name>`: its meshes are the parts, its
@@ -245,8 +245,8 @@ frame into the model, so the engine draws a character in one call. Reference:
 
 A weapon in a hand is its own model drawn on the character's **tag**, a
 point with an orientation on every frame, so it swings with the clip without
-being part of it. Reference: `tag_hand_r` in `demo/art/grunt.blend` and the
-club in `demo/art/club.blend` (kek's tree).
+being part of it. Reference: `tag_hand_r` in `art/grunt.blend` and the
+club in `art/club.blend`.
 
 - **On the character**: an empty named `tag_<name>` (`tag_hand_r`,
   `tag_muzzle`) in the `kek_<name>` collection, parented to the bone it

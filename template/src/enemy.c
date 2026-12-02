@@ -1,7 +1,7 @@
 /*
 Grunts with clubs: the engine's entity pass (kek_entity.h) drawing and
 playing them, the game deciding what they do. assets/grunt.kmf and
-assets/club.kmf come from kek's demo/art/grunt.blend and club.blend through
+assets/club.kmf come from art/grunt.blend and art/club.blend through
 scripts/blender_to_kmf.py; the club is drawn on the grunt's tag hand_r, so it
 swings with the attack without the game placing it. Where grunts stand and
 patrol is the level's: its "grunt" instances, whose model is grunt.kmf.

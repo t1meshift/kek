@@ -36,7 +36,7 @@ jobs:
         with:
           # index.html, index.js and index.wasm — the assets are baked into the
           # module, so this is the whole site.
-          path: build-web/Release
+          path: build-web/template/Release
 
   deploy:
     needs: build

@@ -16,7 +16,7 @@
 
        kek_bench_raster [frames] [--dump FILE] [--assets DIR]
 
-   DIR holds the demo's cat.kmf and Dingus.kif; without it the scenes that
+   DIR holds cat.kmf and Dingus.kif (bench/assets/); without it the scenes that
    draw the cat are skipped.
 
    frames per round, default 100.
@@ -51,7 +51,7 @@
 /* _CRT0_FLAG_LOCK_MEMORY: every page present from the start, or 86Box can
    return from an INT with the stack moved, depending on the binary's
    layout; the reason is beside the same line in
-   demo/platform/dos/main_dos.c. <crt0.h> hides all of itself under strict
+   template/platform/dos/main_dos.c. <crt0.h> hides all of itself under strict
    C99, hence the number. */
 int _crt0_startup_flags = 0x1000;
 

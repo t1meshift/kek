@@ -41,7 +41,7 @@
 
 #ifdef __DJGPP__
 /* _CRT0_FLAG_LOCK_MEMORY, as in kek_bench_raster: see the line beside it in
-   demo/platform/dos/main_dos.c. */
+   template/platform/dos/main_dos.c. */
 int _crt0_startup_flags = 0x1000;
 
 /* <time.h> declares these only outside strict C99, which is how this builds. */

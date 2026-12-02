@@ -1,9 +1,9 @@
 name: Native
 
-# Builds the engine, the demo and the editor on the toolchains people actually
-# use, runs the engine's unit tests, and builds the demo again against the
-# installed package. web-demo.yml covers Emscripten and is deliberately
-# separate — it publishes, this one only checks.
+# Builds the engine, the template/demo and the editor on the toolchains people
+# actually use, runs the engine's unit tests, and builds the template again
+# against the installed package. web-demo.yml covers Emscripten and is
+# deliberately separate — it publishes, this one only checks.
 on:
   push:
     branches: [master]
@@ -74,7 +74,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-${{ matrix.os }}-${{ matrix.cc || 'msvc' }}-${{ hashFiles('CMakeLists.txt', 'demo/CMakeLists.txt', 'tools/kek_editor/CMakeLists.txt') }}
+          key: deps-${{ matrix.os }}-${{ matrix.cc || 'msvc' }}-${{ hashFiles('CMakeLists.txt', 'template/CMakeLists.txt', 'tools/kek_editor/CMakeLists.txt') }}
 
       - name: Configure
         env:
@@ -95,22 +95,14 @@ jobs:
         run: ctest --test-dir build --build-config Release --output-on-failure --no-tests=error
 
       # The library as a package, the way a game consumes it: installed, then
-      # the demo configured on its own and found through find_package(kek).
+      # the template configured on its own and found through find_package(kek).
       # SDL3_DIR points at the SDL3 the tree build fetched, which leaves its
       # package config in its build directory, so SDL3 is not built twice.
       - name: Install
         run: cmake --install build --config Release --prefix install
 
-      - name: Build the demo against the installed package
-        env:
-          CC: ${{ matrix.cc }}
-          CXX: ${{ matrix.cxx }}
-        run: |
-          cmake -S demo -B build-demo ${{ matrix.generator }} -DCMAKE_BUILD_TYPE=Release -DKEK_WERROR=${{ matrix.werror }} -DCMAKE_PREFIX_PATH="${{ github.workspace }}/install" -DSDL3_DIR="${{ github.workspace }}/build/_deps/sdl3-build"
-          cmake --build build-demo --config Release --parallel
-
-      # The game template the same way, as a game copied out of this tree
-      # would build it, and its headless smoke test run there.
+      # The game template / demo as a game copied out of this tree would build
+      # it, and its headless smoke test run there.
       - name: Build the template against the installed package
         env:
           CC: ${{ matrix.cc }}
@@ -131,7 +123,7 @@ jobs:
       - name: Configure core and tests
         run: >
           cmake -B build-sanitizers -DCMAKE_BUILD_TYPE=Debug
-          -DKEK_BUILD_DEMO=OFF -DKEK_BUILD_EDITOR=OFF -DKEK_BUILD_BENCH=OFF -DKEK_BUILD_TEMPLATE=OFF
+          -DKEK_BUILD_EDITOR=OFF -DKEK_BUILD_BENCH=OFF -DKEK_BUILD_TEMPLATE=OFF
           -DKEK_BUILD_TESTS=ON -DKEK_WERROR=ON
           -DCMAKE_C_FLAGS="-fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer"
       - name: Build
@@ -171,7 +163,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-tidy-ubuntu-24.04-${{ hashFiles('CMakeLists.txt', 'demo/CMakeLists.txt', 'tools/kek_editor/CMakeLists.txt') }}
+          key: deps-tidy-ubuntu-24.04-${{ hashFiles('CMakeLists.txt', 'template/CMakeLists.txt', 'tools/kek_editor/CMakeLists.txt') }}
 
       # clang-tidy needs compile_commands.json, which CMAKE_EXPORT_COMPILE_COMMANDS
       # writes; the build has to run first so generated headers exist.
@@ -188,7 +180,7 @@ jobs:
         run: |
           status=0
           run-clang-tidy-${CLANG_TIDY_VERSION} -p build -quiet \
-            '^${{ github.workspace }}/(kek|demo|template|tools|tests|bench)/' \
+            '^${{ github.workspace }}/(kek|template|tools|tests|bench)/' \
             > tidy.log 2>&1 || status=$?
           cat tidy.log
           echo "### clang-tidy ${CLANG_TIDY_VERSION}: $(grep -cE ': (warning|error): ' tidy.log) findings" >> "$GITHUB_STEP_SUMMARY"

@@ -339,24 +339,9 @@ need one.
 
 ## Tier 6 — Demo
 
-The game's own backlog lives with the game. The demo is one scene: a rotating cat, a tiled floor, a
-mirror, the animated grunt with its club, a sky, debug palette bars and camera coordinates
-([demo_scene_entry.c](demo/demo_scene_entry.c)).
-
-- **The demo is far under its frame rate on the Pentium 100.** `KEKDEMO.EXE --frames 300` (`f099512`):
-  73.0 ms a frame with the grunt, 63.4 without, 70.6 and 60.9 of it rendering. The bench's ~40 fps
-  were before the full-screen textured floor and the mirror, which draws the floor and the 608-triangle
-  cat a second time; the grunt is ~5 ms a draw, twice. Levers to measure, not guess: the mirror every
-  other frame or smaller, a cheaper floor, a lighter cat. None touches the engine.
-
-- **Cleanup once entities exist**: the dead `if (!e->assets)` at
-  [demo_scene_entry.c#L69](demo/demo_scene_entry.c#L69) and the commented-out multi-model draw.
-  `DEMO_init_scene()` ([demo_scene_loader.c](demo/demo_scene_loader.c)) is a switch with one case;
-  `DEMO_SCENETAG_MENU` and `DEMO_SCENETAG_SETTINGS` in [demo_tag.h](demo/include/demo_tag.h) were
-  never implemented. Implement them or delete them.
-- **Camera and scene in one function.** `DEMO_EntryScene_update` still moves the camera and runs the
-  scene together. The template's player is split out (`05e875b`); the demo's free camera could be
-  the same, if the demo is kept as more than a rendering showcase.
+Nothing open: `template/` (multi-room level, baked light, portals, sky, animated grunts, sprites,
+SFX/music, settings menu, and a 32×32 render-to-texture mirror behind the spawn) now serves as
+the demo as well, and the old `demo/` scene has been removed.
 
 ## Tier 7 — Later
 

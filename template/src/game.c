@@ -57,6 +57,14 @@ static const char* const GAME_SKY_FACES[KEK_SKY_FACES] = {
 #define GAME_PYRAMIDS_MAX 4
 #define GAME_POTIONS_MAX 4
 #define GAME_PICKUP_SIZE 0.5f
+/* Low-res mirror mounted on the hall's south wall behind the spawn (z = -6).
+   Rendered into a 32x32 target only while the player is in the hall and
+   looking toward it, so spawn and the rest of the level pay nothing for it. */
+#define GAME_MIRROR_SIZE 32u
+#define GAME_MIRROR_Z (-5.90f)
+#define GAME_MIRROR_HALF 1.1f
+#define GAME_MIRROR_FRAME_HALF 1.22f
+static const KEK_FVec3 GAME_MIRROR_POSITION = {0.f, 1.7f, GAME_MIRROR_Z};
 
 typedef struct GAME_Pickup {
     KEK_FVec3 position;
@@ -88,6 +96,9 @@ typedef struct GAME_MainScene {
     KEK_Sky sky;
     GAME_Player player;
     KEK_ModelHandle pyramid;
+    KEK_ModelHandle mirror_model;
+    KEK_ModelHandle mirror_frame;
+    KEK_TextureHandle mirror_texture;
     KEK_Transform3D pyramids[GAME_PYRAMIDS_MAX];
     uint16_t pyramid_rooms[GAME_PYRAMIDS_MAX];
     int pyramids_count;
@@ -155,6 +166,92 @@ static KEK_ModelHandle game_make_pyramid_(KEK_engine* e) {
     return handle;
 }
 
+/* A +Z-facing square on the hall's south wall. U is flipped horizontally
+   because the reflected camera looks toward +Z while the player faces -Z. */
+static void game_make_mirror_(GAME_MainScene* s, KEK_engine* e) {
+    static const KEK_FVec3 positions[4] = {
+        { GAME_MIRROR_HALF,  GAME_MIRROR_HALF, 0.f},
+        {-GAME_MIRROR_HALF,  GAME_MIRROR_HALF, 0.f},
+        {-GAME_MIRROR_HALF, -GAME_MIRROR_HALF, 0.f},
+        { GAME_MIRROR_HALF, -GAME_MIRROR_HALF, 0.f}
+    };
+    static const KEK_FVec3 frame_positions[4] = {
+        { GAME_MIRROR_FRAME_HALF,  GAME_MIRROR_FRAME_HALF, 0.f},
+        {-GAME_MIRROR_FRAME_HALF,  GAME_MIRROR_FRAME_HALF, 0.f},
+        {-GAME_MIRROR_FRAME_HALF, -GAME_MIRROR_FRAME_HALF, 0.f},
+        { GAME_MIRROR_FRAME_HALF, -GAME_MIRROR_FRAME_HALF, 0.f}
+    };
+    KEK_model* mirror;
+    KEK_model* frame;
+
+    s->mirror_texture = KEK_TEXTURE_HANDLE_INVALID;
+    s->mirror_model = KEK_MODEL_HANDLE_INVALID;
+    s->mirror_frame = KEK_MODEL_HANDLE_INVALID;
+
+    s->mirror_texture = kek_texture_create(e, GAME_MIRROR_SIZE, GAME_MIRROR_SIZE);
+    if (s->mirror_texture == KEK_TEXTURE_HANDLE_INVALID) {
+        return;
+    }
+    s->mirror_model = kek_model_create(e, 4, 2, 4, KEK_MODEL_FACE_UVS);
+    mirror = kek_model_get(e, s->mirror_model);
+    if (!mirror) {
+        kek_texture_destroy(e, s->mirror_texture);
+        s->mirror_texture = KEK_TEXTURE_HANDLE_INVALID;
+        return;
+    }
+    kek_model_quantise(mirror, positions);
+    mirror->faces[0] = (KEK_model_face){0, 1, 2};
+    mirror->faces[1] = (KEK_model_face){0, 2, 3};
+    mirror->uvs[0] = (KEK_FVec2){1.f, 0.f};
+    mirror->uvs[1] = (KEK_FVec2){0.f, 0.f};
+    mirror->uvs[2] = (KEK_FVec2){0.f, 1.f};
+    mirror->uvs[3] = (KEK_FVec2){1.f, 1.f};
+    mirror->face_uvs[0] = (KEK_model_face_uv){0, 1, 2};
+    mirror->face_uvs[1] = (KEK_model_face_uv){0, 2, 3};
+    mirror->texture = s->mirror_texture;
+
+    s->mirror_frame = kek_model_create(e, 4, 2, 0, KEK_MODEL_FACE_COLORS);
+    frame = kek_model_get(e, s->mirror_frame);
+    if (frame) {
+        kek_model_quantise(frame, frame_positions);
+        frame->faces[0] = (KEK_model_face){0, 1, 2};
+        frame->faces[1] = (KEK_model_face){0, 2, 3};
+        frame->face_colors[0] = 8;
+        frame->face_colors[1] = 8;
+    }
+}
+
+/* True when the player stands in the hall in front of the mirror and at least
+   one corner or the centre lies within a generous forward view cone. */
+static int game_mirror_visible_(const GAME_MainScene* s, const KEK_camera* camera) {
+    static const float offsets[5][2] = {
+        {0.f, 0.f},
+        { GAME_MIRROR_HALF,  GAME_MIRROR_HALF},
+        {-GAME_MIRROR_HALF,  GAME_MIRROR_HALF},
+        {-GAME_MIRROR_HALF, -GAME_MIRROR_HALF},
+        { GAME_MIRROR_HALF, -GAME_MIRROR_HALF}
+    };
+    KEK_FVec3 forward;
+
+    if (s->level.rooms_count <= GAME_ROOM_HALL || camera->position.z <= GAME_MIRROR_Z + 0.1f) {
+        return 0;
+    }
+    if (kek_level_locate(&s->level, camera->position, s->level.camera_room) != GAME_ROOM_HALL) {
+        return 0;
+    }
+    forward = game_player_forward(&s->player);
+    for (int i = 0; i < 5; ++i) {
+        float dx = GAME_MIRROR_POSITION.x + offsets[i][0] - camera->position.x;
+        float dy = GAME_MIRROR_POSITION.y + offsets[i][1] - camera->position.y;
+        float dz = GAME_MIRROR_POSITION.z - camera->position.z;
+        float len = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (len > 0.f && (dx * forward.x + dy * forward.y + dz * forward.z) > 0.35f * len) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
 
@@ -184,6 +281,7 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
          KEK_ModelHandle cat = kek_file_model_load(e, "cat.kmf");
        An invalid handle means the file is missing or broken. */
     s->pyramid = game_make_pyramid_(e);
+    game_make_mirror_(s, e);
     s->pyramids_count = 0;
     s->pickups_count = 0;
     /* The sprites, then the grunts' clubs and dust. A set that does not load
@@ -262,6 +360,9 @@ static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
     memset(&s->enemies, 0, sizeof s->enemies);
     s->potions_count = 0;
     s->pyramid = KEK_MODEL_HANDLE_INVALID;
+    s->mirror_model = KEK_MODEL_HANDLE_INVALID;
+    s->mirror_frame = KEK_MODEL_HANDLE_INVALID;
+    s->mirror_texture = KEK_TEXTURE_HANDLE_INVALID;
 }
 
 /* A potion is 0.5 wide and 0.75 high, standing on its position. */
@@ -493,67 +594,113 @@ static void game_profile_overlay_(const GAME_MainScene* s, KEK_engine* e) {
     }
 }
 
+static void game_render_world_(GAME_MainScene* s, KEK_engine* e, int draw_mirror) {
+    KEK_model* cube = kek_model_get(e, kek_default_cube_model_handle(e));
+    KEK_model* pyramid = kek_model_get(e, s->pyramid);
+    KEK_light light;
+
+    /* The rooms the portals let the camera see, and only those: after
+       this, level.seen says which, for everything else in them. */
+    kek_level_draw(e, &s->level);
+    /* Props take the baked light and the fog of the room they are in,
+       as the entity pass does for the grunts; the light set in enter()
+       is what is left for a level without baked light. */
+    light = e->light;
+    if (s->off_things) {
+        pyramid = 0;
+        cube = 0;
+    }
+    for (int i = 0; pyramid && i < s->pyramids_count; ++i) {
+        if (game_level_seen_(&s->level, s->pyramid_rooms[i])) {
+            (void)kek_level_light_room(e, &s->level, s->pyramid_rooms[i]);
+            (void)kek_level_fog_room(e, &s->level, s->pyramid_rooms[i]);
+            kek_3d_draw_model(e, pyramid, s->pyramids[i]);
+        }
+    }
+    for (int i = 0; cube && i < s->pickups_count; ++i) {
+        const GAME_Pickup* p = &s->pickups[i];
+        KEK_FVec3 at = p->position;
+        if (p->taken || !game_level_seen_(&s->level, p->room)) {
+            continue;
+        }
+        at.y += 0.1f * sinf(2.f * s->elapsed + (float)i);
+        (void)kek_level_light_room(e, &s->level, p->room);
+        (void)kek_level_fog_room(e, &s->level, p->room);
+        kek_3d_draw_model(e, cube, (KEK_Transform3D){
+            at, {0.3f, p->spin * s->elapsed, 0.f},
+            {GAME_PICKUP_SIZE, GAME_PICKUP_SIZE, GAME_PICKUP_SIZE}});
+    }
+    if (draw_mirror) {
+        KEK_model* mirror = kek_model_get(e, s->mirror_model);
+        KEK_model* frame = kek_model_get(e, s->mirror_frame);
+        /* The reflection already carries the scene's light and fog, so draw
+           the mirror quad unlit and unfogged. */
+        kek_3d_set_light(e, light.direction, 1.f);
+        kek_3d_set_light_brightness(e, 1.f);
+        kek_3d_set_fog(e, 0.f, 0.f);
+        if (frame) {
+            KEK_FVec3 frame_pos = GAME_MIRROR_POSITION;
+            frame_pos.z -= 0.04f;
+            kek_3d_draw_model(e, frame, (KEK_Transform3D){frame_pos, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}});
+        }
+        if (mirror) {
+            kek_3d_draw_model(e, mirror, (KEK_Transform3D){GAME_MIRROR_POSITION, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}});
+        }
+    }
+    e->light = light;
+    if (!s->off_things) {
+        game_enemies_draw(&s->enemies, e, &s->level);
+        /* Sprites after the world and before the sky, which fills what
+           is left; each in its room's light and fog. */
+        kek_sprite_draw_level(e, s->potions, (uint16_t)s->potions_count, &s->level);
+    }
+    /* Last of the 3D: it fills only what nothing above drew, so it
+       costs the sky that shows, and no background has to be cleared to
+       a colour first. Where no room seen is open, in the hall facing
+       away from the corridor, nothing is left for it, and the call and
+       its scan of the depth buffer are skipped. A level that did not
+       load draws nothing, so the sky is all there is. */
+    if (kek_level_sky_seen(&s->level) || s->level.rooms_count == 0) {
+        kek_3d_draw_sky(e, &s->sky);
+    }
+}
+
 /* The frame arrives cleared to palette index 0 with an empty depth buffer.
    3D first, the sky into whatever the world left empty, then 2D on top: 2D
    does not test or write depth. */
 static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
     KEK_camera camera = game_player_camera(&s->player);
-    KEK_model* cube = kek_model_get(e, kek_default_cube_model_handle(e));
-    KEK_model* pyramid = kek_model_get(e, s->pyramid);
     KEK_FVec3 feet = game_player_feet(&s->player);
-    KEK_light light;
     int cx = e->w / 2, cy = e->h / 2;
+    int mirror_ready = 0;
     char hud[96];
 
+    if (s->mirror_texture != KEK_TEXTURE_HANDLE_INVALID && s->mirror_model != KEK_MODEL_HANDLE_INVALID
+        && game_mirror_visible_(s, &camera)
+        && kek_target_bind(e, s->mirror_texture, KEK_TARGET_CLEAR_COLOR)) {
+        KEK_camera reflected = camera;
+        uint16_t saved_room = s->level.camera_room;
+        KEK_FVec3 saved_at = s->level.camera_at;
+
+        /* Place the reflected view just inside the hall in front of the
+           mirror so portal culling starts from the hall and the south wall
+           does not block the camera. */
+        reflected.position.z = GAME_MIRROR_Z + 0.05f;
+        reflected.rotation = game_player_rotation(3.14159265f - s->player.yaw, s->player.pitch);
+        s->level.camera_room = GAME_ROOM_HALL;
+        s->level.camera_at = reflected.position;
+        if (kek_3d_begin_view(e, &reflected)) {
+            game_render_world_(s, e, 0);
+            mirror_ready = 1;
+        }
+        s->level.camera_room = saved_room;
+        s->level.camera_at = saved_at;
+        kek_target_restore(e);
+    }
+
     if (kek_3d_begin_view(e, &camera)) {
-        /* The rooms the portals let the camera see, and only those: after
-           this, level.seen says which, for everything else in them. */
-        kek_level_draw(e, &s->level);
-        /* Props take the baked light and the fog of the room they are in,
-           as the entity pass does for the grunts; the light set in enter()
-           is what is left for a level without baked light. */
-        light = e->light;
-        if (s->off_things) {
-            pyramid = 0;
-            cube = 0;
-        }
-        for (int i = 0; pyramid && i < s->pyramids_count; ++i) {
-            if (game_level_seen_(&s->level, s->pyramid_rooms[i])) {
-                (void)kek_level_light_room(e, &s->level, s->pyramid_rooms[i]);
-                (void)kek_level_fog_room(e, &s->level, s->pyramid_rooms[i]);
-                kek_3d_draw_model(e, pyramid, s->pyramids[i]);
-            }
-        }
-        for (int i = 0; cube && i < s->pickups_count; ++i) {
-            const GAME_Pickup* p = &s->pickups[i];
-            KEK_FVec3 at = p->position;
-            if (p->taken || !game_level_seen_(&s->level, p->room)) {
-                continue;
-            }
-            at.y += 0.1f * sinf(2.f * s->elapsed + (float)i);
-            (void)kek_level_light_room(e, &s->level, p->room);
-            (void)kek_level_fog_room(e, &s->level, p->room);
-            kek_3d_draw_model(e, cube, (KEK_Transform3D){
-                at, {0.3f, p->spin * s->elapsed, 0.f},
-                {GAME_PICKUP_SIZE, GAME_PICKUP_SIZE, GAME_PICKUP_SIZE}});
-        }
-        e->light = light;
-        if (!s->off_things) {
-            game_enemies_draw(&s->enemies, e, &s->level);
-            /* Sprites after the world and before the sky, which fills what
-               is left; each in its room's light and fog. */
-            kek_sprite_draw_level(e, s->potions, (uint16_t)s->potions_count, &s->level);
-        }
-        /* Last of the 3D: it fills only what nothing above drew, so it
-           costs the sky that shows, and no background has to be cleared to
-           a colour first. Where no room seen is open, in the hall facing
-           away from the corridor, nothing is left for it, and the call and
-           its scan of the depth buffer are skipped. A level that did not
-           load draws nothing, so the sky is all there is. */
-        if (kek_level_sky_seen(&s->level) || s->level.rooms_count == 0) {
-            kek_3d_draw_sky(e, &s->sky);
-        }
+        game_render_world_(s, e, mirror_ready);
     }
 
     /* The 2D from here on, for the profiler (kek_profile.h). */

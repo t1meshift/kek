@@ -4,11 +4,12 @@ project(kek VERSION 0.1.0 LANGUAGES C)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 include(GNUInstallDirs)
 
-# The library is what this project ships. The demo and the editor are projects
-# of their own that consume it the way a game would (demo/CMakeLists.txt,
-# tools/kek_editor/CMakeLists.txt); in this tree they are added at the end as
-# subdirectories, and they are off when kek is itself someone's subdirectory.
-# PROJECT_IS_TOP_LEVEL would say the same, from CMake 3.21.
+# The library is what this project ships. The template (which also serves as
+# the demo) and the editor are projects of their own that consume it the way
+# a game would (template/CMakeLists.txt, tools/kek_editor/CMakeLists.txt); in
+# this tree they are added at the end as subdirectories, and they are off when
+# kek is itself someone's subdirectory. PROJECT_IS_TOP_LEVEL would say the
+# same, from CMake 3.21.
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
   set(KEK_IS_TOP_LEVEL ON)
 else()
@@ -36,12 +37,10 @@ else()
 endif()
 option(KEK_BUILD_TESTS "Build the engine's unit tests (tests/) and register them with CTest" ${KEK_DESKTOP_DEFAULT})
 option(KEK_BUILD_BENCH "Build the benchmarks (bench/)" ${KEK_DESKTOP_DEFAULT})
-option(KEK_BUILD_DEMO "Build the demo (demo/) against this tree's kek" ${KEK_IS_TOP_LEVEL})
 option(KEK_BUILD_EDITOR "Build the editor (tools/kek_editor/) against this tree's kek" ${KEK_DESKTOP_DEFAULT})
-# The starter game a new one is copied from. Built here so that it keeps
-# compiling against the engine it is copied with; off in the browser, where its
-# page would land on the demo's index.html.
-option(KEK_BUILD_TEMPLATE "Build the game template (template/) against this tree's kek" ${KEK_DESKTOP_DEFAULT})
+# The starter game a new one is copied from, which also serves as the demo
+# (including the Emscripten web build).
+option(KEK_BUILD_TEMPLATE "Build the game template / demo (template/) against this tree's kek" ${KEK_IS_TOP_LEVEL})
 option(KEK_INSTALL "Generate install rules for kek and its CMake package" ${KEK_IS_TOP_LEVEL})
 
 if(KEK_BUILD_TESTS)
@@ -271,9 +270,6 @@ if(KEK_BUILD_BENCH)
 endif()
 
 ######## Consumers ########
-if(KEK_BUILD_DEMO)
-  add_subdirectory(demo)
-endif()
 if(KEK_BUILD_EDITOR)
   add_subdirectory(tools/kek_editor)
 endif()

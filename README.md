@@ -7,9 +7,8 @@ KEK is a 2D/3D software renderer/engine written in pure C99 with no dynamic allo
 
 ## Structure
 The library is the product; everything else consumes it.
-- `kek/` — the library: rasterization (2D and 3D), math, an arena for assets, model/image/palette/font handling, animated models (clips, events, tags) and an entity pass over them, brushes and box collision, and levels of rooms and portals drawn only as far as the camera can see, read from and written to `.klf` files. No platform code and no dependencies
-- `demo/` — a demo scene, its assets and the platform layers that run it: SDL3 on Windows, Linux and, through Emscripten, the browser; DOS; and a headless runner that writes frames as PNG. None of it is part of the library
-- `template/` — the starting point for a game: one scene, the SDL3 and headless platform layers, and a CMake project that builds against kek's source tree or its installed package. A game starts as a copy of it, in a repository of its own; [template/AGENTS.md](template/AGENTS.md) explains the engine from the game's side
+- `kek/` — the library: rasterization (2D and 3D), math, an arena for assets, model/image/palette/font handling, animated models (clips, events, tags) and an entity pass over them, brushes and box collision, levels of rooms and portals drawn only as far as the camera can see, sprites, and software-mixed audio + tracker music. No platform code and no dependencies
+- `template/` — both the live demo and the starting point for a game: a multi-room level with baked lighting, portals, sky, animated enemies, sprites, SFX/music, a 32×32 render-to-texture mirror behind the spawn, settings menu, SDL3 (desktop & Emscripten web), DOS (VGA + Sound Blaster) and headless platform layers, and a CMake project that builds against kek's source tree or its installed package. A game starts as a copy of it, in a repository of its own; [template/AGENTS.md](template/AGENTS.md) explains the engine from the game's side
 - `tools/kek_editor/` — an editor built on Dear ImGui (C++20) that links against the library. The shell and the tool-plugin architecture work; the scene and model tools are still stubs.
 
 `scripts/` holds the asset converters: `obj_to_kmf.py` (models), `bmp_to_kif.py` (images), `bdf_to_c.py` (fonts), `palette_to_bmp.py`, and `make_sky.py`, which writes the six faces of a sky.
@@ -22,14 +21,14 @@ The engine targets a Pentium and should still run on a 486DX, which settles a fe
 
 ## Building
 
-Requires CMake 3.20+ and a C99 / C++20 toolchain. The top-level `CMakeLists.txt` builds the library and its tests, and adds the demo and the editor, which are projects of their own (`demo/CMakeLists.txt`, `tools/kek_editor/CMakeLists.txt`); `-DKEK_BUILD_DEMO=OFF`, `-DKEK_BUILD_EDITOR=OFF` and `-DKEK_BUILD_TESTS=OFF` leave any of them out. Added to another project with `add_subdirectory`, it builds the library alone, as `kek::kek`. The demo and the editor use a system-wide SDL3 if you have one and build it from source otherwise; the editor always fetches Dear ImGui. A fresh clone needs no setup:
+Requires CMake 3.20+ and a C99 / C++20 toolchain. The top-level `CMakeLists.txt` builds the library and its tests, and adds the template/demo and the editor, which are projects of their own (`template/CMakeLists.txt`, `tools/kek_editor/CMakeLists.txt`); `-DKEK_BUILD_TEMPLATE=OFF`, `-DKEK_BUILD_EDITOR=OFF` and `-DKEK_BUILD_TESTS=OFF` leave any of them out. Added to another project with `add_subdirectory`, it builds the library alone, as `kek::kek`. The template and the editor use a system-wide SDL3 if you have one and build it from source otherwise; the editor always fetches Dear ImGui. A fresh clone needs no setup:
 
 ```sh
 cmake -B build
 cmake --build build
 ```
 
-Targets: `kek` (engine), `kek_demo` (the demo scene), `kek_editor` (editor), `kek_demo_sdl` (the runnable demo), `kek_demo_headless` (the demo without a window), and `game_sdl`/`game_headless` (the template). `-DKEK_BUILD_TEMPLATE=OFF` leaves the template out.
+Targets: `kek` (engine), `kek_editor` (editor), and `game_sdl`/`game_headless` (the template / demo). `-DKEK_BUILD_TEMPLATE=OFF` leaves the template out.
 
 [AGENTS.md](AGENTS.md) is the short version of how to work on this tree, for coding agents and people alike.
 
@@ -49,16 +48,16 @@ taskset -c 2 ./build/Release/kek_bench_raster 300
 
 `-DKEK_PROFILE=ON` builds kek with its profiler (`kek/include/kek_profile.h`): counters in the hot path (vertices, faces and where they went, triangles by path, rows, spans and pixels per loop, the level's walk) and time per stage from a clock the platform hands in. The bench then prints them under each scene, the headless runners write them with `--profile -`, the template shows them on F5 and the DOS layers write `PROFILE.TXT` at exit. Off, the engine's hooks expand to nothing and its code is what it was; a profiled build's own timings are a few per cent slower, so compare them only with each other.
 
-The demo resolves assets against the working directory, so run it from its output directory:
+The template/demo resolves assets against the working directory, so run it from its output directory:
 
 ```sh
-cd build/Debug && ./kek_demo_sdl
+cd build/template/Debug && ./game_sdl
 ```
 
-`kek_demo_headless` runs the same scene with no window, for a fixed number of steps with scripted keys, and writes the frames it is asked for as PNG with a CRC-32 of each. Same arguments, same pictures; the options are at the top of `demo/platform/headless/main_headless.c`:
+`game_headless` runs the same scene with no window, for a fixed number of steps with scripted keys, and writes the frames it is asked for as PNG with a CRC-32 of each. Same arguments, same pictures; the options are at the top of `template/platform/main_headless.c`:
 
 ```sh
-cd build/Debug && ./kek_demo_headless --frames 60 --hold w:0-59 --shot end.png --scale 2
+cd build/template/Debug && ./game_headless --frames 60 --hold w:0-59 --shot end.png --scale 2
 ```
 
 ### Using kek from another project
@@ -87,16 +86,16 @@ KEK_engine engine;
 kek_init(&engine, &(KEK_desc){ .width = 320, .height = 200 }, memory, sizeof memory);
 ```
 
-There are no per-model or per-texture limits: a model or a texture is as big as the arena has room for. `kek_arena_mark` and `kek_arena_release` free everything loaded since a mark at once, which is how a level's assets go away. `demo/` is a complete consumer and builds that way on its own:
+There are no per-model or per-texture limits: a model or a texture is as big as the arena has room for. `kek_arena_mark` and `kek_arena_release` free everything loaded since a mark at once, which is how a level's assets go away. `template/` is a complete consumer and builds that way on its own:
 
 ```sh
-cmake -S demo -B build-demo -DCMAKE_PREFIX_PATH=<prefix>
+cmake -S template -B build-template -DCMAKE_PREFIX_PATH=<prefix>
 ```
 
 ### Browser build
 
 The SDL3 platform layer also builds for the web through Emscripten, so the same
-`demo/platform/main_sdl.c` produces the desktop executable and the demo page. With
+`template/platform/main_sdl.c` produces the desktop executable and the demo page. With
 `emcc` on PATH:
 
 ```sh
@@ -104,12 +103,12 @@ emcmake cmake -B build-web -DCMAKE_BUILD_TYPE=Release
 cmake --build build-web
 ```
 
-That writes `build-web/Release/index.{html,js,wasm}` — the assets are embedded in
+That writes `build-web/template/Release/index.{html,js,wasm}` — the assets are embedded in
 the module, so the three files are the whole page. Serve them over HTTP (`file://`
 will not load the wasm):
 
 ```sh
-python3 -m http.server -d build-web/Release
+python3 -m http.server -d build-web/template/Release
 ```
 
 The page is built and published to GitHub Pages by `.github/workflows/web-demo.yml`

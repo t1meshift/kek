@@ -29,6 +29,8 @@ KEK_FVec3 game_player_feet(const GAME_Player* p);
 KEK_FVec3 game_player_eye(const GAME_Player* p);
 /* Unit vector the camera looks along. */
 KEK_FVec3 game_player_forward(const GAME_Player* p);
+/* Yaw-then-local-pitch angles in the engine's X, Y, Z Euler order. */
+KEK_FVec3 game_player_rotation(float yaw, float pitch);
 KEK_camera game_player_camera(const GAME_Player* p);
 
 #endif // GAME_PLAYER_H

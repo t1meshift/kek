@@ -98,7 +98,7 @@ KEK_FVec3 game_player_forward(const GAME_Player* p) {
 /* The engine applies Euler rotations X, then Y, then Z. A camera that turns
    by yaw and then tilts by pitch around its own sideways axis has to be
    converted, or pitching after a turn rolls the view instead. */
-static KEK_FVec3 game_player_rotation_(float yaw, float pitch) {
+KEK_FVec3 game_player_rotation(float yaw, float pitch) {
     float cy = cosf(yaw), sy = sinf(yaw);
     float cp = cosf(pitch), sp = sinf(pitch);
     float horizontal = sqrtf(cy * cy + sy * sy * sp * sp);
@@ -108,7 +108,7 @@ static KEK_FVec3 game_player_rotation_(float yaw, float pitch) {
 KEK_camera game_player_camera(const GAME_Player* p) {
     KEK_camera camera = KEK_DEFAULT_CAMERA;
     camera.position = game_player_eye(p);
-    camera.rotation = game_player_rotation_(p->yaw, p->pitch);
+    camera.rotation = game_player_rotation(p->yaw, p->pitch);
     camera.near_plane = 0.05f;
     camera.far_plane = 100.f;
     return camera;

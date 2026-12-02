@@ -381,8 +381,10 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
 - **Audio on the target.** All three stages are in [Done](#done): the mixer and `.ksb` banks
   (`6671ff9`), the DOS Sound Blaster driver (`f3fce27`) and tracker music (`c5462f7`), heard in
   86Box 6.0 (Pentium 100) on an SB16 and an SB Pro 2. Remaining:
-  - *The 486*: the mixer's cost per frame, SFX and music together, at 11025 and 22050 Hz on the
-    DX2-66, before choosing the template's default rate there.
+  - *The 486's default rate*: measured in `22e8d49` (music + 4 PCM8 SFX, ms of a 30 fps frame):
+    DX2-66 8.2 at 22050 stereo, 2.6 at 11025 mono 8-bit; DX4-100 5.5 and 1.7. The template still
+    defaults to 22050 stereo everywhere; on a 486 11025 is the sane default, which wants a way to
+    pick defaults per platform (or by CPU) without overriding a user's `kek.cfg`.
   - *A real card*: nothing has been heard outside 86Box yet.
   - *An A/B tool*: the libopenmpt-vs-kek renderer that checked the player lived in a scratchpad;
     a `tools/` version would let any `.mod` be checked the same way.

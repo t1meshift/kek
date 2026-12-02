@@ -461,19 +461,76 @@ void test_a_textured_model_round_trips(void) {
     TEST_ASSERT_EQUAL_UINT16(2, texture->width);
     TEST_ASSERT_EQUAL_UINT16(2, texture->height);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(TEXTURE_PIXELS, texture->data, sizeof(TEXTURE_PIXELS));
-    TEST_ASSERT_EQUAL_UINT8(1, mdl->owns_texture);
 
     TEST_ASSERT_EQUAL_INT(free_models - 1, kek_test_free_models(&e));
     TEST_ASSERT_EQUAL_INT(free_textures - 1, kek_test_free_textures(&e));
 }
 
-void test_destroying_a_loaded_model_gives_back_both_slots_and_their_memory(void) {
-    write_kmf();
-    kek_model_destroy(&e, load());
+/* The texture was loaded by name and may be another model's too, so it
+   stays: a release to a mark gives back both. */
+void test_destroying_a_loaded_model_leaves_its_texture_to_the_mark(void) {
+    KEK_ArenaMark mark = kek_arena_mark(&e);
+    KEK_ModelHandle model;
+    KEK_TextureHandle texture;
 
+    write_kmf();
+    model = load();
+    texture = kek_model_get(&e, model)->texture;
+    kek_model_destroy(&e, model);
     TEST_ASSERT_EQUAL_INT(free_models, kek_test_free_models(&e));
+    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, texture));
+    TEST_ASSERT_EQUAL_INT(free_textures - 1, kek_test_free_textures(&e));
+
+    kek_arena_release(&e, mark);
+    TEST_ASSERT_NULL(kek_texture_get(&e, texture));
     TEST_ASSERT_EQUAL_INT(free_textures, kek_test_free_textures(&e));
     TEST_ASSERT_EQUAL_size_t(free_bytes, kek_arena_available(&e));
+}
+
+/* Two models naming one KIF draw with one texture, loaded once; destroying
+   either leaves it for the other. */
+void test_two_models_naming_one_texture_share_it(void) {
+    KEK_ModelHandle a;
+    KEK_ModelHandle b;
+    KEK_TextureHandle texture;
+    size_t after_a;
+
+    write_kmf();
+    a = load();
+    TEST_ASSERT_NOT_NULL(kek_model_get(&e, a));
+    texture = kek_model_get(&e, a)->texture;
+    after_a = kek_arena_available(&e);
+    b = load();
+    TEST_ASSERT_NOT_NULL(kek_model_get(&e, b));
+    TEST_ASSERT_EQUAL_UINT32(texture, kek_model_get(&e, b)->texture);
+    TEST_ASSERT_EQUAL_INT(free_textures - 1, kek_test_free_textures(&e));
+    /* The second model cost a model's block and nothing for its texture. */
+    TEST_ASSERT_EQUAL_size_t(free_bytes - after_a - KEK_MEMORY_ROUND_(sizeof(TEXTURE_PIXELS) + sizeof("tex.kif"))
+                                 - KEK_MEMORY_ALIGN,
+                             after_a - kek_arena_available(&e));
+
+    kek_model_destroy(&e, a);
+    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, kek_model_get(&e, b)->texture));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(TEXTURE_PIXELS, kek_texture_get(&e, texture)->data, sizeof(TEXTURE_PIXELS));
+}
+
+/* A model loaded after a mark finds the texture another loaded before it,
+   and the release takes the model and leaves the texture. */
+void test_a_release_leaves_a_texture_found_from_before_the_mark(void) {
+    KEK_ModelHandle global;
+    KEK_ModelHandle level;
+    KEK_ArenaMark mark;
+
+    write_kmf();
+    global = load();
+    mark = kek_arena_mark(&e);
+    level = load();
+    TEST_ASSERT_NOT_NULL(kek_model_get(&e, level));
+
+    kek_arena_release(&e, mark);
+    TEST_ASSERT_NULL(kek_model_get(&e, level));
+    TEST_ASSERT_NOT_NULL(kek_model_get(&e, global));
+    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, kek_model_get(&e, global)->texture));
 }
 
 void test_a_bare_model_loads(void) {
@@ -490,7 +547,6 @@ void test_a_bare_model_loads(void) {
     TEST_ASSERT_EQUAL_UINT32(0, mdl->uvs_count);
     TEST_ASSERT_EQUAL_UINT32(0, mdl->face_uvs_count);
     TEST_ASSERT_EQUAL_UINT32(KEK_TEXTURE_HANDLE_INVALID, mdl->texture);
-    TEST_ASSERT_EQUAL_UINT8(0, mdl->owns_texture);
 
     TEST_ASSERT_EQUAL_INT(free_textures, kek_test_free_textures(&e));
 }
@@ -935,7 +991,9 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_documented_header_is_twenty_bytes);
     RUN_TEST(test_a_textured_model_round_trips);
-    RUN_TEST(test_destroying_a_loaded_model_gives_back_both_slots_and_their_memory);
+    RUN_TEST(test_destroying_a_loaded_model_leaves_its_texture_to_the_mark);
+    RUN_TEST(test_two_models_naming_one_texture_share_it);
+    RUN_TEST(test_a_release_leaves_a_texture_found_from_before_the_mark);
     RUN_TEST(test_a_bare_model_loads);
     RUN_TEST(test_normals_are_skipped_whatever_their_count);
     RUN_TEST(test_uv_indices_are_ignored_without_a_texture);

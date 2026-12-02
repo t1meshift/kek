@@ -26,9 +26,8 @@ void setUp(void) {
 void tearDown(void) {
 }
 
-/* A texture in the pool with known pixels, and a model that owns it — the
-   shape kek_file_model_load leaves behind for a textured model. */
-static KEK_ModelHandle make_owning_model(KEK_TextureHandle* out_texture) {
+/* A texture in the pool with known pixels, and a model drawn with it. */
+static KEK_ModelHandle make_textured_model(KEK_TextureHandle* out_texture) {
     KEK_TextureHandle texture = kek_texture_clone(&e, &SMALL_TEXTURE);
     KEK_ModelHandle model = kek_model_clone(&e, &KEK_CUBE_MODEL);
     KEK_model* mdl = kek_model_get(&e, model);
@@ -36,7 +35,6 @@ static KEK_ModelHandle make_owning_model(KEK_TextureHandle* out_texture) {
     TEST_ASSERT_NOT_EQUAL(KEK_TEXTURE_HANDLE_INVALID, texture);
     TEST_ASSERT_NOT_NULL(mdl);
     mdl->texture = texture;
-    mdl->owns_texture = 1;
     *out_texture = texture;
     return model;
 }
@@ -54,7 +52,6 @@ void test_init_provides_the_default_cube_and_texture(void) {
     TEST_ASSERT_EQUAL_UINT16(KEK_DEFAULT_TEXTURE.width, tex->width);
     TEST_ASSERT_EQUAL_UINT16(KEK_DEFAULT_TEXTURE.height, tex->height);
     TEST_ASSERT_EQUAL_UINT32(texture, mdl->texture);
-    TEST_ASSERT_EQUAL_UINT8(0, mdl->owns_texture);
 }
 
 void test_the_defaults_cannot_be_destroyed(void) {
@@ -100,7 +97,6 @@ void test_a_new_model_is_empty(void) {
     TEST_ASSERT_NULL(mdl->uvs);
     TEST_ASSERT_NULL(mdl->face_uvs);
     TEST_ASSERT_EQUAL_UINT32(KEK_TEXTURE_HANDLE_INVALID, mdl->texture);
-    TEST_ASSERT_EQUAL_UINT8(0, mdl->owns_texture);
 }
 
 void test_handles_that_were_never_issued_are_rejected(void) {
@@ -333,82 +329,46 @@ void test_a_clone_that_cannot_be_made_takes_nothing(void) {
     TEST_ASSERT_EQUAL_INT(free_textures, kek_test_free_textures(&e));
 }
 
-void test_destroying_a_model_releases_the_texture_it_owns(void) {
+/* A model never owns its texture: one loaded by name is shared and lives by
+   arena marks, one set by hand is the setter's (test_file_model has the
+   loaded kind). */
+void test_destroying_a_model_leaves_its_texture(void) {
     KEK_TextureHandle texture;
-    KEK_ModelHandle model;
+    KEK_ModelHandle model = make_textured_model(&texture);
     int free_textures = kek_test_free_textures(&e);
 
-    model = make_owning_model(&texture);
-    TEST_ASSERT_EQUAL_INT(free_textures - 1, kek_test_free_textures(&e));
-
     kek_model_destroy(&e, model);
-    TEST_ASSERT_NULL(kek_texture_get(&e, texture));
+    TEST_ASSERT_NULL(kek_model_get(&e, model));
+    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, texture));
     TEST_ASSERT_EQUAL_INT(free_textures, kek_test_free_textures(&e));
 }
 
-void test_destroying_a_model_leaves_a_texture_it_does_not_own(void) {
-    KEK_TextureHandle texture = kek_texture_clone(&e, &SMALL_TEXTURE);
-    KEK_ModelHandle model = kek_model_clone(&e, &KEK_CUBE_MODEL);
-
-    kek_model_get(&e, model)->texture = texture;
-    kek_model_destroy(&e, model);
-    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, texture));
-}
-
-void test_a_clone_shares_the_texture_but_not_its_ownership(void) {
+void test_a_clone_shares_the_texture(void) {
     KEK_TextureHandle texture;
-    KEK_ModelHandle original = make_owning_model(&texture);
+    KEK_ModelHandle original = make_textured_model(&texture);
     KEK_ModelHandle clone = kek_model_clone(&e, kek_model_get(&e, original));
     KEK_model* mdl = kek_model_get(&e, clone);
 
     TEST_ASSERT_NOT_NULL(mdl);
     TEST_ASSERT_EQUAL_UINT32(texture, mdl->texture);
-    TEST_ASSERT_EQUAL_UINT8(0, mdl->owns_texture);
-}
-
-void test_destroying_a_clone_does_not_release_the_texture(void) {
-    KEK_TextureHandle texture;
-    KEK_ModelHandle original = make_owning_model(&texture);
-    KEK_ModelHandle clone = kek_model_clone(&e, kek_model_get(&e, original));
-    int free_textures = kek_test_free_textures(&e);
-
-    kek_model_destroy(&e, clone);
-    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, texture));
-    TEST_ASSERT_EQUAL_INT(free_textures, kek_test_free_textures(&e));
-
-    /* The original still owns it, and still releases it. */
-    kek_model_destroy(&e, original);
-    TEST_ASSERT_NULL(kek_texture_get(&e, texture));
-    TEST_ASSERT_EQUAL_INT(free_textures + 1, kek_test_free_textures(&e));
-}
-
-void test_a_clone_outliving_the_original_holds_a_stale_texture_handle(void) {
-    KEK_TextureHandle texture;
-    KEK_TextureHandle replacement;
-    KEK_ModelHandle original = make_owning_model(&texture);
-    KEK_ModelHandle clone = kek_model_clone(&e, kek_model_get(&e, original));
 
     kek_model_destroy(&e, original);
-    TEST_ASSERT_NULL(kek_texture_get(&e, kek_model_get(&e, clone)->texture));
-
-    /* A new texture may take the released storage; the clone's handle must
-       not resolve to it, and destroying the clone must not release it. */
-    replacement = kek_texture_clone(&e, &SMALL_TEXTURE);
-    TEST_ASSERT_NOT_EQUAL(KEK_TEXTURE_HANDLE_INVALID, replacement);
-    TEST_ASSERT_NULL(kek_texture_get(&e, kek_model_get(&e, clone)->texture));
-    kek_model_destroy(&e, clone);
-    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, replacement));
+    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, mdl->texture));
 }
 
-void test_an_owner_whose_texture_was_released_elsewhere_does_not_release_its_successor(void) {
+void test_a_model_whose_texture_was_destroyed_holds_a_stale_handle(void) {
     KEK_TextureHandle texture;
     KEK_TextureHandle replacement;
-    KEK_ModelHandle model = make_owning_model(&texture);
+    KEK_ModelHandle model = make_textured_model(&texture);
 
     kek_texture_destroy(&e, texture);
+    TEST_ASSERT_NULL(kek_texture_get(&e, kek_model_get(&e, model)->texture));
+
+    /* A new texture may take the released storage; the model's handle must
+       not resolve to it, and destroying the model must not release it. */
     replacement = kek_texture_clone(&e, &SMALL_TEXTURE);
     TEST_ASSERT_NOT_EQUAL(KEK_TEXTURE_HANDLE_INVALID, replacement);
-
+    TEST_ASSERT_NULL(kek_texture_get(&e, kek_model_get(&e, model)->texture));
     kek_model_destroy(&e, model);
     TEST_ASSERT_NOT_NULL(kek_texture_get(&e, replacement));
 }
@@ -430,11 +390,8 @@ int main(void) {
     RUN_TEST(test_quantising_keeps_every_vertex_within_half_a_step);
     RUN_TEST(test_clone_copies_a_texture_into_storage_of_its_own);
     RUN_TEST(test_a_clone_that_cannot_be_made_takes_nothing);
-    RUN_TEST(test_destroying_a_model_releases_the_texture_it_owns);
-    RUN_TEST(test_destroying_a_model_leaves_a_texture_it_does_not_own);
-    RUN_TEST(test_a_clone_shares_the_texture_but_not_its_ownership);
-    RUN_TEST(test_destroying_a_clone_does_not_release_the_texture);
-    RUN_TEST(test_a_clone_outliving_the_original_holds_a_stale_texture_handle);
-    RUN_TEST(test_an_owner_whose_texture_was_released_elsewhere_does_not_release_its_successor);
+    RUN_TEST(test_destroying_a_model_leaves_its_texture);
+    RUN_TEST(test_a_clone_shares_the_texture);
+    RUN_TEST(test_a_model_whose_texture_was_destroyed_holds_a_stale_handle);
     return UNITY_END();
 }

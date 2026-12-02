@@ -694,7 +694,6 @@ KEK_ModelHandle kek_brush_model_joined(KEK_engine* e, const KEK_Brush* brushes, 
     kek_brush_quantise_(m, positions);
     kek_arena_temp_release(&e->arena, mark);
     m->texture = textured ? texture : KEK_TEXTURE_HANDLE_INVALID;
-    m->owns_texture = 0;
     return handle;
 }
 
@@ -1084,6 +1083,5 @@ KEK_ModelHandle kek_brush_model_lit(KEK_engine* e, const KEK_BrushCutList* brush
     kek_arena_temp_release(&e->arena, mark);
     memcpy(build.m->shades, shades, shades_count);
     build.m->texture = build.textured ? texture : KEK_TEXTURE_HANDLE_INVALID;
-    build.m->owns_texture = 0;
     return handle;
 }

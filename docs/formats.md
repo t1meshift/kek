@@ -109,9 +109,13 @@ vertex has to say `0xFFFF`, because no index is below zero.
 - **A corner without a UV stays without one.** Its index is `0xFFFF`, which is
   `KEK_MODEL_UV_NONE`, and a face with such a corner is drawn in its colour
   rather than quietly sampling the corner of the texture.
-- **The model owns the texture it loaded.** `KEK_model.owns_texture` is set, and
-  `kek_model_destroy` releases the texture handle with it. A clone shares the
-  handle and never the ownership.
+- **The texture is loaded by name, and shared.** It goes through
+  `kek_file_image_load`, which returns the live texture already loaded from
+  the same path, byte for byte, if there is one: every KMF naming one KIF,
+  and a `.klf`'s `TEXS`, draw with one texture, read once. No model owns it:
+  `kek_model_destroy` leaves it, and it lives until a release to an arena
+  mark taken before it was loaded (`kek_file_image.h`). A clone shares the
+  handle.
 
 ### Version 2: frames, clips, events and tags
 
@@ -207,6 +211,17 @@ next.
 Nothing writes encoding 1 today. `bmp_to_kif.py` always emits raw; the decoder
 is there because the format is meant for a machine where texture memory is
 the expensive thing.
+
+### What the loader does, not what the file says
+
+- **A KIF is loaded once a path.** The texture keeps the path it was loaded
+  from, in its own arena block; a load of a path a live texture came from,
+  byte for byte, returns that texture without reading anything. KMF, KLF
+  and a game's own calls all load through it, so they share.
+- **A texture loaded by name lives by arena marks.** `kek_texture_destroy`
+  refuses it, since whoever else loaded the path holds the same handle; a
+  release to a mark taken before the load takes it. Found by a load after
+  a mark, it was loaded before that mark, so the release leaves it.
 
 ---
 
@@ -400,7 +415,10 @@ table and the texture table as they were, and says what and where
 ### What the loader does, not what the file says
 
 - **Each model of `MODS` is loaded once**, however many instances use it,
-  and each texture of `TEXS` once, however many groups do.
+  and each texture of `TEXS` once, however many groups do. A texture is
+  loaded by name (KIF, above), so one that a model of the level, or
+  anything before the level's mark, already loaded from the same path is
+  shared rather than read again.
 - **Everything is checked before anything is loaded**, so a bad file costs no
   texture or model loads.
 - **Records are staged one at a time**, off the arena's high end, into what

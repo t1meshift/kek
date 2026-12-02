@@ -374,7 +374,10 @@ typedef enum KEK_FileLevelError {
    Memory: take a kek_arena_mark before, as for kek_level_build, and release
    it with the level; the textures, the models and the rooms' models are all
    above it. Each model of the table is loaded once, however many instances
-   use it. The file's records are staged in temporaries off the arena's high
+   use it. Textures go through kek_file_image_load, so one already loaded
+   from the same path, before the mark or by a model of this level, is
+   shared rather than loaded again, and a release leaves one from before
+   the mark where it is. The file's records are staged in temporaries off the arena's high
    end, sized by the section counts, and given back before this returns:
    records are read one at a time into what kek_level_build takes (brushes,
    room and portal descs) and the string table, so the largest level the

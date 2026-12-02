@@ -21,7 +21,10 @@ typedef struct KEK_engine KEK_engine;
 
    Nothing here is freed out of order. Destroying the most recent asset gives
    its memory straight back; destroying an older one marks it dead, and its
-   memory comes back once everything above it has gone too. */
+   memory comes back once everything above it has gone too. A texture loaded
+   by name (kek_file_image.h) is shared by whoever loaded its path and is
+   never destroyed by handle: only a release takes it, and while it sits
+   above dead assets they wait for that release too. */
 typedef struct KEK_arena {
     unsigned char* base;
     size_t low;
@@ -35,7 +38,9 @@ typedef size_t KEK_ArenaMark;
 
 /* The lifetime of a level, or of anything else loaded as a batch: take a mark
    before loading it and release to the mark when done. Every model and texture
-   created since is gone, and their handles no longer resolve. A mark taken
+   created since is gone, and their handles no longer resolve; what was
+   loaded before the mark stays, a texture found by name since included. A
+   mark taken
    before a later release to below it does nothing. Release does nothing while
    a texture is bound as a render target; restore the frame first. */
 KEK_ArenaMark kek_arena_mark(const KEK_engine* engine);

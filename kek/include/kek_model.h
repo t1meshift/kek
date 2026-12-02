@@ -125,12 +125,14 @@ struct KEK_model {
     KEK_model_face_uv* face_uvs;
     /* A handle rather than a KEK_texture*: the pool slot behind a raw pointer
        can never be released, and a stale handle is a detectable error where a
-       dangling pointer is a corrupted triangle. */
+       dangling pointer is a corrupted triangle.
+
+       The model does not own it: kek_model_destroy leaves it be. One that
+       kek_file_model_load loaded is found by its path and may be shared
+       with every other model naming the same KIF, so it lives by arena
+       marks (kek_file_image.h); one set by hand is the setter's to destroy.
+       kek_model_clone copies the handle. */
     KEK_TextureHandle texture;
-    /* Set only by whoever loaded the texture for this model — kek_model_destroy
-       releases it. kek_model_clone copies the handle but never the ownership,
-       so destroying a clone cannot pull the texture out from under the original. */
-    uint8_t owns_texture;
     uint16_t verts_count;
     uint16_t faces_count;
     uint16_t colors_count;
@@ -213,6 +215,8 @@ KEK_model_frame kek_model_frame_box(const KEK_model* model, uint16_t frame);
 /* Vertex index where the model puts it, back in float. */
 KEK_FVec3 kek_model_position(const KEK_model* model, uint16_t index);
 KEK_model* kek_model_get(KEK_engine* e, KEK_ModelHandle handle);
+/* The model's storage goes back to the arena (kek_arena.h says when); its
+   texture stays. Does nothing for the default cube or a stale handle. */
 void kek_model_destroy(KEK_engine* e, KEK_ModelHandle handle);
 KEK_ModelHandle kek_default_cube_model_handle(KEK_engine* e);
 

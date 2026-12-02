@@ -25,7 +25,10 @@ typedef struct KEK_ModelPoolSlot {
 
 typedef struct KEK_TexturePoolSlot {
     KEK_texture texture;
-    size_t block; /* the arena block holding the pixels */
+    /* The path a texture loaded by name came from, NUL-terminated, in the
+       same block as its pixels; null for one made by hand. */
+    const char* name;
+    size_t block; /* the arena block holding the pixels, and the name */
     uint16_t generation;
     uint8_t used;
 } KEK_TexturePoolSlot;

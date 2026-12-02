@@ -132,8 +132,8 @@ void DEMO_EntryScene_load_assets_(DEMO_EntryScene* s, KEK_engine* e) {
             return;
         }
 
-        /* The scene keeps ownership — it releases the texture in exit(), and
-           the model here is the default cube, which is never destroyed. */
+        /* The texture goes with the scene's mark in exit(), which puts the
+           default cube, never destroyed, back on its own texture. */
         mdl->texture = s->texture;
     }
 
@@ -231,6 +231,7 @@ static void DEMO_EntryScene_make_mirror_(DEMO_EntryScene* s, KEK_engine* e) {
 void DEMO_EntryScene_enter(KEK_scene* scene, KEK_engine* e) {
     DEMO_EntryScene* s = (DEMO_EntryScene*)scene;
     DEMO_EntryScene_reset_(s);
+    s->mark = kek_arena_mark(e);
     kek_texture_set_warp_mode(e, KEK_TEXTURE_WARP_CLAMP);
     /* Keep the nearby cat and most of the 50-unit floor clear; distant
        geometry still fades into the sky when the camera moves away. */
@@ -257,34 +258,15 @@ void DEMO_EntryScene_enter(KEK_scene* scene, KEK_engine* e) {
 
 void DEMO_EntryScene_exit(KEK_scene* scene, KEK_engine* e) {
     DEMO_EntryScene* s = (DEMO_EntryScene*)scene;
-    if (s->model != KEK_MODEL_HANDLE_INVALID) {
-        kek_model_destroy(e, s->model);
+    KEK_model* cube = kek_model_get(e, kek_default_cube_model_handle(e));
+
+    /* The fallback cat is the default cube with test.kif on it, and the
+       cube outlives the release. */
+    if (cube && s->texture != KEK_TEXTURE_HANDLE_INVALID && cube->texture == s->texture) {
+        cube->texture = kek_default_texture_handle(e);
     }
-    if (s->texture != KEK_TEXTURE_HANDLE_INVALID) {
-        kek_texture_destroy(e, s->texture);
-    }
-    if (s->floor_model != KEK_MODEL_HANDLE_INVALID) {
-        kek_model_destroy(e, s->floor_model);
-    }
-    if (s->mirror_model != KEK_MODEL_HANDLE_INVALID) {
-        kek_model_destroy(e, s->mirror_model);
-    }
-    if (s->mirror_frame_model != KEK_MODEL_HANDLE_INVALID) {
-        kek_model_destroy(e, s->mirror_frame_model);
-    }
-    if (s->mirror_texture != KEK_TEXTURE_HANDLE_INVALID) {
-        kek_texture_destroy(e, s->mirror_texture);
-    }
-    if (s->grunt != KEK_MODEL_HANDLE_INVALID) {
-        kek_model_destroy(e, s->grunt);
-    }
-    if (s->club != KEK_MODEL_HANDLE_INVALID) {
-        kek_model_destroy(e, s->club);
-    }
+    kek_arena_release(e, s->mark);
     for (int i = 0; i < KEK_SKY_FACES; ++i) {
-        if (s->sky.faces[i] != KEK_TEXTURE_HANDLE_INVALID) {
-            kek_texture_destroy(e, s->sky.faces[i]);
-        }
         s->sky.faces[i] = KEK_TEXTURE_HANDLE_INVALID;
     }
     s->grunt = KEK_MODEL_HANDLE_INVALID;

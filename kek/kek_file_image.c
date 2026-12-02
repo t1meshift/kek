@@ -1,7 +1,11 @@
 #include <stddef.h>
 #include "kek_file_image.h"
+#include "kek_internal.h"
 #include "kek_texture.h"
 
+/* Every way out after the texture is made discards it rather than destroying
+   it: it is named from the start, and kek_texture_destroy refuses a named
+   one, but until this returns nobody else can have found it. */
 KEK_TextureHandle kek_file_image_load(KEK_engine* e, const char* path) {
     KEK_AssetInfo info;
     KEK_AssetStream stream;
@@ -12,7 +16,14 @@ KEK_TextureHandle kek_file_image_load(KEK_engine* e, const char* path) {
     size_t bytes_read;
     size_t written;
 
-    if (!e || !e->assets || !path) {
+    if (!e || !path) {
+        return KEK_TEXTURE_HANDLE_INVALID;
+    }
+    handle = kek_pool_texture_find(e, path);
+    if (handle != KEK_TEXTURE_HANDLE_INVALID) {
+        return handle;
+    }
+    if (!e->assets) {
         return KEK_TEXTURE_HANDLE_INVALID;
     }
 
@@ -36,10 +47,9 @@ KEK_TextureHandle kek_file_image_load(KEK_engine* e, const char* path) {
         return KEK_TEXTURE_HANDLE_INVALID;
     }
 
-    /* No limit of its own: what the arena cannot hold, kek_texture_create
-       refuses. */
+    /* No limit of its own: what the arena cannot hold, the pool refuses. */
     pixel_count = (size_t)hdr.width * (size_t)hdr.height;
-    handle = kek_texture_create(e, hdr.width, hdr.height);
+    handle = kek_pool_texture_create_named(e, hdr.width, hdr.height, path);
     if (handle == KEK_TEXTURE_HANDLE_INVALID) {
         kek_asset_close(&stream);
         return KEK_TEXTURE_HANDLE_INVALID;
@@ -48,21 +58,21 @@ KEK_TextureHandle kek_file_image_load(KEK_engine* e, const char* path) {
     out_texture = kek_texture_get(e, handle);
     if (!out_texture || !out_texture->data) {
         kek_asset_close(&stream);
-        kek_texture_destroy(e, handle);
+        kek_pool_texture_discard(e, handle);
         return KEK_TEXTURE_HANDLE_INVALID;
     }
 
     if (hdr.encoding == 0) {
         if (info.size < sizeof(hdr) + pixel_count) {
             kek_asset_close(&stream);
-            kek_texture_destroy(e, handle);
+            kek_pool_texture_discard(e, handle);
             return KEK_TEXTURE_HANDLE_INVALID;
         }
 
         bytes_read = kek_asset_read(&stream, out_texture->data, pixel_count);
         kek_asset_close(&stream);
         if (bytes_read < pixel_count) {
-            kek_texture_destroy(e, handle);
+            kek_pool_texture_discard(e, handle);
             return KEK_TEXTURE_HANDLE_INVALID;
         }
         return handle;
@@ -77,7 +87,7 @@ KEK_TextureHandle kek_file_image_load(KEK_engine* e, const char* path) {
 
             if (kek_asset_read(&stream, run, sizeof(run)) < sizeof(run)) {
                 kek_asset_close(&stream);
-                kek_texture_destroy(e, handle);
+                kek_pool_texture_discard(e, handle);
                 return KEK_TEXTURE_HANDLE_INVALID;
             }
 
@@ -85,7 +95,7 @@ KEK_TextureHandle kek_file_image_load(KEK_engine* e, const char* path) {
             value = run[1];
             if (count == 0 || written + count > pixel_count) {
                 kek_asset_close(&stream);
-                kek_texture_destroy(e, handle);
+                kek_pool_texture_discard(e, handle);
                 return KEK_TEXTURE_HANDLE_INVALID;
             }
 
@@ -100,6 +110,6 @@ KEK_TextureHandle kek_file_image_load(KEK_engine* e, const char* path) {
     }
 
     kek_asset_close(&stream);
-    kek_texture_destroy(e, handle);
+    kek_pool_texture_discard(e, handle);
     return KEK_TEXTURE_HANDLE_INVALID;
 }

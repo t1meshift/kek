@@ -101,6 +101,7 @@ static void kek_pool_retire_model_slot_(KEK_ModelPoolSlot* slot) {
 
 static void kek_pool_retire_texture_slot_(KEK_TexturePoolSlot* slot) {
     memset(&slot->texture, 0, sizeof(slot->texture));
+    slot->name = 0;
     slot->used = 0;
     slot->generation += 1;
 }
@@ -139,8 +140,8 @@ int kek_pool_init(KEK_engine* e, uint16_t models, uint16_t textures) {
     if (default_texture == KEK_TEXTURE_HANDLE_INVALID || !mdl) {
         return 0;
     }
-    /* Not owned: kek_texture_destroy refuses the default texture anyway, and
-       the default cube is never destroyed either. */
+    /* kek_texture_destroy refuses the default texture, and the default cube
+       is never destroyed either. */
     mdl->texture = default_texture;
     e->default_texture = default_texture;
     e->default_cube_model = default_model;
@@ -151,15 +152,9 @@ int kek_pool_init(KEK_engine* e, uint16_t models, uint16_t textures) {
 void kek_pool_release(KEK_engine* e, KEK_ArenaMark mark) {
     for (uint16_t i = 0; i < e->model_pool.capacity; ++i) {
         KEK_ModelPoolSlot* slot = &e->model_pool.slots[i];
-        if (!slot->used || !kek_arena_block_after(slot->block, mark)) {
-            continue;
+        if (slot->used && kek_arena_block_after(slot->block, mark)) {
+            kek_pool_retire_model_slot_(slot);
         }
-        /* A texture this model owns goes with it wherever it lives; one from
-           before the mark would otherwise stay behind with nobody to free it. */
-        if (slot->model.owns_texture) {
-            kek_texture_destroy(e, slot->model.texture);
-        }
-        kek_pool_retire_model_slot_(slot);
     }
 
     for (uint16_t i = 0; i < e->texture_pool.capacity; ++i) {
@@ -170,17 +165,23 @@ void kek_pool_release(KEK_engine* e, KEK_ArenaMark mark) {
     }
 }
 
-KEK_TextureHandle kek_texture_create(KEK_engine* e, uint16_t width, uint16_t height) {
+/* name_size bytes of name, its NUL included, go after the pixels in the same
+   block; 0 for a texture without one. */
+static KEK_TextureHandle kek_pool_texture_alloc_(KEK_engine* e, uint16_t width, uint16_t height, const char* name,
+                                                 size_t name_size) {
     KEK_TexturePoolSlot* slot;
     uint16_t index;
     size_t pixels = (size_t)width * height;
     size_t block;
     uint8_t* data;
 
-    if (!e || !kek_pool_free_texture_slot_(e, &index)) {
+    /* pixels is under 2^32 and a name a string in memory, so the sum only
+       wraps for a size_t of 32 bits and a name of gigabytes; refused all the
+       same. */
+    if (!e || name_size > (size_t)-1 - pixels || !kek_pool_free_texture_slot_(e, &index)) {
         return KEK_TEXTURE_HANDLE_INVALID;
     }
-    data = (uint8_t*)kek_arena_alloc(&e->arena, pixels, &block);
+    data = (uint8_t*)kek_arena_alloc(&e->arena, pixels + name_size, &block);
     if (!data) {
         return KEK_TEXTURE_HANDLE_INVALID;
     }
@@ -190,9 +191,40 @@ KEK_TextureHandle kek_texture_create(KEK_engine* e, uint16_t width, uint16_t hei
     slot->texture.data = data;
     slot->texture.width = width;
     slot->texture.height = height;
+    slot->name = 0;
+    if (name_size) {
+        memcpy(data + pixels, name, name_size);
+        slot->name = (const char*)(data + pixels);
+    }
     slot->block = block;
     slot->used = 1;
     return kek_pool_make_texture_handle(index, slot->generation);
+}
+
+KEK_TextureHandle kek_texture_create(KEK_engine* e, uint16_t width, uint16_t height) {
+    return kek_pool_texture_alloc_(e, width, height, 0, 0);
+}
+
+KEK_TextureHandle kek_pool_texture_create_named(KEK_engine* e, uint16_t width, uint16_t height, const char* name) {
+    if (!name || !name[0]) {
+        return KEK_TEXTURE_HANDLE_INVALID;
+    }
+    return kek_pool_texture_alloc_(e, width, height, name, strlen(name) + 1u);
+}
+
+/* A scan of the table and a string compare a slot: once a load, against
+   reading a file, and the table holds 64 by default. */
+KEK_TextureHandle kek_pool_texture_find(KEK_engine* e, const char* name) {
+    if (!e || !name) {
+        return KEK_TEXTURE_HANDLE_INVALID;
+    }
+    for (uint16_t i = 0; i < e->texture_pool.capacity; ++i) {
+        const KEK_TexturePoolSlot* slot = &e->texture_pool.slots[i];
+        if (slot->used && slot->name && strcmp(slot->name, name) == 0) {
+            return kek_pool_make_texture_handle(i, slot->generation);
+        }
+    }
+    return KEK_TEXTURE_HANDLE_INVALID;
 }
 
 KEK_TextureHandle kek_texture_clone(KEK_engine* e, const KEK_texture* source) {
@@ -232,7 +264,7 @@ KEK_texture* kek_texture_get(KEK_engine* e, KEK_TextureHandle handle) {
     return &slot->texture;
 }
 
-void kek_texture_destroy(KEK_engine* e, KEK_TextureHandle handle) {
+void kek_pool_texture_discard(KEK_engine* e, KEK_TextureHandle handle) {
     KEK_TexturePoolSlot* slot;
 
     if (!e || handle == e->default_texture || (e->target_active && handle == e->target_handle)
@@ -243,6 +275,15 @@ void kek_texture_destroy(KEK_engine* e, KEK_TextureHandle handle) {
     slot = &e->texture_pool.slots[kek_pool_texture_index(handle)];
     kek_arena_free(&e->arena, slot->block);
     kek_pool_retire_texture_slot_(slot);
+}
+
+/* A named texture is refused: whoever else loaded the same path holds this
+   handle too, and nothing here can know who that is. */
+void kek_texture_destroy(KEK_engine* e, KEK_TextureHandle handle) {
+    if (!e || !kek_texture_get(e, handle) || e->texture_pool.slots[kek_pool_texture_index(handle)].name) {
+        return;
+    }
+    kek_pool_texture_discard(e, handle);
 }
 
 KEK_ModelHandle kek_model_create(KEK_engine* e, uint16_t verts_count, uint16_t faces_count, uint16_t uvs_count,
@@ -290,7 +331,6 @@ KEK_ModelHandle kek_model_create_animated(KEK_engine* e, uint16_t verts_count, u
     mdl->uvs = has_uvs ? (KEK_FVec2*)(data + layout.uvs) : 0;
     mdl->face_uvs = has_uvs ? (KEK_model_face_uv*)(data + layout.face_uvs) : 0;
     mdl->texture = KEK_TEXTURE_HANDLE_INVALID;
-    mdl->owns_texture = 0;
     mdl->verts_count = verts_count;
     mdl->faces_count = faces_count;
     mdl->colors_count = (flags & KEK_MODEL_FACE_COLORS) ? faces_count : 0;
@@ -388,10 +428,8 @@ KEK_ModelHandle kek_model_clone(KEK_engine* e, const KEK_model* source) {
     }
     mdl->colors_count = colors_count;
     mdl->face_uvs_count = face_uvs_count;
-    /* The clone points at the same texture but never owns it — only the
-       original gets to release that slot. */
+    /* The same texture: a model never destroys one, so sharing it is safe. */
     mdl->texture = source->texture;
-    mdl->owns_texture = 0;
     return handle;
 }
 
@@ -424,12 +462,6 @@ void kek_model_destroy(KEK_engine* e, KEK_ModelHandle handle) {
     }
 
     slot = &e->model_pool.slots[kek_pool_model_index(handle)];
-    if (slot->model.owns_texture && e->target_active && slot->model.texture == e->target_handle) {
-        return;
-    }
-    if (slot->model.owns_texture) {
-        kek_texture_destroy(e, slot->model.texture);
-    }
     kek_arena_free(&e->arena, slot->block);
     kek_pool_retire_model_slot_(slot);
 }

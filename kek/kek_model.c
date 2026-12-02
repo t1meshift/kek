@@ -68,7 +68,6 @@ KEK_model KEK_CUBE_MODEL = {
     /* Texture handles only exist once a pool does; kek_pool_init hands the
        cloned cube the default texture's handle. */
     .texture = KEK_TEXTURE_HANDLE_INVALID,
-    .owns_texture = 0,
     .verts_count = 8,
     .faces_count = 12,
     .colors_count = 12,

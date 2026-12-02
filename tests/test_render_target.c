@@ -147,22 +147,22 @@ void test_active_texture_cannot_be_destroyed_or_released(void) {
     TEST_ASSERT_NULL(kek_texture_get(&e, handle));
 }
 
-void test_owning_model_cannot_destroy_an_active_texture(void) {
+/* A model owns no texture, so destroying one drawn with the bound target
+   goes ahead and leaves the target bound. */
+void test_destroying_a_model_leaves_an_active_texture(void) {
     KEK_TextureHandle texture = kek_texture_create(&e, 8, 8);
     KEK_ModelHandle model = kek_model_create(&e, 0, 0, 0, 0);
-    KEK_model* owner = kek_model_get(&e, model);
+    KEK_model* mdl = kek_model_get(&e, model);
 
-    TEST_ASSERT_NOT_NULL(owner);
-    owner->texture = texture;
-    owner->owns_texture = 1;
+    TEST_ASSERT_NOT_NULL(mdl);
+    mdl->texture = texture;
     TEST_ASSERT_TRUE(kek_target_bind(&e, texture, 0));
     kek_model_destroy(&e, model);
-    TEST_ASSERT_NOT_NULL(kek_model_get(&e, model));
-    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, texture));
-    kek_target_restore(&e);
-    kek_model_destroy(&e, model);
     TEST_ASSERT_NULL(kek_model_get(&e, model));
-    TEST_ASSERT_NULL(kek_texture_get(&e, texture));
+    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, texture));
+    TEST_ASSERT_EQUAL_PTR(kek_texture_get(&e, texture)->data, e.fb);
+    kek_target_restore(&e);
+    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, texture));
 }
 
 void test_depth_allocation_failure_leaves_everything_untouched(void) {
@@ -220,7 +220,7 @@ int main(void) {
     RUN_TEST(test_colour_can_survive_a_bind_but_depth_starts_clear_each_time);
     RUN_TEST(test_invalid_and_second_bind_leave_the_active_view_untouched);
     RUN_TEST(test_active_texture_cannot_be_destroyed_or_released);
-    RUN_TEST(test_owning_model_cannot_destroy_an_active_texture);
+    RUN_TEST(test_destroying_a_model_leaves_an_active_texture);
     RUN_TEST(test_depth_allocation_failure_leaves_everything_untouched);
     RUN_TEST(test_render_recovers_the_main_frame_if_a_scene_forgets_restore);
     return UNITY_END();

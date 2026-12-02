@@ -92,6 +92,16 @@ void kek_arena_temp_release(KEK_arena* a, size_t mark);
 int kek_pool_init(KEK_engine* e, uint16_t models, uint16_t textures);
 /* Every slot whose storage a release to mark takes goes stale. */
 void kek_pool_release(KEK_engine* e, KEK_ArenaMark mark);
+/* A texture known by name: the live one loaded from exactly that path, or
+   KEK_TEXTURE_HANDLE_INVALID. */
+KEK_TextureHandle kek_pool_texture_find(KEK_engine* e, const char* name);
+/* kek_texture_create with the name copied into the texture's own block, so
+   it goes when the pixels go and costs the table nothing. */
+KEK_TextureHandle kek_pool_texture_create_named(KEK_engine* e, uint16_t width, uint16_t height, const char* name);
+/* kek_texture_destroy without the refusal of a named texture: for the loader
+   backing out of a load it has not returned, which nobody else can have
+   found yet. */
+void kek_pool_texture_discard(KEK_engine* e, KEK_TextureHandle handle);
 
 /* kek_brush.c. The sides of brushes as kek_brush_model_lit cuts them, walked
    rather than built, so that the bake (kek_level.c), the level build's count

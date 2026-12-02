@@ -241,7 +241,13 @@ texture (mirrors, monitors); `kek_target_restore(e)` before `render` returns,
 then `kek_3d_begin_view` again for the main view.
 
 **Assets from files.** `kek_file_model_load(e, "thing.kmf")`,
-`kek_file_image_load(e, "wall.kif")`, paths relative to `assets/`. Converters
+`kek_file_image_load(e, "wall.kif")`, paths relative to `assets/`. A KIF is
+loaded once a path: a second load of the same path, by you, by a KMF naming
+it or by a level, returns the same texture, so models share their textures.
+A texture loaded that way lives by arena marks: `kek_model_destroy` leaves
+it and `kek_texture_destroy` refuses it, and the release of the mark it was
+loaded after takes it. `kek_texture_destroy` is for textures you made with
+`kek_texture_create`. Converters
 are in kek's `scripts/` and need Python 3 with Pillow:
 
 ```sh

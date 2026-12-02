@@ -140,7 +140,9 @@ KEK_STATIC_ASSERT_DECL(kmf_clip_name_fits, sizeof(((KEK_FileModel_Clip*)0)->name
 
 /*
 Loads a model into the engine model pool and returns a handle. KMF version 1
-is one pose; version 2 adds frames, clips, events and tags.
+is one pose; version 2 adds frames, clips, events and tags. A textured
+model's KIF goes through kek_file_image_load, so it is shared with whatever
+else loaded that path and outlives kek_model_destroy, until a release.
 */
 KEK_ModelHandle kek_file_model_load(KEK_engine* e, const char* path);
 

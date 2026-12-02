@@ -330,7 +330,6 @@ static void build_room(Room* r, int cells, KEK_TextureHandle texture) {
     r->model.uvs = room_uvs;
     r->model.face_uvs = r->face_uvs;
     r->model.texture = texture;
-    r->model.owns_texture = 0;
     r->model.verts_count = (uint16_t)nv;
     r->model.faces_count = (uint16_t)nf;
     r->model.colors_count = 0;

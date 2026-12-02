@@ -13,6 +13,10 @@ typedef struct DEMO_EntryScene {
     KEK_camera camera;
     float camera_yaw;
     float camera_pitch;
+    /* Taken in enter, released to in exit: everything the scene loads lives
+       above it, textures loaded by name included, which nothing destroys
+       by handle. */
+    KEK_ArenaMark mark;
     KEK_ModelHandle model;
     KEK_TextureHandle texture;
     KEK_ModelHandle floor_model;

@@ -126,7 +126,6 @@ static void test_textured_uvs_are_world_space(void) {
     KEK_model* m = kek_model_get(&e, kek_brush_model(&e, &b, 1, tex, 2.f));
     TEST_ASSERT_NOT_NULL(m);
     TEST_ASSERT_EQUAL(tex, m->texture);
-    TEST_ASSERT_EQUAL_UINT8(0, m->owns_texture);
     TEST_ASSERT_EQUAL_UINT16(2, m->faces_count);
     TEST_ASSERT_EQUAL_UINT16(6, m->uvs_count);
     /* The top is mapped by x and z, halved by the repeat: u in [0, 2]. */

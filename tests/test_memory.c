@@ -333,9 +333,9 @@ void test_a_release_never_takes_the_defaults(void) {
     TEST_ASSERT_NOT_NULL(kek_texture_get(&e, kek_default_texture_handle(&e)));
 }
 
-/* A model after the mark that owns a texture from before it takes the texture
-   with it, rather than leaving it behind with nobody to free it. */
-void test_a_released_model_takes_the_texture_it_owns(void) {
+/* A model after the mark drawn with a texture from before it leaves the
+   texture: a model owns none, and the texture's lifetime is its own mark. */
+void test_a_released_model_leaves_a_texture_from_before_the_mark(void) {
     KEK_TextureHandle texture;
     KEK_ModelHandle model;
     KEK_ArenaMark mark;
@@ -346,10 +346,10 @@ void test_a_released_model_takes_the_texture_it_owns(void) {
     mark = kek_arena_mark(&e);
     model = kek_model_clone(&e, &KEK_CUBE_MODEL);
     kek_model_get(&e, model)->texture = texture;
-    kek_model_get(&e, model)->owns_texture = 1;
 
     kek_arena_release(&e, mark);
-    TEST_ASSERT_NULL(kek_texture_get(&e, texture));
+    TEST_ASSERT_NULL(kek_model_get(&e, model));
+    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, texture));
 }
 
 /* A mark from before an earlier, deeper release no longer means anything. */
@@ -416,7 +416,7 @@ int main(void) {
     RUN_TEST(test_a_full_arena_refuses_cleanly_and_recovers);
     RUN_TEST(test_a_release_takes_what_came_after_the_mark_and_nothing_before);
     RUN_TEST(test_a_release_never_takes_the_defaults);
-    RUN_TEST(test_a_released_model_takes_the_texture_it_owns);
+    RUN_TEST(test_a_released_model_leaves_a_texture_from_before_the_mark);
     RUN_TEST(test_a_mark_above_the_top_is_ignored);
     RUN_TEST(test_two_engines_share_nothing);
     return UNITY_END();

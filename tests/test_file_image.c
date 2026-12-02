@@ -111,6 +111,7 @@ static void assert_texture(KEK_TextureHandle handle, uint16_t width, uint16_t he
 }
 
 void test_a_raw_image_round_trips(void) {
+    KEK_ArenaMark mark = kek_arena_mark(&e);
     KEK_TextureHandle handle;
 
     raw_image();
@@ -118,8 +119,115 @@ void test_a_raw_image_round_trips(void) {
     assert_texture(handle, 4, 3, RAW_PIXELS);
     TEST_ASSERT_EQUAL_INT(free_textures - 1, kek_test_free_textures(&e));
 
-    kek_texture_destroy(&e, handle);
+    kek_arena_release(&e, mark);
+    TEST_ASSERT_NULL(kek_texture_get(&e, handle));
     TEST_ASSERT_EQUAL_INT(free_textures, kek_test_free_textures(&e));
+    TEST_ASSERT_EQUAL_size_t(free_bytes, kek_arena_available(&e));
+}
+
+/* The second load finds the first by its path: the same handle, nothing read
+   and nothing allocated. */
+void test_the_same_path_loaded_twice_is_one_texture(void) {
+    KEK_TextureHandle first;
+    size_t after_first;
+
+    raw_image();
+    first = load();
+    TEST_ASSERT_NOT_EQUAL(KEK_TEXTURE_HANDLE_INVALID, first);
+    after_first = kek_arena_available(&e);
+
+    /* Not even opened: a provider that has lost the file still finds it. */
+    asset.size = 0;
+    TEST_ASSERT_EQUAL_UINT32(first, kek_file_image_load(&e, "image.kif"));
+    TEST_ASSERT_EQUAL_size_t(after_first, kek_arena_available(&e));
+    TEST_ASSERT_EQUAL_INT(free_textures - 1, kek_test_free_textures(&e));
+}
+
+/* Byte for byte: another spelling of the same file is another texture. */
+void test_another_path_is_another_texture(void) {
+    static KEK_MemoryAsset two[2];
+    KEK_TextureHandle a;
+    KEK_TextureHandle b;
+
+    raw_image();
+    two[0] = (KEK_MemoryAsset){ "image.kif", file.bytes, file.size };
+    two[1] = (KEK_MemoryAsset){ "./image.kif", file.bytes, file.size };
+    kek_asset_memory_init(&provider, two, 2);
+    a = kek_file_image_load(&e, "image.kif");
+    b = kek_file_image_load(&e, "./image.kif");
+    TEST_ASSERT_NOT_EQUAL(KEK_TEXTURE_HANDLE_INVALID, a);
+    TEST_ASSERT_NOT_EQUAL(KEK_TEXTURE_HANDLE_INVALID, b);
+    TEST_ASSERT_NOT_EQUAL(a, b);
+    TEST_ASSERT_EQUAL_INT(free_textures - 2, kek_test_free_textures(&e));
+}
+
+/* Whoever else loaded the path holds the handle too, so destroying it by
+   handle would pull it out from under them. */
+void test_a_texture_loaded_by_name_is_not_destroyed_by_handle(void) {
+    KEK_TextureHandle handle;
+    size_t after;
+
+    raw_image();
+    handle = load();
+    after = kek_arena_available(&e);
+    kek_texture_destroy(&e, handle);
+    assert_texture(handle, 4, 3, RAW_PIXELS);
+    TEST_ASSERT_EQUAL_size_t(after, kek_arena_available(&e));
+    TEST_ASSERT_EQUAL_UINT32(handle, load());
+}
+
+/* A release to a mark below the texture takes it, name and all: the next
+   load reads the file again into a new texture. */
+void test_a_release_below_a_loaded_texture_takes_it(void) {
+    KEK_ArenaMark mark = kek_arena_mark(&e);
+    KEK_TextureHandle first;
+    KEK_TextureHandle second;
+
+    raw_image();
+    first = load();
+    kek_arena_release(&e, mark);
+    TEST_ASSERT_NULL(kek_texture_get(&e, first));
+
+    second = load();
+    TEST_ASSERT_NOT_EQUAL(first, second);
+    assert_texture(second, 4, 3, RAW_PIXELS);
+    TEST_ASSERT_NULL(kek_texture_get(&e, first));
+}
+
+/* Found after a mark, loaded before it: the release leaves it, the way a
+   level's release leaves a texture a global model brought in. */
+void test_a_texture_loaded_before_a_mark_survives_a_release_to_it(void) {
+    KEK_TextureHandle before;
+    KEK_ArenaMark mark;
+    size_t at_mark;
+
+    raw_image();
+    before = load();
+    mark = kek_arena_mark(&e);
+    at_mark = kek_arena_available(&e);
+    TEST_ASSERT_EQUAL_UINT32(before, load());
+    TEST_ASSERT_NOT_EQUAL(KEK_TEXTURE_HANDLE_INVALID, kek_texture_create(&e, 8, 8));
+
+    kek_arena_release(&e, mark);
+    assert_texture(before, 4, 3, RAW_PIXELS);
+    TEST_ASSERT_EQUAL_size_t(at_mark, kek_arena_available(&e));
+    TEST_ASSERT_EQUAL_UINT32(before, load());
+}
+
+/* A failed load leaves no name behind for the next one to find. */
+void test_a_failed_load_is_not_found_by_the_next(void) {
+    raw_image();
+    assert_rejected_cleanly(load_prefix(file.size - 1));
+    assert_texture(load(), 4, 3, RAW_PIXELS);
+}
+
+/* Textures made by hand have no name, and destroy as they always did. */
+void test_an_unnamed_texture_is_destroyed_by_handle(void) {
+    KEK_TextureHandle handle = kek_texture_create(&e, 4, 3);
+
+    TEST_ASSERT_NOT_NULL(kek_texture_get(&e, handle));
+    kek_texture_destroy(&e, handle);
+    TEST_ASSERT_NULL(kek_texture_get(&e, handle));
     TEST_ASSERT_EQUAL_size_t(free_bytes, kek_arena_available(&e));
 }
 
@@ -259,6 +367,13 @@ void test_a_full_texture_pool_is_a_clean_failure(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_raw_image_round_trips);
+    RUN_TEST(test_the_same_path_loaded_twice_is_one_texture);
+    RUN_TEST(test_another_path_is_another_texture);
+    RUN_TEST(test_a_texture_loaded_by_name_is_not_destroyed_by_handle);
+    RUN_TEST(test_a_release_below_a_loaded_texture_takes_it);
+    RUN_TEST(test_a_texture_loaded_before_a_mark_survives_a_release_to_it);
+    RUN_TEST(test_a_failed_load_is_not_found_by_the_next);
+    RUN_TEST(test_an_unnamed_texture_is_destroyed_by_handle);
     RUN_TEST(test_an_rle_image_round_trips_with_runs_across_rows);
     RUN_TEST(test_a_256_by_256_image_loads);
     RUN_TEST(test_every_truncation_of_a_raw_image_is_rejected);

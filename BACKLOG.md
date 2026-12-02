@@ -430,6 +430,11 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   names the compiler by its full path, but the gcc driver runs `stubify` to finish a DOS executable
   and looks for it on `PATH`; without `KEK_DJGPP_ROOT/bin` there, configuring fails at CMake's compiler
   check. The toolchain file could prepend the directory to `PATH` for the build.
+- **Two test suites do not build for DJGPP under `-DKEK_WERROR=ON`.** `tests/test_brush.c` calls
+  `fminf`/`fmaxf`, which DJGPP's `<math.h>` does not declare under strict C99, so they are implicit;
+  `tests/test_file_level.c:791` puts `NAN` in a static initializer, and DJGPP's `NAN` is not a
+  constant expression there, though the desktop libcs' is. Found while checking `2e3e0dd`, already so
+  before it. Nothing in CI builds the tests for DOS, so nothing would have caught it.
 - **Docs**: CONTRIBUTING.
 
 ## Done

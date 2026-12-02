@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 #include <stdint.h>
+#include "kek_anim_table.h"
 #include "kek_math.h"
 #include "kek_texture.h"
 
@@ -59,25 +60,13 @@ typedef struct KEK_model_frame {
     KEK_FVec3 offset;
 } KEK_model_frame;
 
-/* A named run of frames. What follows a clip that does not loop — idle,
-   walk — is the game's business: the clip only says it has finished. */
-#define KEK_MODEL_CLIP_NAME 16
-#define KEK_MODEL_CLIP_LOOP 1u
-typedef struct KEK_model_clip {
-    char name[KEK_MODEL_CLIP_NAME];   /* NUL-terminated */
-    uint16_t first_frame;              /* into the model's frames */
-    uint16_t frames_count;             /* at least 1 */
-    float fps;                         /* above 0 */
-    uint8_t flags;                     /* KEK_MODEL_CLIP_* */
-    uint16_t first_event;              /* into the model's events */
-    uint16_t events_count;
-} KEK_model_clip;
-
-/* A marked frame of a clip: a foot down, a blow landing, a shot. */
-typedef struct KEK_model_event {
-    char name[KEK_MODEL_CLIP_NAME];   /* NUL-terminated */
-    uint16_t frame;                    /* within its clip, from 0 */
-} KEK_model_event;
+/* A model's clips and their events are kek_anim's own types
+   (kek_anim_table.h) under the model's names: first_frame is into the
+   model's frames, first_event into its events. */
+#define KEK_MODEL_CLIP_NAME KEK_ANIM_NAME
+#define KEK_MODEL_CLIP_LOOP KEK_ANIM_CLIP_LOOP
+typedef KEK_AnimClip KEK_model_clip;
+typedef KEK_AnimClipEvent KEK_model_event;
 
 /* A tag: a named point that moves with the model, for what it holds — a
    weapon in a hand, a flash at a muzzle. Up to KEK_MODEL_TAGS_MAX a model. */

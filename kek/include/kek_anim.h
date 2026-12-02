@@ -7,12 +7,13 @@ extern "C" {
 
 #include <stdint.h>
 #include "kek_3d.h"
+#include "kek_anim_table.h"
 #include "kek_model.h"
 
-/* Playing a model's clips. The model holds the clips and frames, shared by
-   every instance; an instance holds a KEK_AnimState, so a hundred grunts of
-   one model each walk at their own time. Playback is stepped: a clip shows
-   its frames one after another at its rate, nothing in between
+/* Playing clips. The model holds the clips and frames, shared by every
+   instance; an instance holds a KEK_AnimState, so a hundred grunts of one
+   model each walk at their own time. Playback is stepped: a clip shows its
+   frames one after another at its rate, nothing in between
    (docs/animation.md).
 
        KEK_AnimState s;
@@ -20,7 +21,13 @@ extern "C" {
        ...per update:
        n = kek_anim_step(m, &s, dt_seconds, events, 4);
        ...per render:
-       kek_3d_draw_model_frame(e, m, kek_anim_frame(m, &s), transform); */
+       kek_3d_draw_model_frame(e, m, kek_anim_frame(m, &s), transform);
+
+   The clips need not be a model's: every call that takes a model is the
+   kek_anim_table_* call of the same name over kek_anim_model_table(model),
+   and anything else with numbered frames and clips of its own plays them
+   through those with a KEK_AnimTable of its own (kek_anim_table.h). Tags
+   are a model's alone. */
 
 typedef struct KEK_AnimState {
     uint16_t clip;
@@ -30,13 +37,17 @@ typedef struct KEK_AnimState {
 } KEK_AnimState;
 
 typedef struct KEK_AnimEvent {
-    const char* name;   /* the model's event name; lives as long as the model */
+    const char* name;   /* the table's event name; lives as long as the table's events (a model's: the model) */
     uint16_t clip;
     uint16_t frame;     /* within the clip */
 } KEK_AnimEvent;
 
-/* The clip's index, or -1 for none of that name or no model. */
-int kek_anim_find_clip(const KEK_model* model, const char* name);
+/* The model's clips, events and frame count as a table, all zero for no
+   model. Points into the model: a view for as long as the model lives. */
+KEK_AnimTable kek_anim_model_table(const KEK_model* model);
+
+/* The clip's index, or -1 for none of that name or no table. */
+int kek_anim_table_find_clip(const KEK_AnimTable* table, const char* name);
 
 /* Starts a clip from its first frame. The first step reports the events on
    that frame. */
@@ -46,12 +57,25 @@ void kek_anim_play(KEK_AnimState* state, uint16_t clip);
    the frames stepped onto, in order, up to max_events, and returns how many
    it wrote. A clip that loops wraps; a step longer than the whole clip
    reports each event once. A clip that does not loop stops on its last
-   frame and sets finished. A clip the model does not have does nothing. */
+   frame and sets finished. A clip the table does not have does nothing. */
+int kek_anim_table_step(const KEK_AnimTable* table, KEK_AnimState* state, float dt,
+                        KEK_AnimEvent* events, int max_events);
+
+/* The frame to draw for the state: the clip's first frame plus where the
+   playhead is, held below the table's frames_count. 0 for a clip the table
+   does not have. */
+uint16_t kek_anim_table_frame(const KEK_AnimTable* table, const KEK_AnimState* state);
+
+/* Where the playhead is within the clip, 0 to the clip's frames_count - 1:
+   for an owner whose frames are not one a step, which lays out the clip's
+   steps its own way (several views of each, say) and finds the frame
+   itself. 0 before the first step, and for a clip the table does not have. */
+uint16_t kek_anim_table_clip_frame(const KEK_AnimTable* table, const KEK_AnimState* state);
+
+/* The same, for a model's clips. */
+int kek_anim_find_clip(const KEK_model* model, const char* name);
 int kek_anim_step(const KEK_model* model, KEK_AnimState* state, float dt,
                   KEK_AnimEvent* events, int max_events);
-
-/* The model frame to draw for the state: the clip's first frame plus where
-   the playhead is. 0 for a clip the model does not have. */
 uint16_t kek_anim_frame(const KEK_model* model, const KEK_AnimState* state);
 
 /* The tag's index, or -1 for none of that name or no model. */

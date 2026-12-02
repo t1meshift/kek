@@ -133,6 +133,15 @@ owns. The array is the game's, so the engine still holds no state of its
 own; what an entity means to the game (health, behaviour) stays in the
 game's struct beside it.
 
+Clips are not a model's alone. A clip and its events are kek_anim's own
+types (`kek_anim_table.h`), which `KEK_model` holds under its own names, and
+the playing works over a `KEK_AnimTable`: a view of someone's clips, events
+and frame count. The `kek_anim_*(model, ...)` calls are the
+`kek_anim_table_*` calls over `kek_anim_model_table(model)`, so anything
+else with numbered frames — world sprites — plays its clips with the same
+`KEK_AnimState`, steps and events, and `kek_anim_table_clip_frame` gives it
+the step within the clip to lay out its own way. Tags stay a model's.
+
 ## File format
 
 **KMF version 2**: the version 1 header and body (texture name, the first

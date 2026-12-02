@@ -3,12 +3,24 @@
 #include <math.h>
 #include <string.h>
 
-int kek_anim_find_clip(const KEK_model* model, const char* name) {
-    if (!model || !name || !model->clips) {
+KEK_AnimTable kek_anim_model_table(const KEK_model* model) {
+    KEK_AnimTable table = {0, 0, 0, 0, 0};
+    if (model) {
+        table.clips = model->clips;
+        table.clips_count = model->clips_count;
+        table.events = model->events;
+        table.events_count = model->events_count;
+        table.frames_count = model->frames_count;
+    }
+    return table;
+}
+
+int kek_anim_table_find_clip(const KEK_AnimTable* table, const char* name) {
+    if (!table || !name || !table->clips) {
         return -1;
     }
-    for (uint16_t i = 0; i < model->clips_count; ++i) {
-        if (strncmp(model->clips[i].name, name, KEK_MODEL_CLIP_NAME) == 0) {
+    for (uint16_t i = 0; i < table->clips_count; ++i) {
+        if (strncmp(table->clips[i].name, name, KEK_ANIM_NAME) == 0) {
             return i;
         }
     }
@@ -25,12 +37,12 @@ void kek_anim_play(KEK_AnimState* state, uint16_t clip) {
     state->finished = 0;
 }
 
-static const KEK_model_clip* kek_anim_clip_(const KEK_model* model, const KEK_AnimState* state) {
-    const KEK_model_clip* c;
-    if (!model || !state || !model->clips || state->clip >= model->clips_count) {
+static const KEK_AnimClip* kek_anim_clip_(const KEK_AnimTable* table, const KEK_AnimState* state) {
+    const KEK_AnimClip* c;
+    if (!table || !state || !table->clips || state->clip >= table->clips_count) {
         return 0;
     }
-    c = &model->clips[state->clip];
+    c = &table->clips[state->clip];
     /* A clip a loader let through is well formed; one built by hand may not
        be, and must not index past anything. */
     if (c->frames_count == 0 || !(c->fps > 0.f && c->fps <= 1000.f)) {
@@ -40,18 +52,18 @@ static const KEK_model_clip* kek_anim_clip_(const KEK_model* model, const KEK_An
 }
 
 /* The events on one frame of the clip, appended while there is room. */
-static int kek_anim_report_(const KEK_model* model, const KEK_model_clip* c, uint16_t clip, uint16_t frame,
+static int kek_anim_report_(const KEK_AnimTable* table, const KEK_AnimClip* c, uint16_t clip, uint16_t frame,
                             KEK_AnimEvent* events, int n, int max_events) {
-    if (!model->events || !events) {
+    if (!table->events || !events) {
         return n;
     }
     for (uint16_t i = 0; i < c->events_count && n < max_events; ++i) {
         uint32_t at = (uint32_t)c->first_event + i;
-        if (at >= model->events_count) {
+        if (at >= table->events_count) {
             break;
         }
-        if (model->events[at].frame == frame) {
-            events[n].name = model->events[at].name;
+        if (table->events[at].frame == frame) {
+            events[n].name = table->events[at].name;
             events[n].clip = clip;
             events[n].frame = frame;
             ++n;
@@ -60,9 +72,9 @@ static int kek_anim_report_(const KEK_model* model, const KEK_model_clip* c, uin
     return n;
 }
 
-int kek_anim_step(const KEK_model* model, KEK_AnimState* state, float dt,
-                  KEK_AnimEvent* events, int max_events) {
-    const KEK_model_clip* c = kek_anim_clip_(model, state);
+int kek_anim_table_step(const KEK_AnimTable* table, KEK_AnimState* state, float dt,
+                        KEK_AnimEvent* events, int max_events) {
+    const KEK_AnimClip* c = kek_anim_clip_(table, state);
     int loop;
     long count, from, to;
     float t;
@@ -74,7 +86,7 @@ int kek_anim_step(const KEK_model* model, KEK_AnimState* state, float dt,
     if (!(dt > 0.f)) {
         dt = 0.f;
     }
-    loop = (c->flags & KEK_MODEL_CLIP_LOOP) != 0;
+    loop = (c->flags & KEK_ANIM_CLIP_LOOP) != 0;
     count = c->frames_count;
     t = state->time + dt;
 
@@ -88,11 +100,11 @@ int kek_anim_step(const KEK_model* model, KEK_AnimState* state, float dt,
     if (to - from + 1 >= count) {
         /* At least a whole clip passed: every frame once, in clip order. */
         for (long f = 0; f < count; ++f) {
-            n = kek_anim_report_(model, c, state->clip, (uint16_t)f, events, n, max_events);
+            n = kek_anim_report_(table, c, state->clip, (uint16_t)f, events, n, max_events);
         }
     } else {
         for (long f = from; f <= to; ++f) {
-            n = kek_anim_report_(model, c, state->clip, (uint16_t)(f % count), events, n, max_events);
+            n = kek_anim_report_(table, c, state->clip, (uint16_t)(f % count), events, n, max_events);
         }
     }
 
@@ -113,16 +125,45 @@ int kek_anim_step(const KEK_model* model, KEK_AnimState* state, float dt,
     return n;
 }
 
-uint16_t kek_anim_frame(const KEK_model* model, const KEK_AnimState* state) {
-    const KEK_model_clip* c = kek_anim_clip_(model, state);
+uint16_t kek_anim_table_frame(const KEK_AnimTable* table, const KEK_AnimState* state) {
+    const KEK_AnimClip* c = kek_anim_clip_(table, state);
     uint32_t frame;
-    uint16_t frames = model && model->frames_count ? model->frames_count : 1u;
+    uint16_t frames = table && table->frames_count ? table->frames_count : 1u;
 
     if (!c) {
         return 0;
     }
     frame = (uint32_t)c->first_frame + (uint32_t)(state->shown < 0 ? 0 : state->shown);
     return (uint16_t)(frame < frames ? frame : frames - 1u);
+}
+
+uint16_t kek_anim_table_clip_frame(const KEK_AnimTable* table, const KEK_AnimState* state) {
+    const KEK_AnimClip* c = kek_anim_clip_(table, state);
+    uint16_t shown;
+
+    if (!c || state->shown < 0) {
+        return 0;
+    }
+    shown = (uint16_t)state->shown;
+    return shown < c->frames_count ? shown : (uint16_t)(c->frames_count - 1u);
+}
+
+/* The model calls are the table's over a view made on the spot: five fields
+   copied a call, nothing to keep in step with the model. */
+int kek_anim_find_clip(const KEK_model* model, const char* name) {
+    KEK_AnimTable table = kek_anim_model_table(model);
+    return kek_anim_table_find_clip(&table, name);
+}
+
+int kek_anim_step(const KEK_model* model, KEK_AnimState* state, float dt,
+                  KEK_AnimEvent* events, int max_events) {
+    KEK_AnimTable table = kek_anim_model_table(model);
+    return kek_anim_table_step(&table, state, dt, events, max_events);
+}
+
+uint16_t kek_anim_frame(const KEK_model* model, const KEK_AnimState* state) {
+    KEK_AnimTable table = kek_anim_model_table(model);
+    return kek_anim_table_frame(&table, state);
 }
 
 int kek_anim_find_tag(const KEK_model* model, const char* name) {

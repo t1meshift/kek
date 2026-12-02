@@ -120,6 +120,7 @@ endfunction()
 ######## KEK engine ########
 set(KEK_ENGINE_SOURCES
   kek/include/kek_anim.h
+  kek/include/kek_anim_table.h
   kek/include/kek_arena.h
   kek/include/kek_asset.h
   kek/include/kek_asset_memory.h

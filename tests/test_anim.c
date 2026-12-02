@@ -419,6 +419,87 @@ static void test_entities_step_and_report_whose_events(void) {
     TEST_ASSERT_EQUAL_INT(0, kek_entity_step(&e, NULL, 3, 0.2f, got, 4));
 }
 
+void test_a_model_table_views_the_model(void) {
+    KEK_AnimTable t = kek_anim_model_table(m);
+    KEK_AnimTable none = kek_anim_model_table(NULL);
+
+    TEST_ASSERT_EQUAL_PTR(m->clips, t.clips);
+    TEST_ASSERT_EQUAL_UINT16(2, t.clips_count);
+    TEST_ASSERT_EQUAL_PTR(m->events, t.events);
+    TEST_ASSERT_EQUAL_UINT16(3, t.events_count);
+    TEST_ASSERT_EQUAL_UINT16(6, t.frames_count);
+    TEST_ASSERT_NULL(none.clips);
+    TEST_ASSERT_NULL(none.events);
+    TEST_ASSERT_EQUAL_UINT16(0, none.clips_count + none.events_count + none.frames_count);
+    TEST_ASSERT_EQUAL_INT(-1, kek_anim_table_find_clip(NULL, "walk"));
+}
+
+/* Clips that belong to no model, in arrays of their own, play exactly as
+   the model's: the same states, events and frames step for step. */
+void test_a_table_of_its_own_plays_as_the_model_does(void) {
+    static const float steps[] = {0.f, 0.05f, 0.13f, 0.27f, 1.01f, -1.f, 0.f, 0.09f, 0.41f};
+    static KEK_AnimClip clips[2];
+    static KEK_AnimClipEvent events[3];
+    KEK_AnimTable own;
+    KEK_AnimEvent mine[8];
+
+    memcpy(clips, m->clips, sizeof(clips));
+    memcpy(events, m->events, sizeof(events));
+    own = (KEK_AnimTable){clips, 2, events, 3, 6};
+
+    for (uint16_t clip = 0; clip < 2; ++clip) {
+        KEK_AnimState sm, so;
+        kek_anim_play(&sm, clip);
+        kek_anim_play(&so, clip);
+        for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); ++i) {
+            int nm = kek_anim_step(m, &sm, steps[i], ev, 8);
+            int no = kek_anim_table_step(&own, &so, steps[i], mine, 8);
+            TEST_ASSERT_EQUAL_INT(nm, no);
+            for (int k = 0; k < nm; ++k) {
+                TEST_ASSERT_EQUAL_STRING(ev[k].name, mine[k].name);
+                TEST_ASSERT_TRUE(mine[k].name >= events[0].name && mine[k].name <= events[2].name);
+                TEST_ASSERT_EQUAL_UINT16(ev[k].clip, mine[k].clip);
+                TEST_ASSERT_EQUAL_UINT16(ev[k].frame, mine[k].frame);
+            }
+            TEST_ASSERT_EQUAL_FLOAT(sm.time, so.time);
+            TEST_ASSERT_EQUAL_INT16(sm.shown, so.shown);
+            TEST_ASSERT_EQUAL_UINT8(sm.finished, so.finished);
+            TEST_ASSERT_EQUAL_UINT16(kek_anim_frame(m, &sm), kek_anim_table_frame(&own, &so));
+        }
+    }
+    TEST_ASSERT_EQUAL_INT(1, kek_anim_table_find_clip(&own, "die"));
+    TEST_ASSERT_EQUAL_INT(-1, kek_anim_table_find_clip(&own, "run"));
+}
+
+/* Where the playhead is within its clip, for an owner that lays the clip's
+   steps out its own way: "die" is frames 4..5 of the model but steps 0..1
+   of its clip. */
+void test_the_frame_within_the_clip(void) {
+    KEK_AnimTable t = kek_anim_model_table(m);
+    KEK_AnimState s;
+
+    kek_anim_play(&s, 1);
+    TEST_ASSERT_EQUAL_UINT16(0, kek_anim_table_clip_frame(&t, &s));   /* before the first step */
+    kek_anim_table_step(&t, &s, 0.f, NULL, 0);
+    TEST_ASSERT_EQUAL_UINT16(0, kek_anim_table_clip_frame(&t, &s));
+    TEST_ASSERT_EQUAL_UINT16(4, kek_anim_table_frame(&t, &s));
+    kek_anim_table_step(&t, &s, 0.3f, NULL, 0);
+    TEST_ASSERT_EQUAL_UINT16(1, kek_anim_table_clip_frame(&t, &s));
+    TEST_ASSERT_EQUAL_UINT16(5, kek_anim_table_frame(&t, &s));
+    kek_anim_table_step(&t, &s, 5.f, NULL, 0);                         /* held on its last */
+    TEST_ASSERT_EQUAL_UINT16(1, kek_anim_table_clip_frame(&t, &s));
+
+    /* A frame table shorter than the clips claim holds the absolute frame
+       below it; the frame within the clip does not depend on it. */
+    t.frames_count = 3;
+    TEST_ASSERT_EQUAL_UINT16(2, kek_anim_table_frame(&t, &s));
+    TEST_ASSERT_EQUAL_UINT16(1, kek_anim_table_clip_frame(&t, &s));
+
+    s.clip = 7;
+    TEST_ASSERT_EQUAL_UINT16(0, kek_anim_table_clip_frame(&t, &s));
+    TEST_ASSERT_EQUAL_UINT16(0, kek_anim_table_clip_frame(NULL, &s));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_find_clip);
@@ -438,5 +519,8 @@ int main(void) {
     RUN_TEST(test_a_tag_that_is_not_there_writes_nothing);
     RUN_TEST(test_an_entity_draws_its_frame_and_what_it_holds);
     RUN_TEST(test_entities_step_and_report_whose_events);
+    RUN_TEST(test_a_model_table_views_the_model);
+    RUN_TEST(test_a_table_of_its_own_plays_as_the_model_does);
+    RUN_TEST(test_the_frame_within_the_clip);
     return UNITY_END();
 }

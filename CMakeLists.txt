@@ -147,6 +147,7 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_file_image.h
   kek/include/kek_file_model.h
   kek/include/kek_file_level.h
+  kek/include/kek_file_palette.h
   kek/include/kek_file_sprite.h
   kek/include/kek_sprite.h
   kek/kek_internal.h
@@ -171,6 +172,7 @@ set(KEK_ENGINE_SOURCES
   kek/kek_file_image.c
   kek/kek_file_model.c
   kek/kek_file_level.c
+  kek/kek_file_palette.c
   kek/kek_file_sprite.c
   kek/kek_sprite.c
   kek/kek.c

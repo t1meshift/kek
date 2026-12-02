@@ -24,6 +24,7 @@ values — see [`kek_palette.h`](../kek/include/kek_palette.h)).
 | Model | `.kmf` | `KMDL` | 1, 2 | [`kek_file_model.c`](../kek/kek_file_model.c) | [`obj_to_kmf.py`](../scripts/obj_to_kmf.py) (1), [`blender_to_kmf.py`](../scripts/blender_to_kmf.py) (2) |
 | Image | `.kif` | `KIMG` | 1 | [`kek_file_image.c`](../kek/kek_file_image.c) | [`bmp_to_kif.py`](../scripts/bmp_to_kif.py) |
 | Level | `.klf` | `KLVL` | 1 | [`kek_file_level.c`](../kek/kek_file_level.c) | `kek_file_level_write` in the same file; the template's [`level.c`](../template/src/level.c) is an exporter over it |
+| Palette | `.kpf` | `KPAL` | 1 | [`kek_file_palette.c`](../kek/kek_file_palette.c) | [`make_palette.py`](../scripts/make_palette.py) |
 | Sprites | `.ksf` | `KSPR` | 1 | [`kek_file_sprite.c`](../kek/kek_file_sprite.c) | [`sprite_to_ksf.py`](../scripts/sprite_to_ksf.py) |
 
 The extension and the magic disagree on purpose: the magic is four bytes of a
@@ -558,3 +559,49 @@ table and the texture table as they were, and says what and where
 - **Records are staged one at a time**, off the arena's high end, into what
   `kek_level_build` takes, and given back before the load returns; instances
   go straight into the caller's array, with the model a handle.
+
+---
+
+## KPF — palette
+
+A 256-entry VGA DAC palette (`KEK_palette_item`, 6-bit 0..63 per channel) and
+an optional precomputed shading table (`KEK_FilePalette_Header` in
+[`kek_file_palette.h`](../kek/include/kek_file_palette.h)).
+
+### Header, 12 bytes
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 4 | `magic` | `"KPAL"`, not NUL-terminated |
+| 4 | 2 | `version` | 1. Anything else is refused |
+| 6 | 2 | `shading_levels` | 0 = no shading table stored; 1..64 = `shading_levels × 256` bytes follow |
+| 8 | 4 | `reserved` | written as 0 |
+
+### Body, in this order
+
+1. **Palette** — `256 × 3 = 768` bytes (`KEK_palette_item[256]`: `r`, `g`, `b`
+   per entry). Every channel must be `0..63` (VGA DAC 6-bit range).
+2. **Shading table** — `shading_levels × 256` bytes, only when
+   `shading_levels > 0`. Row `0` is the base colours (`0..255`), and each
+   subsequent row maps each palette index to its darker shade index.
+
+### What the loader refuses
+
+Beyond a missing file, null arguments, a wrong magic or a version other than 1:
+`shading_levels > 64`; a file whose size does not match `12 + 768 +
+shading_levels * 256` (truncated or trailing bytes); and any palette entry with
+a channel above `63`.
+
+### What the loader does, not what the file says
+
+- **Atomic on failure.** `kek_file_palette_read` stages the 768-byte palette
+  (and any matching shading rows) in local buffers before writing the caller's
+  outputs, so a refused file leaves `out_palette`, `out_shading`, `e->palette`
+  and `e->shading_palette` untouched.
+- **Precomputed shading when it matches, fallback otherwise.**
+  `kek_file_palette_load` checks whether `shading_levels` equals
+  `KEK_PALETTE_SHADING_LEVELS`: if it does, it installs the palette and passes
+  the stored table directly to `kek_set_shading_palette` without recomputing;
+  if `shading_levels` is 0 or a different count, it skips/validates the stored
+  rows and calls `kek_set_palette`, which computes the shading table on the
+  engine.

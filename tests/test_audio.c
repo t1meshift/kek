@@ -53,6 +53,7 @@ static void assert_audio_settings_equal(const KEK_AudioSettings* a, const KEK_Au
     TEST_ASSERT_EQUAL_UINT8(a->max_voices, b->max_voices);
     TEST_ASSERT_EQUAL_UINT8(a->sfx_volume, b->sfx_volume);
     TEST_ASSERT_EQUAL_UINT8(a->music_volume, b->music_volume);
+    TEST_ASSERT_EQUAL_STRING(a->blaster, b->blaster);
 }
 
 static void test_settings_defaults_version_and_ini_round_trip(void) {
@@ -71,6 +72,7 @@ static void test_settings_defaults_version_and_ini_round_trip(void) {
     TEST_ASSERT_EQUAL_UINT8(16u, def.max_voices);
     TEST_ASSERT_EQUAL_UINT8(80u, def.sfx_volume);
     TEST_ASSERT_EQUAL_UINT8(70u, def.music_volume);
+    TEST_ASSERT_EQUAL_STRING("", def.blaster);
     assert_audio_settings_equal(&def, &got);
 
     TEST_ASSERT_EQUAL_UINT32(0u, kek_audio_settings_version(NULL));
@@ -86,6 +88,7 @@ static void test_settings_defaults_version_and_ini_round_trip(void) {
     bad.max_voices = 99u;
     bad.sfx_volume = 150u;
     bad.music_volume = 200u;
+    memset(bad.blaster, 'x', sizeof(bad.blaster)); /* no terminator */
     kek_set_audio_settings(&e, &bad);
     TEST_ASSERT_EQUAL_UINT32(2u, kek_audio_settings_version(&e));
     got = kek_get_audio_settings(&e);
@@ -96,6 +99,7 @@ static void test_settings_defaults_version_and_ini_round_trip(void) {
     TEST_ASSERT_EQUAL_UINT8(KEK_AUDIO_VOICES_MAX, got.max_voices);
     TEST_ASSERT_EQUAL_UINT8(100u, got.sfx_volume);
     TEST_ASSERT_EQUAL_UINT8(100u, got.music_volume);
+    TEST_ASSERT_EQUAL_UINT(KEK_AUDIO_BLASTER_MAX - 1u, strlen(got.blaster));
     assert_audio_settings_equal(&got, &audio.settings);
 
     custom.enabled = 0u;
@@ -105,6 +109,8 @@ static void test_settings_defaults_version_and_ini_round_trip(void) {
     custom.max_voices = 6u;
     custom.sfx_volume = 45u;
     custom.music_volume = 35u;
+    memset(custom.blaster, 0, sizeof(custom.blaster));
+    strcpy(custom.blaster, "A220 I5 D1 H5 T6");
 
     memset(&file, 0, sizeof(file));
     file.bytes = buf;
@@ -120,6 +126,16 @@ static void test_settings_defaults_version_and_ini_round_trip(void) {
     parsed = kek_audio_settings_default();
     TEST_ASSERT_TRUE(kek_cfg_read(&prov.base, "kek.cfg", cfg_cb_, &parsed));
     assert_audio_settings_equal(&custom, &parsed);
+
+    /* The blaster string survives a write/read, and an empty one reads back
+       as empty rather than keeping the old text. */
+    TEST_ASSERT_TRUE(kek_audio_settings_read_entry(&parsed, "audio", "blaster", "  A240 I7  "));
+    TEST_ASSERT_EQUAL_STRING("A240 I7", parsed.blaster);
+    TEST_ASSERT_TRUE(kek_audio_settings_read_entry(&parsed, "audio", "blaster", ""));
+    TEST_ASSERT_EQUAL_STRING("", parsed.blaster);
+    TEST_ASSERT_FALSE(kek_audio_settings_read_entry(&parsed, "audio", "blaster",
+                                                    "0123456789012345678901234567890123456789"));
+    TEST_ASSERT_EQUAL_STRING("", parsed.blaster);
 
     /* channels accepts numeric 1|2 and stereo|mono */
     TEST_ASSERT_TRUE(kek_audio_settings_read_entry(&parsed, "audio", "channels", "2"));

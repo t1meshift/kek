@@ -63,6 +63,7 @@ static int kek_audio_finite3_(KEK_FVec3 v) {
 
 static KEK_AudioSettings kek_audio_settings_sanitize_(const KEK_AudioSettings* in) {
     KEK_AudioSettings out = kek_audio_settings_default();
+    size_t i;
 
     if (!in) {
         return out;
@@ -78,6 +79,16 @@ static KEK_AudioSettings kek_audio_settings_sanitize_(const KEK_AudioSettings* i
                          : (uint8_t)KEK_AUDIO_VOICES_MAX;
     out.sfx_volume = (in->sfx_volume <= 100u) ? in->sfx_volume : 100u;
     out.music_volume = (in->music_volume <= 100u) ? in->music_volume : 100u;
+    /* Printable ASCII only, cut at the first other byte: the cfg writer
+       refuses control characters, and one stray byte must not make the whole
+       [audio] section fail to save. */
+    for (i = 0u; i + 1u < KEK_AUDIO_BLASTER_MAX; ++i) {
+        unsigned char c = (unsigned char)in->blaster[i];
+        if (c < 0x20u || c > 0x7Eu) {
+            break;
+        }
+        out.blaster[i] = (char)c;
+    }
     return out;
 }
 
@@ -187,6 +198,24 @@ int kek_audio_settings_read_entry(KEK_AudioSettings* s, const char* section, con
         return 1;
     }
 
+    if (kek_audio_eq_nocase_trimmed_(key, "blaster")) {
+        size_t start = 0u;
+        size_t end = strlen(value);
+
+        while (start < end && (value[start] == ' ' || value[start] == '\t')) {
+            ++start;
+        }
+        while (end > start && (value[end - 1u] == ' ' || value[end - 1u] == '\t')) {
+            --end;
+        }
+        if (end - start >= KEK_AUDIO_BLASTER_MAX) {
+            return 0;
+        }
+        memset(s->blaster, 0, sizeof(s->blaster));
+        memcpy(s->blaster, value + start, end - start);
+        return 1;
+    }
+
     return 0;
 }
 
@@ -204,7 +233,8 @@ int kek_audio_settings_write(KEK_AssetStream* stream, const KEK_AudioSettings* s
         && kek_cfg_write_int(stream, "bits", (int32_t)sanitized.bits)
         && kek_cfg_write_int(stream, "voices", (int32_t)sanitized.max_voices)
         && kek_cfg_write_int(stream, "sfx_volume", (int32_t)sanitized.sfx_volume)
-        && kek_cfg_write_int(stream, "music_volume", (int32_t)sanitized.music_volume);
+        && kek_cfg_write_int(stream, "music_volume", (int32_t)sanitized.music_volume)
+        && kek_cfg_write_str(stream, "blaster", sanitized.blaster);
 }
 
 void kek_audio_attach(KEK_engine* e, KEK_Audio* audio) {

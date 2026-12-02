@@ -7,7 +7,12 @@
    into a 256-colour palette in the VGA DAC's own 0-63 range. Presenting is a
    straight memcpy to 0xA0000 through DJGPP's near-pointer window. The palette
    goes to ports 0x3C8/0x3C9 only when kek_palette_version changes, avoiding
-   768 port writes per unchanged frame. */
+   768 port writes per unchanged frame.
+
+   Sound is a Sound Blaster, through platform_dos_sb.*: the card sets the
+   format (SB16 16-bit stereo, SB Pro and 2.0 8-bit mono), the settings only
+   the rate and on/off, and the hardware string is [audio] blaster in
+   kek.cfg or the BLASTER variable. Without a card the game runs silent. */
 #include <crt0.h>
 #include <dos.h>
 #include <dpmi.h>
@@ -24,8 +29,10 @@
 #include "../profile_report.h"
 #include "platform_dos_clock.h"
 #include "platform_dos_keyboard.h"
+#include "platform_dos_sb.h"
 #include <game.h>
 #include <kek.h>
+#include <kek_audio.h>
 
 /* Every page of the program present from the start: crt0 locks its first
    block, and each one sbrk adds (the stack, the heap), before main.
@@ -50,6 +57,9 @@ typedef struct App {
     FS_AssetProvider assets;
     FS_AssetProvider storage;
     KEK_engine engine;
+    KEK_Audio audio;
+    DosSb sb;
+    uint32_t audio_settings_version;
     uint32_t palette_version;
     uint8_t* vga_fb; /* 0xA0000, through the near-pointer window */
     int graphics_mode_set;
@@ -125,10 +135,49 @@ static void app_profile_write_(App* app) {
     (void)fclose(out);
 }
 
+/* The mixer has to produce what the card plays, whatever the engine's
+   settings say: kek_set_audio_settings() configures it with the engine's own
+   bits and channels, so they are overridden again after every change. The
+   card is restarted only when the rate or on/off changed; with none, voices
+   are stopped each frame as the SDL layer does, so they do not sit in their
+   slots forever. */
+static void app_audio_sync_(App* app) {
+    uint32_t ver = kek_audio_settings_version(&app->engine);
+    KEK_AudioSettings s;
+
+    if (ver == app->audio_settings_version) {
+        return;
+    }
+    app->audio_settings_version = ver;
+    s = kek_get_audio_settings(&app->engine);
+    if (!app->sb.present) {
+        return;
+    }
+    dos_sb_format(&app->sb, &s.bits, &s.channels);
+    kek_audio_configure(&app->audio, &s);
+    if (!s.enabled) {
+        dos_sb_stop(&app->sb);
+    } else if (!app->sb.running || app->sb.rate != s.sample_rate) {
+        (void)dos_sb_start(&app->sb, s.sample_rate);
+    }
+}
+
+static void app_audio_pump_(App* app) {
+    app_audio_sync_(app);
+    if (app->sb.running && app->audio.settings.enabled) {
+        dos_sb_pump(&app->sb, &app->audio, app->engine.target_fps);
+    } else {
+        kek_audio_stop_all(&app->audio);
+    }
+}
+
 /* Runs however main() fails or ends: text mode and INT 09h are DOS-wide
    state, not this process's, so leaving either behind is a hung keyboard or
    a garbled screen for whatever runs next. */
 static void app_shutdown_(void) {
+    /* First: a DMA channel left running keeps reading memory that is about
+       to be given back, and a hooked IRQ outlives the handler's code. */
+    dos_sb_stop(&APP.sb);
     if (APP.keyboard_installed) {
         dos_keyboard_remove();
         APP.keyboard_installed = 0;
@@ -157,6 +206,8 @@ int main(void) {
     app->engine.assets = &app->assets.base;
     fs_asset_provider_init(&app->storage, "./");
     app->engine.storage = &app->storage.base;
+    kek_audio_init(&app->audio, NULL);
+    kek_audio_attach(&app->engine, &app->audio);
     kek_set_scene(&app->engine, game_init());
 
     atexit(app_shutdown_);
@@ -176,6 +227,11 @@ int main(void) {
     app->keyboard_installed = 1;
 
     profile_report_init(&app->profile);
+    /* After game_init(), which loads kek.cfg and with it [audio] blaster;
+       the near-pointer window has to be open for the DMA ring. */
+    dos_sb_init(&app->sb, kek_get_audio_settings(&app->engine).blaster);
+    app_audio_sync_(app);
+
     app->profiling = dos_clock_install(&app->engine, &app->clock);
 
     next_frame_ticks = uclock();
@@ -206,6 +262,7 @@ int main(void) {
         app_push_palette_(app);
         app_present_(app);
         kek_profile_end(&app->engine, KEK_PROFILE_PRESENT);
+        app_audio_pump_(app);
     }
 
     app_profile_write_(app);

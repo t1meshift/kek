@@ -92,7 +92,7 @@ frames, so a walk from the spawn to elsewhere shows both.
 | `src/settings.c` | `kek.cfg` load/save over `e->storage` (`kek_cfg.h`, `kek_settings.h`) and the Escape pause/settings overlay |
 | `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
 | `platform/main_headless.c` | The headless runner above |
-| `platform/dos/` | DOS: VGA mode 13h and the keyboard straight to the hardware, for a 486 or a Pentium, and the profiler's clock. `game_dos` in a DJGPP build, below |
+| `platform/dos/` | DOS: VGA mode 13h, the keyboard and a Sound Blaster straight to the hardware, for a 486 or a Pentium, and the profiler's clock. `game_dos` in a DJGPP build, below |
 | `platform/platform_assets_fs.c` | Assets from files under a root directory |
 | `platform/png_write.c` | Indexed PNG writer for the runner |
 | `platform/profile_report.c` | The profiler's frames averaged and printed, for `--profile` and DOS's `PROFILE.TXT` |
@@ -597,6 +597,22 @@ and `KEK_AudioSettings`) and `kek_file_sound.h` (`.ksb` sound banks).
   not grow and headless runs need no audio device). Game code calls
   `kek_audio_play_bank*` and `kek_audio_set_listener_camera(e->audio, &cam)`
   safely even when `e->audio` is `NULL`.
+- **`[audio]` in `kek.cfg`**: `enabled`, `rate` (11025|22050), `channels`,
+  `bits`, `voices`, `sfx_volume`, `music_volume`, and `blaster`, an opaque
+  hardware string for DOS in the syntax of the `BLASTER` environment
+  variable (`blaster = A220 I5 D1 H5 T6`). kek only carries it
+  (`KEK_AudioSettings.blaster`), so a game that rewrites `kek.cfg` keeps it;
+  there is no menu item for it.
+- **DOS sound** (`platform/dos/platform_dos_sb.c`) is a Sound Blaster
+  playing an auto-init DMA ring the main loop tops up once a frame from
+  `kek_audio_mix`; the IRQ handler only acknowledges the card. The card
+  decides the format: an SB16 (DSP 4.x) plays 16-bit stereo, an SB Pro or
+  SB 2.0 (DSP 2.01 to 3.x) 8-bit mono, whatever `channels` and `bits` say;
+  `rate` and `enabled` are honoured. The settings are `blaster` in
+  `kek.cfg` if not empty, else the `BLASTER` variable, else `A220 I5 D1
+  H5`. No card, an older DSP or any failure means a silent game, not an
+  error. It has been written against the hardware's documentation, not yet
+  heard on a real card.
 - **Sound banks (`assets/sounds.ksb`).** Load after an arena mark via
   `kek_file_sound_load(e, "sounds.ksb", &bank)`, and clear the bank after
   `kek_arena_release(e, mark)` (which also stops any active voices pointing
@@ -610,8 +626,8 @@ and `KEK_AudioSettings`) and `kek_file_sound.h` (`.ksb` sound banks).
 
 - **A level editor.** A level is written in C (`level.c`) and exported to
   `.klf` by the build.
-- **Mouse, gamepad, DOS Sound Blaster, and tracker music.** Not yet wired
-  (DOS audio and tracker playback are planned follow-on stages).
+- **Mouse, gamepad and tracker music.** Not yet wired (tracker playback is
+  a planned follow-on stage).
 - **A ceiling as sky.** Quake's sky brushes, a ceiling that shows the sky
   through it, are not there: a room is open to the sky by having no
   ceiling.

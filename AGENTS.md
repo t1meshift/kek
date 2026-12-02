@@ -113,7 +113,9 @@ and pushes software-mixed audio from `KEK_Audio` into an `SDL_AudioStream`
 (both SDL layers dirty-track `kek_palette_version` to rebuild the palette only
 on change); `dos/platform_dos_keyboard.*` and `dos/platform_dos_clock.*` are
 identical copies, and `dos/main_dos.c` takes its sizes and scene from `game.h`,
-binds `e->storage`, exits via `kek_quit_requested` instead of a hard Escape
+binds `e->storage`, owns and pumps a `KEK_Audio` through the Sound Blaster
+driver `dos/platform_dos_sb.*` (which exists only in the template: the demo's
+DOS layer has no audio), exits via `kek_quit_requested` instead of a hard Escape
 break, and has no `--frames` measurement (both DOS layers dirty-track
 `kek_palette_version` before pushing to the VGA DAC). Fix a bug in the shared
 parts of one, fix it in the other.

@@ -24,6 +24,7 @@ typedef struct KEK_camera KEK_camera;
 #define KEK_SOUND_NAME_MAX 16u
 #define KEK_SOUND_BANK_MAX 64u
 #define KEK_SOUND_FLAG_LOOP 1u
+#define KEK_AUDIO_BLASTER_MAX 32u
 
 typedef enum KEK_SoundCodec {
     KEK_SOUND_PCM8 = 0,
@@ -44,6 +45,13 @@ typedef struct KEK_AudioSettings {
     uint8_t max_voices;   /* 1..KEK_AUDIO_VOICES_MAX */
     uint8_t sfx_volume;   /* 0..100 */
     uint8_t music_volume; /* 0..100 (reserved for tracker music, persisted now) */
+    /* Sound card hardware string for the DOS platform layer, in the syntax of
+       the BLASTER environment variable ("A220 I5 D1 H5 T6"); [audio] blaster.
+       kek never interprets it, it only carries and persists it so a game that
+       rewrites kek.cfg from its menu does not lose it. NUL-terminated, at
+       most KEK_AUDIO_BLASTER_MAX - 1 printable ASCII characters, empty by
+       default (the platform then falls back to the environment). */
+    char blaster[KEK_AUDIO_BLASTER_MAX];
 } KEK_AudioSettings;
 
 /* One sound sample buffer, either caller-owned static data (arena_block == 0)
@@ -131,12 +139,14 @@ uint32_t kek_audio_settings_version(const KEK_engine* e);
 
 /* Applies one [audio] entry from an INI callback into s.
    Keys: enabled (bool), rate (11025|22050), channels (1|2|mono|stereo),
-   bits (8|16), voices (1..16), sfx_volume (0..100), music_volume (0..100).
+   bits (8|16), voices (1..16), sfx_volume (0..100), music_volume (0..100),
+   blaster (opaque text of up to KEK_AUDIO_BLASTER_MAX - 1 characters, may be
+   empty; a longer value is rejected).
    Returns 1 if the entry belonged to [audio] and had a valid value, 0
    otherwise leaving s untouched. */
 int kek_audio_settings_read_entry(KEK_AudioSettings* s, const char* section, const char* key, const char* value);
 
-/* Writes [audio] and all seven keys to stream. Returns 1 on full write,
+/* Writes [audio] and all eight keys to stream. Returns 1 on full write,
    0 on short write or invalid arguments. */
 int kek_audio_settings_write(KEK_AssetStream* stream, const KEK_AudioSettings* s);
 

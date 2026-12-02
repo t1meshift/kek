@@ -24,6 +24,7 @@ values — see [`kek_palette.h`](../kek/include/kek_palette.h)).
 | Model | `.kmf` | `KMDL` | 1, 2 | [`kek_file_model.c`](../kek/kek_file_model.c) | [`obj_to_kmf.py`](../scripts/obj_to_kmf.py) (1), [`blender_to_kmf.py`](../scripts/blender_to_kmf.py) (2) |
 | Image | `.kif` | `KIMG` | 1 | [`kek_file_image.c`](../kek/kek_file_image.c) | [`bmp_to_kif.py`](../scripts/bmp_to_kif.py) |
 | Level | `.klf` | `KLVL` | 1 | [`kek_file_level.c`](../kek/kek_file_level.c) | `kek_file_level_write` in the same file; the template's [`level.c`](../template/src/level.c) is an exporter over it |
+| Sprites | `.ksf` | `KSPR` | 1 | [`kek_file_sprite.c`](../kek/kek_file_sprite.c) | [`sprite_to_ksf.py`](../scripts/sprite_to_ksf.py) |
 
 The extension and the magic disagree on purpose: the magic is four bytes of a
 readable word, the extension is short. A reader checks the magic and ignores the
@@ -222,6 +223,139 @@ the expensive thing.
   refuses it, since whoever else loaded the path holds the same handle; a
   release to a mark taken before the load takes it. Found by a load after
   a mark, it was loaded before that mark, so the release leaves it.
+
+---
+
+## KSF — sprite set
+
+Pictures for [`kek_sprite.h`](../kek/include/kek_sprite.h): named sprites
+whose frames are rectangles of one atlas, with clips over them, as a model's
+clips are over its frames. The atlas is a KIF of its own, named by path, so
+that it is read once however many sprite sets and models name it.
+
+### Header, 16 bytes
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 4 | `magic` | `"KSPR"`, not NUL-terminated |
+| 4 | 2 | `version` | 1. Anything else is refused |
+| 6 | 2 | `sprites_count` | 1..16 |
+| 8 | 2 | `atlas_width` | what the frames are laid out for: a power of two, 4..1024 |
+| 10 | 2 | `atlas_height` | likewise |
+| 12 | 1 | `transparent` | the palette index that is not drawn: a property of how the sheet is used, not of the picture, so it is not the KIF's |
+| 13 | 1 | `atlas_name_size` | bytes of the atlas's path that follow, *including* its NUL; at least 2 |
+| 14 | 2 | — | written as 0 |
+
+Then the **atlas path**, `atlas_name_size` bytes, the last of them `\0`, resolved
+by the same `KEK_AssetProvider` as the file, and then for each of the
+`sprites_count` sprites, in this order: its header, its frames, its clips,
+its events.
+
+### Sprite header, 32 bytes
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 16 | `name` | NUL-terminated, NUL-padded, not empty, no two the same in the file |
+| 16 | 4 | `pixels_per_metre` | float: how large a pixel of the art is in the world. Finite, above 0, at most 4096 |
+| 20 | 1 | `flags` | bit 0: FACING, else UPRIGHT (below) |
+| 21 | 1 | — | 0 |
+| 22 | 2 | `frames_count` | at least 1 |
+| 24 | 2 | `clips_count` | |
+| 26 | 2 | `events_count` | |
+| 28 | 4 | — | 0 |
+
+**UPRIGHT** sprites stand on the world's vertical: trees, barrels, enemies,
+pickups. **FACING** sprites are always square to the screen: sparks, smoke,
+flashes. A game may override either per sprite instance.
+
+### Frames, `frames_count` × 16 bytes
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 2 | `x` | of the rectangle in the atlas, in pixels from the left |
+| 2 | 2 | `y` | from the top |
+| 4 | 2 | `w` | at least 4 |
+| 6 | 2 | `h` | at least 4 |
+| 8 | 2 | `pivot_x` | `int16`: the point the sprite is placed by, in the rectangle's pixels as the atlas has them, 0 to `w`, the far edge included |
+| 10 | 2 | `pivot_y` | 0 to `h`: the feet of a thing that stands, the middle of an effect |
+| 12 | 1 | `flags` | bit 0: MIRROR, drawn turned right to left. The pivot is not turned in the file: it is where it is in the unmirrored rectangle, and the draw turns it with the rest |
+| 13 | 3 | — | 0 |
+
+`x`, `y`, `w` and `h` are all **multiples of 4**, and the rectangle lies
+inside the atlas. The grid is for later: an atlas of half the size, for a
+machine short of memory, divides every rectangle by two, and the grid keeps
+them whole through two halvings. A converter pads each frame to it with the
+transparent index.
+
+Two frames may name the same pixels: that is how Doom drew the right side of
+a monster from the left, a mirror frame pointing at the rectangle of the one
+it mirrors.
+
+### Clips, `clips_count` × 32 bytes
+
+The same fields as a KMF clip, with the byte KMF writes as 0 at 25 saying how
+many views the clip has.
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 16 | `name` | NUL-terminated, NUL-padded |
+| 16 | 2 | `first_frame` | within the sprite's frames |
+| 18 | 2 | `frames_count` | **steps**, at least 1: what the playhead counts |
+| 20 | 4 | `fps` | float, above 0, at most 1000 |
+| 24 | 1 | `flags` | bit 0: loops |
+| 25 | 1 | `directions` | 1, or 8 |
+| 26 | 2 | `first_event` | within the sprite's events |
+| 28 | 2 | `events_count` | `first_event + events_count` ≤ the sprite's events |
+| 30 | 2 | — | 0 |
+
+A clip of 1 direction has a frame a step. A clip of 8 is Doom's: each step
+has 8 frames, one for each side the camera can see the thing from, and the
+frame for step `s` and direction `d` is `first_frame + s * 8 + d`, so the clip
+covers `first_frame` to `first_frame + frames_count * directions - 1`. The
+directions are numbered from the front round to the thing's left: 0 front, 1
+front-left, 2 left, 3 back-left, 4 back, 5 back-right, 6 right, 7 front-right;
+5, 6 and 7 are usually the mirrors of 3, 2 and 1. A sprite without clips shows
+its frame 0.
+
+### Events, `events_count` × 20 bytes
+
+As a KMF's: `name` (16, NUL-terminated, NUL-padded), `frame` (`uint16`: a
+**step** of the clip whose range holds this event), 2 bytes of 0.
+
+### What the loader refuses
+
+Beyond a file that ends early at any point: a wrong magic or a version other
+than 1; no sprites or more than 16; an atlas whose width or height is not a
+power of two from 4 to 1024; an atlas path that is too short or whose last
+byte is not `\0`; a sprite whose name is empty, has no NUL or is the name of
+an earlier one, whose size is not a finite number above 0 and at most 4096,
+or that has no frames; more than 256 frames, 64 clips or 64 events in all
+(`KEK_SPRITE_FRAMES_MAX` and its neighbours: a loaded set is a value with
+fixed tables); a frame that is empty, is not on the 4-pixel grid, lies
+outside the atlas, or has a pivot outside its own rectangle; a clip with no
+steps, with a name without a NUL, with `directions` other than 1 or 8, whose
+steps times directions run past the sprite's frames, whose fps is not a
+number in (0, 1000], or whose events run past the sprite's; an event with a
+name without a NUL or on a step its clip does not have; an atlas that does
+not load as a KIF; and an atlas that loads but is not the size the header
+says. `kek_file_sprite_load` says which, as a `KEK_FileSpriteError`.
+
+### What the loader does, not what the file says
+
+- **The atlas is loaded by name, and shared.** It goes through
+  `kek_file_image_load`: a model or a level naming the same KIF, or another
+  sprite set, holds the same texture, read once, and no sprite set destroys
+  it. It lives until a release to an arena mark taken before it was loaded,
+  as every texture loaded by name does.
+- **The set is a value the game owns**, copied out of the file into fixed
+  tables (16 sprites, 256 frames, 64 clips, 64 events across the whole set),
+  not an arena object. What lives by marks is the atlas: after a release a set
+  keeps its frames but its atlas handle is stale and it draws nothing.
+- **A refused file leaves nothing behind**: the set is cleared and the arena
+  is as it was, an atlas read and then found to be the wrong size included.
+- Clip and event indices stay relative to their sprite, as the file has them;
+  a sprite's clips are played as `KEK_AnimTable` over its own run of the
+  set's tables (`kek_sprite_table`), the same player as a model's.
 
 ---
 

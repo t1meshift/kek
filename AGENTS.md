@@ -15,13 +15,13 @@ the engine from the user's side.
 
 | Path | What |
 | --- | --- |
-| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h`. Rendering in `kek_2d`/`kek_3d`, models and textures in `kek_model`/`kek_texture`/`kek_pool`, clip playback in `kek_anim`, level geometry and collision in `kek_brush`/`kek_collide`, rooms, portals and visibility in `kek_level`, the entity pass in `kek_entity`, files in `kek_file_model`/`kek_file_image`/`kek_file_level` (KMF, KIF, and `.klf` read and written), the profiler's counters and stage times in `kek_profile` (compiled in under `-DKEK_PROFILE=ON`) |
+| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h`. Rendering in `kek_2d`/`kek_3d`, models and textures in `kek_model`/`kek_texture`/`kek_pool`, clip playback in `kek_anim`, level geometry and collision in `kek_brush`/`kek_collide`, rooms, portals and visibility in `kek_level`, the entity pass in `kek_entity`, sprites in the world in `kek_sprite` (state, clips, drawing) with `.ksf` read by `kek_file_sprite`, files in `kek_file_model`/`kek_file_image`/`kek_file_level` (KMF, KIF, and `.klf` read and written), the profiler's counters and stage times in `kek_profile` (compiled in under `-DKEK_PROFILE=ON`) |
 | `demo/` | The demo scene and its platform layers: SDL3 (desktop, browser), DOS, headless |
 | `template/` | The starter game a new game is copied from. A project of its own over `kek::kek` |
 | `tests/` | Unity suites, one executable each, run by CTest |
 | `bench/` | `kek_bench_raster`: rasteriser timings and per-scene frame checksums |
 | `tools/kek_editor/` | Dear ImGui editor, C++20. Scene and model tools are stubs |
-| `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C. Models from Blender go through `blender_to_kmf.py` (KMF v2, animated or static; run headless Blender with a clean `PATH`); textures from turnaround sheets through `blender_turnaround.py`; the template's `kek-models` skill is the pipeline. `make_sky.py` writes a sky's six faces |
+| `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C. Models from Blender go through `blender_to_kmf.py` (KMF v2, animated or static; run headless Blender with a clean `PATH`); textures from turnaround sheets through `blender_turnaround.py`; the template's `kek-models` skill is the pipeline. `sprite_to_ksf.py` cuts PNG frames into a `.ksf` and its atlas; `make_sky.py` writes a sky's six faces |
 
 ## Build, test, look
 

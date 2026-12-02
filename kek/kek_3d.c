@@ -2298,6 +2298,34 @@ void kek_3d_set_fullbright(KEK_engine* engine, int on) {
     engine->light.fullbright = (uint8_t)(on != 0);
 }
 
+/* The span loops' shade, fog and dither as the sprite pass (kek_sprite.c)
+   takes them: through these, so that a sprite's pixels are chosen by the very
+   tables and conversions the world's are, and the loops above stay static
+   and as they were. */
+const uint8_t* kek_3d_dither_row(int y) {
+    return KEK_3D_BAYER4[y & 3];
+}
+
+int kek_3d_shade_to_fixed(float shade) {
+    return kek_3d_shade_fixed(shade);
+}
+
+int32_t kek_3d_fog_to_fixed(float fog) {
+    return kek_3d_fog_fixed(fog);
+}
+
+const uint8_t* kek_3d_shade_row_at(const KEK_engine* engine, int shade_fixed, int x, int y) {
+    return kek_3d_shade_row(engine, shade_fixed, x, y);
+}
+
+void kek_3d_fog_limits(int y, int32_t limit[4]) {
+    kek_3d_fog_limits_(y, limit);
+}
+
+uint16_t kek_3d_depth_of(const KEK_engine* engine, float inv_z) {
+    return kek_3d_depth_quantise(inv_z, engine->view_depth_scale);
+}
+
 /* cross(b - a, c - a), in view space: it points out of the face, the way the
    winding the backface cull keeps faces. A model stores no normals, since
    this is all flat shading needs of one. */

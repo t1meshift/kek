@@ -11,6 +11,7 @@
 #include "kek_3d.h"
 #include "kek_model.h"
 #include "kek_profile.h"
+#include "kek_sprite.h"
 #include "kek_texture.h"
 #include "test_support.h"
 
@@ -166,6 +167,54 @@ void test_the_sky_alone_fills_the_frame(void) {
     TEST_ASSERT_EQUAL_UINT32(c->sky_segments, c->spans[KEK_PROFILE_LOOP_SKY_FOG]);
 }
 
+/* A sprite is a sprite, and its rows are the sprite loop's spans: the pixels
+   it looked at and the ones it wrote, the transparent ones among the first
+   only. */
+void test_a_sprite_is_counted_from_the_sprite_to_its_rows(void) {
+    static KEK_SpriteSet set;
+    KEK_camera camera = KEK_DEFAULT_CAMERA;
+    KEK_Sprite sprite;
+    const KEK_ProfileCounters* c = &kek_profile_frame(&e)->counters;
+    KEK_texture* t;
+    int opaque = 0;
+
+    memset(&set, 0, sizeof set);
+    set.atlas = kek_texture_create(&e, 8, 8);
+    t = kek_texture_get(&e, set.atlas);
+    TEST_ASSERT_NOT_NULL(t);
+    memset(t->data, 9, (size_t)8 * 8);
+    for (int i = 0; i < 4; ++i) {
+        t->data[i] = 200;   /* the transparent index */
+    }
+    set.atlas_width = set.atlas_height = 8;
+    set.transparent = 200;
+    set.sprites_count = 1;
+    set.frames_count = 1;
+    strcpy(set.sprites[0].name, "s");
+    set.sprites[0].pixels_per_metre = 8.f;
+    set.sprites[0].frames_count = 1;
+    set.frames[0].w = 8;
+    set.frames[0].h = 8;
+    set.frames[0].pivot_x = 4;
+    set.frames[0].pivot_y = 4;
+    kek_sprite_init(&sprite, &set, 0, (KEK_FVec3){0.f, 0.f, 4.f});
+
+    kek_profile_set_clock(&e, tick_clock, 0, 1000.f);
+    TEST_ASSERT_TRUE(kek_3d_begin_view(&e, &camera));
+    kek_profile_next_frame(&e);
+    kek_sprite_draw(&e, &sprite, 1);
+    kek_profile_next_frame(&e);
+    TEST_ASSERT_EQUAL_UINT32(1, c->sprites);
+    TEST_ASSERT_TRUE(kek_profile_frame(&e)->ms[KEK_PROFILE_SPRITES] > 0.f);
+    TEST_ASSERT_TRUE(c->spans[KEK_PROFILE_LOOP_SPRITE] > 0);
+    TEST_ASSERT_TRUE(c->pixels_tested[KEK_PROFILE_LOOP_SPRITE] > c->pixels_written[KEK_PROFILE_LOOP_SPRITE]);
+    for (size_t i = 0; i < (size_t)e.w * e.h; ++i) {
+        opaque += e.fb[i] != 0;
+    }
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)opaque, c->pixels_written[KEK_PROFILE_LOOP_SPRITE]);
+    TEST_ASSERT_EQUAL_UINT32(sum(c->pixels_written), c->pixels_written[KEK_PROFILE_LOOP_SPRITE]);
+}
+
 void test_stages_are_timed_by_the_clock_and_nest(void) {
     const KEK_ProfileFrame* frame = kek_profile_frame(&e);
 
@@ -267,6 +316,7 @@ int main(void) {
     RUN_TEST(test_a_receding_textured_quad_goes_perspective_and_divides);
     RUN_TEST(test_the_cube_is_counted_from_model_to_pixels);
     RUN_TEST(test_the_sky_alone_fills_the_frame);
+    RUN_TEST(test_a_sprite_is_counted_from_the_sprite_to_its_rows);
     RUN_TEST(test_stages_are_timed_by_the_clock_and_nest);
     RUN_TEST(test_a_stage_open_across_frames_is_split_between_them);
     RUN_TEST(test_without_a_clock_nothing_is_timed);

@@ -52,7 +52,8 @@ typedef enum KEK_ProfileStage {
     KEK_PROFILE_LEVEL_WALK, /* kek_level_see: finding the room, the portals. Engine */
     KEK_PROFILE_LEVEL_DRAW, /* kek_level_draw's rooms, after the walk. Engine */
     KEK_PROFILE_ENTITIES,   /* kek_entity_draw*. Engine */
-    KEK_PROFILE_SKY,        /* kek_3d_draw_sky. Engine */
+    KEK_PROFILE_SPRITES,    /* kek_sprite_draw*. Engine */
+    KEK_PROFILE_SKY,       /* kek_3d_draw_sky. Engine */
     KEK_PROFILE_TRANSFORM,  /* a model's vertices into view and onto the screen. Engine */
     /* The fine stages, timed only under kek_profile_set_fine. FACES is the
        models' loops over their faces, and LEVEL_DRAW and ENTITIES less
@@ -89,6 +90,7 @@ typedef enum KEK_ProfileLoop {
     KEK_PROFILE_LOOP_PIXEL,           /* an affine triangle's one-pixel row */
     KEK_PROFILE_LOOP_SKY,             /* a sky face's texels */
     KEK_PROFILE_LOOP_SKY_FOG,         /* a sky face drawn in the fog colour */
+    KEK_PROFILE_LOOP_SPRITE,          /* a sprite's row: a span is a row, a pixel looked at one of its columns */
     KEK_PROFILE_LOOPS
 } KEK_ProfileLoop;
 
@@ -121,6 +123,9 @@ typedef struct KEK_ProfileCounters {
     uint32_t rooms_walked, portals_tested, portals_passed, rooms_seen, room_models;
     /* kek_3d_draw_sky: rows with sky in them, and runs of one face. */
     uint32_t sky_rows, sky_segments;
+    /* kek_sprite_draw*: sprites that got as far as their rows, the rest
+       being out of view, behind the near plane, past the fog or empty. */
+    uint32_t sprites;
     /* Times the clock was read. */
     uint32_t clock_reads;
 } KEK_ProfileCounters;

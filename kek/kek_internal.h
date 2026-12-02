@@ -103,6 +103,26 @@ KEK_TextureHandle kek_pool_texture_create_named(KEK_engine* e, uint16_t width, u
    found yet. */
 void kek_pool_texture_discard(KEK_engine* e, KEK_TextureHandle handle);
 
+/* kek_3d.c, for kek_sprite.c: the rasteriser's own dither and conversions, so
+   that sprites shade and fog by the tables the span loops do and not by
+   copies of them. */
+/* The four ordered-dither thresholds, 0..15, for row y of the screen: shade
+   and translucency use them at x & 3. */
+const uint8_t* kek_3d_dither_row(int y);
+/* A shade in levels as the loops carry it, sixteenths of a level, clamped to
+   the table; fog 0..1 in 65536ths. */
+int kek_3d_shade_to_fixed(float shade);
+int32_t kek_3d_fog_to_fixed(float fog);
+/* The shading table's row for a pixel at x, y of that fixed shade, dithered
+   to the next darker row by the same pattern as a face's. */
+const uint8_t* kek_3d_shade_row_at(const KEK_engine* engine, int shade_fixed, int x, int y);
+/* What fog (fixed, as above) is compared with to take a pixel of row y, by
+   x & 3: the pixel is fogged where it is greater. */
+void kek_3d_fog_limits(int y, int32_t limit[4]);
+/* What the depth buffer holds for a pixel at 1/z of inv_z in the current
+   view: the value the rasteriser tests with `>` and stores, 1..65535. */
+uint16_t kek_3d_depth_of(const KEK_engine* engine, float inv_z);
+
 /* kek_brush.c. The sides of brushes as kek_brush_model_lit cuts them, walked
    rather than built, so that the bake (kek_level.c), the level build's count
    of shades and the .klf writer's see exactly the vertices the model will

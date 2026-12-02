@@ -4,13 +4,13 @@
 #include "kek_profile.h"
 
 static const char* const KEK_PROFILE_STAGE_NAMES_[KEK_PROFILE_STAGES] = {
-    "update", "render", "level walk", "level draw", "entities", "sky", "transform", "faces", "clip", "triangles", "raster", "spans", "hud",
+    "update", "render", "level walk", "level draw", "entities", "sprites", "sky", "transform", "faces", "clip", "triangles", "raster", "spans", "hud",
     "present"
 };
 
 static const char* const KEK_PROFILE_LOOP_NAMES_[KEK_PROFILE_LOOPS] = {
     "flat", "flat shaded", "flat fog", "flat dissolve", "texels", "texels shaded", "texels clamped",
-    "texels fog", "texels dissolve", "sampled", "pixel", "sky", "sky fog"
+    "texels fog", "texels dissolve", "sampled", "pixel", "sky", "sky fog", "sprite"
 };
 
 const char* kek_profile_stage_name(int stage) {

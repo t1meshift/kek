@@ -367,14 +367,11 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   is an optional experiment for distant, pixel-heavy surfaces: it could skip half their pixel
   work, but not triangle or row setup. Compare it with lower-resolution rendering, including
   reconstruction cost and artifacts on moving edges at 320×200, before considering it for the engine.
-- **Settings and configuration.** Comes first because graphics, audio and input all share it: a
-  persistent configuration file over `KEK_AssetProvider` (8.3 filename such as `KEK.CFG` for DOS),
-  a small no-alloc config reader/writer, a single settings struct the engine consumes, and a
-  settings menu in `template/`:
-  - *Graphics* (building on the template's F1–F4, ~86 ms a frame at its spawn on a Pentium 100):
-    lighting mode (`off` / `static` / `dynamic` once dynamic light exists — `off` being fullbright
-    for cheaper loops on a 486DX), fog (`off` / `colour` / `dissolve`), sky, sprites'
-    translucency, perhaps a coarser light grid.
+- **Settings and configuration** (core foundation in [Done](#done): `kek_cfg.h`,
+  `KEK_GraphicsSettings`, `e->storage`, `kek_request_quit`, `kek.cfg` and the template's Escape
+  menu). Remaining as those subsystems land:
+  - *Graphics*: `dynamic` lighting mode once dynamic light lands, and optionally a coarser light
+    grid.
   - *Audio* (when audio lands): sample rate (`11025` / `22050` Hz), mono/stereo, 8/16-bit, channel
     count, SFX/music volume, DOS Sound Blaster settings.
   - *Input* (when mouse lands): mouse sensitivity, invert Y, bindings.
@@ -425,11 +422,6 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   sky-flagged brush faces with real depth test and filling them directly by the skybox ray loop
   (as Quake and GoldSrc did) solves courtyards among taller rooms cleanly and avoids a full-frame
   depth scan when dissolve fog is off.
-- **Viewmodels / clearing depth alone (`kek_clear_depth`).** `kek_flush_buffers` clears both colour
-  and depth; there is no public call to clear only the depth buffer (respecting a bound render
-  target). Needed for 3D first-person viewmodels (weapons and hands — already budgeted in
-  [SKILL.md](template/.claude/skills/kek-models/SKILL.md)), drawn after the world and sky and before
-  the HUD so they never clip into walls.
 - **Dynamic light.** Baked level light (Tier 4, Done) does not move: muzzle flashes and explosions
   want extra shade for the vertices within a radius, added to the baked bytes for a frame. The cut
   is already where light varies, so a flash near a lit wall has vertices to land on; on a side the
@@ -461,34 +453,10 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   divided (the 4-pixel grid is there for it); today the size must match. Sixteen views. A sprite
   is one depth, so it does not meet a wall where it stands in one; and the profile reports
   (`profile_report.c`, the template's overlay) fold sprite time into "rest".
-- **A game's own palette, as a workflow.** The engine takes any palette (`kek_set_palette`) and
-  derives its shading table from it, but the converters (`bmp_to_kif.py`, `obj_to_kmf.py`) and the
-  `kek-models` skill assume VGA's default, which has no ramps for skin or warm materials: the
-  textured test head (`demo/art/head.blend`) shades its skin to grey-blue on the dark side. Wanted: a
-  palette described as ramps per material (a small text or PNG source), a script that builds the 256
-  entries from it, `--palette` on the converters, the palette loaded by the template, and
-  `game_model_view` showing models under it. Also needed as palettes go per-game or per-stage:
-  - *Precomputed shading and display-only updates*: storing and loading the shading table alongside
-    the palette (`kek_set_shading_palette`) so stage loads avoid the `O(256^2 × levels)`
-    `kek_palette_calculate_shading` stall at run time and allow hand-tuned ramps and overbright,
-    plus a display-only palette setter for per-frame tints and fades (damage flash, underwater)
-    without recomputing shading.
-  - *Dirty-tracked palette uploads* (`palette_version` or dirty flag on `KEK_engine`):
-    [template/platform/dos/main_dos.c](template/platform/dos/main_dos.c) currently writes 768 bytes
-    to VGA DAC port `0x3C9` every frame (not free on real ISA/PCI VGA I/O — roughly 0.4–1 ms per
-    frame plus snow risk outside vertical retrace; [demo/platform/dos/main_dos.c](demo/platform/dos/main_dos.c)
-    pushes it only once), and [template/platform/main_sdl.c](template/platform/main_sdl.c) rebuilds
-    its 256-entry RGBX table every frame. Platforms should upload only when the palette changed.
 - **Template handle pool limits.** [template/src/game.h](template/src/game.h) does not yet expose
   `KEK_desc.models` and `KEK_desc.textures`, leaving all platform layers on the default 64 slots
   (`KEK_DEFAULT_MODELS` / `KEK_DEFAULT_TEXTURES`), which multi-room levels will outgrow; revisit once
   larger levels need it.
-- **Scripts**: no `requirements.txt` (Pillow is needed), no round-trip tests for `obj_to_kmf` or
-  `bmp_to_kif`. The default palette has three copies: the engine's table in
-  [kek_palette.c](kek/kek_palette.c), a string in [palette_to_bmp.py](scripts/palette_to_bmp.py) parsed
-  with a regex, and `ENGINE_PALETTE_888` in [bmp_to_kif.py](scripts/bmp_to_kif.py). All three agree
-  today — the first two were checked byte for byte when the item shrank to three channels — but nothing
-  keeps them agreeing. Generate the Python copies from the C table, or the C table from a data file.
 - **Gouraud as a model option.** `424f69e` shades flat, one shade per face. That suits the look, costs one table
   lookup per pixel and let the normals go (`01673ea`). Smooth models would want a shade per corner, and the
   interpolation is already there for fog. The normals can come back small: Quake stored a vertex normal
@@ -610,6 +578,9 @@ on the hash has the reasoning, the measurements and what was verified.
 | Rooms drawn whole behind their doorways | A room seen through a portal was drawn whole: what lay outside its doorway was set up and walked for the depth test to reject, ~9,400 pixels a frame of the template's open room through the dissolving loop alone, and the room beyond could show through an open room's dissolving wall. `kek_3d_set_scissor`; `kek_level_draw` cuts each room to the rectangle `kek_level_see` found for it. Pentium 100, one executable, the template's spawn: 105.9 → 87.4 ms | `3b8e88f` |
 | Some DOS builds faulted before `main` | A GPF in libc's first `__dpmi_int`, by layout alone. 86Box leaves ESP low when an INT's frame, which CWSDPMI's ring-3 INT 31h gate puts on our stack, faults into a stack page not yet mapped; libc's first call met that whenever the stack top was 0xF0 into a page. Every DOS executable now sets `_CRT0_FLAG_LOCK_MEMORY`, so every page is present before `main` | `2e3e0dd` |
 | No sprites in the world | The 2D blits drew in screen pixels and neither tested nor wrote depth, so every effect was a model and the template's dust a grey box. `kek_sprite.h`: a picture from a KIF atlas at a point in the world, one scaled rectangle at the pivot's depth (no divide a pixel), depth-tested and written as the rasteriser does, one shade and one fog value (colour or dissolving) from its room, dithered translucency, eight views with mirror frames, clips over `KEK_AnimTable`; sets from `.ksf` (`kek_file_sprite.h`, `scripts/sprite_to_ksf.py`); the template's dust and a potion pickup | `e7f3bfd`, `0ad0600`, `8ed0440` |
+| Settings, config file and template menu | No runtime settings or persistent config (`KEK.CFG`). Streaming no-alloc INI reader/writer (`kek_cfg.h`), `KEK_GraphicsSettings` (`lighting`, `fog`, `sky`, `sprite_translucency`), `e->storage` and `kek_request_quit`, wired across SDL, DOS, `--storage` headless and the template's Escape menu | `729444c` |
+| Depth-only clear and dirty-tracked palette uploads | `kek_flush_buffers` cleared colour with depth, palette updates always recomputed shading, and SDL/DOS rebuilt or pushed 768 DAC bytes every frame. Added `kek_clear_depth` for 3D viewmodels/render targets, `kek_set_display_palette` and `kek_palette_version` dirty tracking | `2b1b4df` |
+| Custom palette workflow, .kpf format and script deduplication | Default VGA palette duplicated in three places, no `.kpf` loader, and no `--palette` across asset scripts or `game_model_view`. Added `KPAL` (`.kpf`) loader with optional precomputed shading (`kek_file_palette.h`), `scripts/kek_palette.py` reading `kek/kek_palette.c`, `make_palette.py`, `--palette` across converters and `game_model_view`, `scripts/requirements.txt` and pipeline round-trip tests | `49c44dc`, `62b0df8` |
 
 ### Found on the way, not from a backlog item
 

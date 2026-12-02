@@ -77,6 +77,9 @@ local green is not CI green.
 
 - **C99, no OS.** Nothing in `kek/` includes a platform header or does I/O;
   files come through `KEK_AssetProvider`. Platform layers belong to consumers.
+  They are not bound by these rules: a platform layer uses whatever its
+  platform offers, assembly included where it is the right tool (an interrupt
+  handler, DMA and port I/O on DOS). The library stays C99.
 - **No allocation.** All memory is the block the application hands `kek_init`:
   frame, depth, tables, and the arena for models and textures. No `malloc`, no
   static buffers that two engines would share.

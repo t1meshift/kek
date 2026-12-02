@@ -430,17 +430,6 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   names the compiler by its full path, but the gcc driver runs `stubify` to finish a DOS executable
   and looks for it on `PATH`; without `KEK_DJGPP_ROOT/bin` there, configuring fails at CMake's compiler
   check. The toolchain file could prepend the directory to `PATH` for the build.
-- **Some DOS builds fault before `main`.** Under CWSDPMI on the 86Box Pentium 100 (which warns that
-  it cannot open its swap file), some builds of the bench die at once with a General Protection Fault
-  in libc's `__dpmi_int` (an `int 21h` call, `es` restored as the code selector, `esp` at the very top
-  of the stack), printing nothing; others built from the same sources run. It follows the binary's
-  layout only: builds whose drawing code was identical faulted or not, padding one by 8 KB did not
-  help, and adding a constructor that sets stdout's buffer got every faulting build through, which
-  changes the layout too. `827fb76` gave the bench such a buffer in `main` on the theory that the
-  first `printf`'s allocation faulted; with `esp` at the stack's top it is DJGPP's startup instead,
-  the buffer did not stop the sky's builds faulting, and it was taken out again. Candidates: a swap
-  file for CWSDPMI, a larger `_stklen`, the DJGPP startup flags. The game's own DOS build will meet
-  it too.
 - **Docs**: CONTRIBUTING.
 
 ## Done
@@ -541,6 +530,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | Fog only faded into a colour | Fog painted a dithered share of a far pixel the fog colour, so an open sky needed its horizon matched and interiors fogged into sky blue. `KEK_FOG_DISSOLVE` leaves that share empty for the sky, in loops of its own; rooms open to the sky (`KEK_LevelRoom.sky`, a byte of `.klf`'s room record that was reserved) dissolve, closed ones keep colour fog, entities by their room; `kek_level_sky_seen` lets a game skip the sky. Pentium 100, one executable: unfogged scenes unchanged within layout noise, dissolving as cheap as colour fog. The template's open room dissolves, its hall fogs dark | `ae6a94f`, `3f6b7c7` |
 | No profiler for the hot path | What a frame spent was found by cutting stages out of the bench on the VM or read as one number off the HUD; the template's 100 ms at its spawn had no breakdown. `-DKEK_PROFILE=ON` (`kek_profile.h`): counters per engine (faces by where they went, triangles by path, rows, divides, spans and pixels tested and written per pixel loop, the level's walk) and stage times from a clock the platform hands in (`rdtsc` or `uclock()` on DOS, the performance counter on SDL, `clock()` headless); the hooks compile to nothing without it. The bench prints them under each scene, the template's F5 is an overlay, `--profile` and DOS's `PROFILE.TXT` average a run. It says where to look, not by how much a change won: that is still one executable with both variants | `8d8ce95`, `d1d8faf`, `0276f8a`, `8008f89` |
 | Rooms drawn whole behind their doorways | A room seen through a portal was drawn whole: what lay outside its doorway was set up and walked for the depth test to reject, ~9,400 pixels a frame of the template's open room through the dissolving loop alone, and the room beyond could show through an open room's dissolving wall. `kek_3d_set_scissor`; `kek_level_draw` cuts each room to the rectangle `kek_level_see` found for it. Pentium 100, one executable, the template's spawn: 105.9 → 87.4 ms | `3b8e88f` |
+| Some DOS builds faulted before `main` | A GPF in libc's first `__dpmi_int`, by layout alone. 86Box leaves ESP low when an INT's frame, which CWSDPMI's ring-3 INT 31h gate puts on our stack, faults into a stack page not yet mapped; libc's first call met that whenever the stack top was 0xF0 into a page. Every DOS executable now sets `_CRT0_FLAG_LOCK_MEMORY`, so every page is present before `main` | `2e3e0dd` |
 
 ### Found on the way, not from a backlog item
 

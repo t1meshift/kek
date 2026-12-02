@@ -1,0 +1,91 @@
+{
+  "rate": 11025,
+  "codec": "adpcm",
+  "sounds": [
+    {
+      "name": "step",
+      "sfxr": {
+        "preset": "step",
+        "sustain": 0.015,
+        "decay": 0.06,
+        "gain": 0.6
+      }
+    },
+    {
+      "name": "hit",
+      "sfxr": {
+        "preset": "hit",
+        "freq": 380,
+        "sustain": 0.03,
+        "decay": 0.11,
+        "gain": 0.8
+      }
+    },
+    {
+      "name": "swing",
+      "sfxr": {
+        "preset": "laser",
+        "wave": "noise",
+        "freq": 620,
+        "min_freq": 150,
+        "slide": -2200,
+        "sustain": 0.035,
+        "decay": 0.11,
+        "lp_cutoff": 0.45,
+        "gain": 0.65
+      }
+    },
+    {
+      "name": "pickup",
+      "sfxr": {
+        "preset": "pickup",
+        "freq": 660,
+        "sustain": 0.05,
+        "decay": 0.13,
+        "gain": 0.65
+      }
+    },
+    {
+      "name": "potion",
+      "sfxr": {
+        "preset": "powerup",
+        "freq": 440,
+        "sustain": 0.08,
+        "decay": 0.16,
+        "gain": 0.65
+      }
+    },
+    {
+      "name": "grunt_die",
+      "sfxr": {
+        "preset": "death",
+        "freq": 300,
+        "sustain": 0.14,
+        "decay": 0.24,
+        "gain": 0.75
+      }
+    },
+    {
+      "name": "menu_move",
+      "sfxr": {
+        "preset": "blip",
+        "freq": 480,
+        "sustain": 0.015,
+        "decay": 0.035,
+        "gain": 0.45
+      }
+    },
+    {
+      "name": "menu_select",
+      "sfxr": {
+        "preset": "blip",
+        "freq": 720,
+        "arp_mult": 1.33,
+        "arp_time": 0.03,
+        "sustain": 0.035,
+        "decay": 0.06,
+        "gain": 0.55
+      }
+    }
+  ]
+}

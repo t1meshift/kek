@@ -37,7 +37,8 @@ After any change that affects what is drawn, take a shot and look at it.
 top right is the frame rate, which on a target machine is the number that
 matters; the window and the headless runner pace it at 30. Escape opens the
 pause/settings menu (`src/settings.c`: `Resume`, `Lighting`, `Fog`, `Sky`,
-`Translucency`, `Quit`), which previews changes live and persists `[video]` to
+`Translucency`, `Sound`, `SFX Volume`, `Audio Rate`, `Audio Mode`, `Quit`),
+which previews changes live and persists `[video]` and `[audio]` to
 `kek.cfg` via `e->storage`. F1-F4 switch parts of the frame off to see what
 each costs: F1-F3 drive `KEK_GraphicsSettings` live (lighting, fog, sky), F4
 hides the things (grunts, pickups, pyramids); any reduced/off setting is listed
@@ -98,7 +99,7 @@ frames, so a walk from the spawn to elsewhere shows both.
 | `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides or a clip's frames on one PNG, `--attach` for what it holds, `--palette` for a `.kpf` palette |
 | `ART_DIRECTION.md` | The game's look: palette roles, budgets, shapes. Fill it in before making models |
 | `.claude/skills/kek-models/` | How to make a model in Blender (through its MCP server) and get it into the game |
-| `art/` | Sources, kept next to the game: `.blend` files (create it), and `make_sprites.py` with `sprites.json` and `sprites/*.png`, which draw and convert the sprites in `assets/sprites.ksf` |
+| `art/` | Sources, kept next to the game: `.blend` files (create it), `make_sprites.py` with `sprites.json` and `sprites/*.png` (producing `assets/sprites.ksf` and `assets/sprite_atlas.kif`), and `make_sounds.py` with `sounds.json` (producing `assets/sounds.ksb`) |
 | `assets/` | Copied next to the executables on every build, with the `level.klf` the build wrote |
 
 New `.c` files go into `game_core` in `CMakeLists.txt`. Nothing under `src/`
@@ -296,9 +297,10 @@ for config, saves and anything the game produces. Read-only game assets come fro
 `kek_asset_write`, then `kek_asset_flush` before `kek_asset_close` — flush
 is the only call that says whether the file came out whole. Keep names 8.3 if
 the game is to run on DOS. `kek_cfg.h` provides a no-alloc INI reader/writer
-and pure-ASCII parsers, and `kek_settings.h` provides `KEK_GraphicsSettings`
+and pure-ASCII parsers, `kek_settings.h` provides `KEK_GraphicsSettings`
 (`kek_set_graphics_settings`, `kek_get_graphics_settings`, and `[video]` INI
-helpers). For tests, `kek_asset_memory.h` writes into buffers the caller owns
+helpers), and `kek_audio.h` provides `KEK_AudioSettings` (`kek_set_audio_settings`,
+`kek_get_audio_settings`, and `[audio]` INI helpers). For tests, `kek_asset_memory.h` writes into buffers the caller owns
 (`kek_asset_memory_set_files`) and reads them back.
 
 ## Levels and collision
@@ -585,13 +587,31 @@ fogged and behind-the-near-plane sprites are dropped, not cut. A
 translucent sprite writes no depth. The light's direction does not matter to
 one, only the room's brightness.
 
+## Audio
+
+Audio uses `kek_audio.h` (software push-mixer `KEK_Audio`, voices, 3D listener,
+and `KEK_AudioSettings`) and `kek_file_sound.h` (`.ksb` sound banks).
+
+- **Mixer ownership.** The platform layer owns `KEK_Audio` and attaches it
+  to the engine via `kek_audio_attach(&e, &audio)` (so `KEK_MEMORY_SIZE` does
+  not grow and headless runs need no audio device). Game code calls
+  `kek_audio_play_bank*` and `kek_audio_set_listener_camera(e->audio, &cam)`
+  safely even when `e->audio` is `NULL`.
+- **Sound banks (`assets/sounds.ksb`).** Load after an arena mark via
+  `kek_file_sound_load(e, "sounds.ksb", &bank)`, and clear the bank after
+  `kek_arena_release(e, mark)` (which also stops any active voices pointing
+  into the released arena block).
+- **Making sounds.** Describe WAV inputs or procedural `sfxr` presets in
+  `art/sounds.json` and convert with kek's stdlib-only
+  `scripts/wav_to_ksb.py` (or `python3 art/make_sounds.py [--kek DIR]`).
+  Supports `pcm8`, `pcm16`, and 4-bit `adpcm` (IMA-ADPCM).
+
 ## What the engine does not have yet
 
 - **A level editor.** A level is written in C (`level.c`) and exported to
   `.klf` by the build.
-- **Audio, mouse, gamepad.** None. They will come as engine interfaces that
-  each platform implements, SDL and DOS alike, so do not wire them to SDL in
-  `platform/` on your own.
+- **Mouse, gamepad, DOS Sound Blaster, and tracker music.** Not yet wired
+  (DOS audio and tracker playback are planned follow-on stages).
 - **A ceiling as sky.** Quake's sky brushes, a ceiling that shows the sky
   through it, are not there: a room is open to the sky by having no
   ceiling.

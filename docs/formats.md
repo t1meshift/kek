@@ -25,6 +25,7 @@ values — see [`kek_palette.h`](../kek/include/kek_palette.h)).
 | Image | `.kif` | `KIMG` | 1 | [`kek_file_image.c`](../kek/kek_file_image.c) | [`bmp_to_kif.py`](../scripts/bmp_to_kif.py) |
 | Level | `.klf` | `KLVL` | 1 | [`kek_file_level.c`](../kek/kek_file_level.c) | `kek_file_level_write` in the same file; the template's [`level.c`](../template/src/level.c) is an exporter over it |
 | Palette | `.kpf` | `KPAL` | 1 | [`kek_file_palette.c`](../kek/kek_file_palette.c) | [`make_palette.py`](../scripts/make_palette.py) |
+| Sound bank | `.ksb` | `KSND` | 1 | [`kek_file_sound.c`](../kek/kek_file_sound.c) | [`wav_to_ksb.py`](../scripts/wav_to_ksb.py) |
 | Sprites | `.ksf` | `KSPR` | 1 | [`kek_file_sprite.c`](../kek/kek_file_sprite.c) | [`sprite_to_ksf.py`](../scripts/sprite_to_ksf.py) |
 
 The extension and the magic disagree on purpose: the magic is four bytes of a
@@ -605,3 +606,71 @@ a channel above `63`.
   if `shading_levels` is 0 or a different count, it skips/validates the stored
   rows and calls `kek_set_palette`, which computes the shading table on the
   engine.
+
+---
+
+## KSB — sound bank
+
+A bank of named sound effects for [`kek_audio.h`](../kek/include/kek_audio.h),
+stored with their encoded sample payloads in one contiguous block
+([`kek_file_sound.h`](../kek/include/kek_file_sound.h)).
+
+### Header, 16 bytes
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 4 | `magic` | `"KSND"`, not NUL-terminated |
+| 4 | 2 | `version` | 1. Anything else is refused |
+| 6 | 2 | `sounds_count` | 1..64 (`KEK_SOUND_BANK_MAX`) |
+| 8 | 4 | `data_size` | bytes of audio payload following the entry table; must be non-zero |
+| 12 | 4 | `reserved` | written as 0; anything else is refused |
+
+### Entry table, `sounds_count` × 32 bytes
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 16 | `name` | NUL-terminated, NUL-padded, not empty, unique in the bank |
+| 16 | 4 | `data_offset` | byte offset into the payload (`data_offset + byte_size <= data_size`) |
+| 20 | 4 | `byte_size` | exact encoded payload size in bytes (below) |
+| 24 | 4 | `sample_count` | at least 1 |
+| 28 | 2 | `sample_rate` | 4000..48000 Hz |
+| 30 | 1 | `codec` | `0` = PCM8, `1` = PCM16, `2` = IMA-ADPCM |
+| 31 | 1 | `flags` | bit 0: loops (`KEK_SOUND_FLAG_LOOP`); all other bits must be 0 |
+
+### Payload, `data_size` bytes
+
+Concatenated mono sample streams, each starting at `data_offset` from the start
+of the payload:
+
+- **Codec 0 (`PCM8`)**: `sample_count` bytes, unsigned 8-bit (`128` = silence).
+  `byte_size` must equal `sample_count`.
+- **Codec 1 (`PCM16`)**: `sample_count` little-endian signed 16-bit samples.
+  `byte_size` must equal `sample_count × 2`.
+- **Codec 2 (`IMA_ADPCM`)**: 4-byte block header (`int16` `initial_predictor`
+  little-endian, `uint8` `initial_step_index` in `0..88`, `uint8` `reserved`
+  = `0`), followed by packed 4-bit IMA-ADPCM nibbles (low nibble first, then
+  high nibble). Sample `0` is `initial_predictor`; sample `k >= 1` decodes
+  nibble `k - 1` using the standard 89-entry IMA step table and 16-entry index
+  table. `byte_size` must equal `4 + (sample_count / 2)`.
+
+### What the loader refuses
+
+Beyond a missing file, null arguments, a wrong magic, a version other than 1,
+`sounds_count` outside `1..64`, `data_size == 0`, or non-zero `reserved`: an
+entry whose `name` is empty, lacks a NUL in its 16 bytes, or repeats an earlier
+name; `sample_count == 0`; `sample_rate` outside `4000..48000`; `codec > 2`;
+unknown `flags` bits; `byte_size` not matching the codec formula; `data_offset`
+or `data_offset + byte_size` past `data_size`; an insufficient arena; a file
+that ends before `16 + sounds_count × 32 + data_size` bytes; and any
+`IMA_ADPCM` entry whose payload header has `initial_step_index > 88` or
+`reserved != 0`.
+
+### What the loader does, not what the file says
+
+- **Validated before allocating.** Header and all entries are checked before
+  `kek_arena_alloc` takes `data_size` bytes; if the payload read or ADPCM
+  header check fails afterwards, the block is freed and `*bank` is cleared so
+  a failed load leaks zero arena bytes.
+- **Arena-bound lifetime.** Every `KEK_Sound` in `*bank` carries the bank's
+  `arena_block`; releasing an arena mark taken before `kek_file_sound_load`
+  automatically stops any active voice playing from that bank.

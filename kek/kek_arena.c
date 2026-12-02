@@ -115,6 +115,7 @@ void kek_arena_release(KEK_engine* e, KEK_ArenaMark mark) {
         return;
     }
     kek_pool_release(e, mark);
+    kek_audio_release_arena_(e, mark);
     e->arena.low = mark;
     /* What was destroyed just under the mark may be on top now. */
     kek_arena_pop_dead_(&e->arena);

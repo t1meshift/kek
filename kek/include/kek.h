@@ -18,20 +18,26 @@ extern "C" {
 #include "kek_profile.h"
 #include "kek_settings.h"
 
-typedef struct KEK_camera {
+struct KEK_camera {
     KEK_FVec3 position;
     /* World orientation in radians, Z then Y then X. */
     KEK_FVec3 rotation;
     float fov;
     float near_plane;
     float far_plane;
-} KEK_camera;
+};
+#ifndef KEK_CAMERA_DEFINED
+#define KEK_CAMERA_DEFINED
+typedef struct KEK_camera KEK_camera;
+#endif
 
 typedef struct KEK_scene KEK_scene;
 #ifndef KEK_ENGINE_DEFINED
 #define KEK_ENGINE_DEFINED
 typedef struct KEK_engine KEK_engine;
 #endif
+
+#include "kek_audio.h"
 
 struct KEK_scene {
     void (*enter)(KEK_scene* scene, KEK_engine* e);
@@ -90,6 +96,9 @@ struct KEK_engine {
     KEK_KeyboardState keyboard;
     uint8_t quit_requested;
     uint32_t palette_version;
+    KEK_Audio* audio;
+    KEK_AudioSettings audio_settings;
+    uint32_t audio_settings_version;
 #ifdef KEK_PROFILE
     /* Last, so that every field above is where it is without the profiler. */
     KEK_Profile profile;

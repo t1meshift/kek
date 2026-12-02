@@ -16,6 +16,7 @@ for main_headless.c.
 #include <stdint.h>
 #include "platform_assets_fs.h"
 #include <kek.h>
+#include <kek_audio.h>
 #include "game.h"
 
 /* 256 colours, one byte per pixel, which is what the engine's frame is. The
@@ -35,6 +36,13 @@ typedef struct App {
     FS_AssetProvider assets;
     FS_AssetProvider storage;
     KEK_engine engine;
+    KEK_Audio audio;
+    SDL_AudioStream* audio_stream;
+    KEK_AudioSettings audio_spec;
+    uint32_t audio_settings_version;
+    int audio_ready;
+    int audio_unlocked;
+    uint8_t audio_mix_buf[4096 * 4];
     uint32_t palette[256]; /* the engine's 18-bit palette, widened to RGBX8888 */
     uint32_t palette_version;
     uint64_t next_frame_ticks;
@@ -61,6 +69,76 @@ static void app_build_palette(App* app) {
         uint8_t g = c.g << 2 | c.g >> 4;
         uint8_t b = c.b << 2 | c.b >> 4;
         app->palette[i] = (uint32_t)r << 24 | (uint32_t)g << 16 | (uint32_t)b << 8 | 0xFF;
+    }
+}
+
+static void app_audio_sync(App* app) {
+    KEK_AudioSettings s = kek_get_audio_settings(&app->engine);
+    uint32_t ver = kek_audio_settings_version(&app->engine);
+    int format_changed;
+
+    if (ver == app->audio_settings_version) {
+        return;
+    }
+    format_changed = !app->audio_stream
+        || s.enabled != app->audio_spec.enabled
+        || s.sample_rate != app->audio_spec.sample_rate
+        || s.channels != app->audio_spec.channels
+        || s.bits != app->audio_spec.bits;
+
+    app->audio_settings_version = ver;
+    app->audio_spec = s;
+
+    if (!format_changed) {
+        return;
+    }
+    if (app->audio_stream) {
+        SDL_DestroyAudioStream(app->audio_stream);
+        app->audio_stream = NULL;
+    }
+    if (app->audio_ready && s.enabled) {
+        SDL_AudioSpec spec;
+        SDL_zero(spec);
+        spec.format = (s.bits == 8u) ? SDL_AUDIO_U8 : SDL_AUDIO_S16;
+        spec.channels = (int)s.channels;
+        spec.freq = (int)s.sample_rate;
+        app->audio_stream = SDL_OpenAudioDeviceStream(
+            SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+        if (app->audio_stream) {
+            app->audio_unlocked = 0;
+            (void)SDL_ResumeAudioStreamDevice(app->audio_stream);
+        }
+    }
+}
+
+static void app_audio_pump(App* app) {
+    int frame_bytes;
+    int target_bytes;
+    int queued;
+
+    app_audio_sync(app);
+    if (!app->audio_stream || !app->audio_spec.enabled) {
+        kek_audio_stop_all(&app->audio);
+        return;
+    }
+    frame_bytes = (int)app->audio_spec.channels * (app->audio_spec.bits == 8u ? 1 : 2);
+    if (frame_bytes <= 0) {
+        return;
+    }
+    /* Keep ~100 ms (~3 frames at 30 fps) queued ahead of the playback device. */
+    target_bytes = ((int)app->audio_spec.sample_rate / 10) * frame_bytes;
+    if (target_bytes > (int)sizeof(app->audio_mix_buf)) {
+        target_bytes = (int)sizeof(app->audio_mix_buf);
+    }
+    queued = SDL_GetAudioStreamQueued(app->audio_stream);
+    if (queued >= 0 && queued < target_bytes) {
+        int needed = target_bytes - queued;
+        uint32_t frames = (uint32_t)(needed / frame_bytes);
+        if (frames > 0u) {
+            kek_audio_mix(&app->audio, app->audio_mix_buf, frames);
+            (void)SDL_PutAudioStreamData(app->audio_stream, app->audio_mix_buf,
+                                         (int)(frames * (uint32_t)frame_bytes));
+        }
     }
 }
 
@@ -111,17 +189,25 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
+    /* Audio is optional: headless/CI environments without an output device
+       must still start cleanly. */
+    app->audio_ready = SDL_InitSubSystem(SDL_INIT_AUDIO) ? 1 : 0;
 
     if (!kek_init(&app->engine, &(KEK_desc){ .width = APP_FRAME_WIDTH, .height = APP_FRAME_HEIGHT },
                   APP_ENGINE_MEMORY, sizeof(APP_ENGINE_MEMORY))) {
         SDL_Log("kek_init failed");
         return SDL_APP_FAILURE;
     }
+    kek_audio_init(&app->audio, NULL);
+    kek_audio_attach(&app->engine, &app->audio);
+    app->audio_settings_version = 0u;
+
     fs_asset_provider_init(&app->assets, "./assets/");
     app->engine.assets = &app->assets.base;
     fs_asset_provider_init(&app->storage, "./");
     app->engine.storage = &app->storage.base;
     kek_set_scene(&app->engine, game_init());
+    app_audio_sync(app);
 
     if (!SDL_CreateWindowAndRenderer(GAME_TITLE, APP_WINDOW_WIDTH, APP_WINDOW_HEIGHT, window_flags,
                                      &app->window, &app->renderer)) {
@@ -175,6 +261,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     if (kek_quit_requested(&app->engine)) {
         return SDL_APP_SUCCESS;
     }
+    app_audio_pump(app);
     kek_render(&app->engine);
     kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);
     app_present(app);
@@ -191,7 +278,18 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
         return SDL_APP_SUCCESS;
 
         case SDL_EVENT_KEY_DOWN:
+        if (app->audio_stream && !app->audio_unlocked) {
+            (void)SDL_ResumeAudioStreamDevice(app->audio_stream);
+            app->audio_unlocked = 1;
+        }
         kek_key_down(&app->engine, event->key.scancode);
+        break;
+
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (app->audio_stream && !app->audio_unlocked) {
+            (void)SDL_ResumeAudioStreamDevice(app->audio_stream);
+            app->audio_unlocked = 1;
+        }
         break;
 
         case SDL_EVENT_KEY_UP:
@@ -206,9 +304,16 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     App* app = (App*)appstate;
 
     (void)result;
-    if (app && app->texture) {
-        SDL_DestroyTexture(app->texture);
-        app->texture = NULL;
+    if (app) {
+        if (app->audio_stream) {
+            SDL_DestroyAudioStream(app->audio_stream);
+            app->audio_stream = NULL;
+        }
+        kek_audio_attach(&app->engine, NULL);
+        if (app->texture) {
+            SDL_DestroyTexture(app->texture);
+            app->texture = NULL;
+        }
     }
     SDL_Quit();
 }

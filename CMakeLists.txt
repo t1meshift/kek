@@ -124,6 +124,7 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_arena.h
   kek/include/kek_asset.h
   kek/include/kek_asset_memory.h
+  kek/include/kek_audio.h
   kek/include/kek_brush.h
   kek/include/kek_cfg.h
   kek/include/kek_collide.h
@@ -148,11 +149,13 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_file_model.h
   kek/include/kek_file_level.h
   kek/include/kek_file_palette.h
+  kek/include/kek_file_sound.h
   kek/include/kek_file_sprite.h
   kek/include/kek_sprite.h
   kek/kek_internal.h
   kek/kek_anim.c
   kek/kek_arena.c
+  kek/kek_audio.c
   kek/kek_brush.c
   kek/kek_cfg.c
   kek/kek_collide.c
@@ -173,6 +176,7 @@ set(KEK_ENGINE_SOURCES
   kek/kek_file_model.c
   kek/kek_file_level.c
   kek/kek_file_palette.c
+  kek/kek_file_sound.c
   kek/kek_file_sprite.c
   kek/kek_sprite.c
   kek/kek.c

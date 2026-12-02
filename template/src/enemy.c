@@ -32,8 +32,15 @@ int game_enemies_load(GAME_Enemies* g, KEK_engine* e, const KEK_SpriteSet* effec
         kek_entity_init(&g->entities[i], KEK_MODEL_HANDLE_INVALID, GAME_NOWHERE);
     }
     g->effects = effects;
+    g->sounds = NULL;
     g->club = kek_file_model_load(e, "club.kmf");
     return g->club != KEK_MODEL_HANDLE_INVALID;
+}
+
+void game_enemies_set_sounds(GAME_Enemies* g, const KEK_SoundBank* sounds) {
+    if (g) {
+        g->sounds = sounds;
+    }
 }
 
 /* Dust at the foot that came down: the first free slot, else the next in
@@ -219,10 +226,14 @@ void game_enemies_update(GAME_Enemies* g, KEK_engine* e, const KEK_Level* level,
         const char* name = events[k].event.name;
         if (strcmp(name, "step") == 0) {
             game_enemies_puff_(g, level, ent->transform.position);
+            (void)kek_audio_play_bank_3d(e->audio, g->sounds, "step", ent->transform.position,
+                                         0.7f, 16.f, 1.f);
         } else if (strcmp(name, "hit") == 0
                    && game_flat_distance_(ent->transform.position, player_feet) < GAME_ENEMY_HIT_REACH) {
             ++g->hits;
             g->flash = 0.35f;
+            (void)kek_audio_play_bank_3d(e->audio, g->sounds, "hit", ent->transform.position,
+                                         1.f, 16.f, 1.f);
         }
     }
 
@@ -265,6 +276,8 @@ int game_enemies_strike(GAME_Enemies* g, KEK_engine* e, KEK_FVec3 eye, KEK_FVec3
     }
     g->enemies[best].state = GAME_ENEMY_DEAD;
     game_enemy_play_(e, &g->entities[best], "death");
+    (void)kek_audio_play_bank_3d(e->audio, g->sounds, "grunt_die",
+                                 g->entities[best].transform.position, 1.f, 16.f, 1.f);
     return 1;
 }
 

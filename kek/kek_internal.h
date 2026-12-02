@@ -189,4 +189,8 @@ KEK_LevelError kek_level_check_baked(const void* desc, uint16_t rooms_count, KEK
                                      const KEK_LevelBaked* baked, KEK_BrushCutList* lists, uint32_t* group_shades,
                                      uint16_t* out_index);
 
+/* kek_audio.c. Stops any active voice on e->audio whose arena_block was
+   allocated at or after mark. */
+void kek_audio_release_arena_(KEK_engine* e, KEK_ArenaMark mark);
+
 #endif // KEK_INTERNAL_H

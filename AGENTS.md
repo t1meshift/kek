@@ -15,13 +15,13 @@ the engine from the user's side.
 
 | Path | What |
 | --- | --- |
-| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h`. Rendering in `kek_2d`/`kek_3d`, models and textures in `kek_model`/`kek_texture`/`kek_pool`, clip playback in `kek_anim`, level geometry and collision in `kek_brush`/`kek_collide`, rooms, portals and visibility in `kek_level`, the entity pass in `kek_entity`, sprites in the world in `kek_sprite` (state, clips, drawing) with `.ksf` read by `kek_file_sprite`, files in `kek_file_model`/`kek_file_image`/`kek_file_level` (KMF, KIF, and `.klf` read and written), the profiler's counters and stage times in `kek_profile` (compiled in under `-DKEK_PROFILE=ON`) |
+| `kek/` | The library. Public headers in `kek/include/`, internals in `kek/kek_internal.h`. Rendering in `kek_2d`/`kek_3d`, models and textures in `kek_model`/`kek_texture`/`kek_pool`, clip playback in `kek_anim`, level geometry and collision in `kek_brush`/`kek_collide`, rooms, portals and visibility in `kek_level`, the entity pass in `kek_entity`, sprites in the world in `kek_sprite` (state, clips, drawing) with `.ksf` read by `kek_file_sprite`, audio mixing and settings in `kek_audio` with `.ksb` sound banks read by `kek_file_sound`, files in `kek_file_model`/`kek_file_image`/`kek_file_level` (KMF, KIF, and `.klf` read and written), the profiler's counters and stage times in `kek_profile` (compiled in under `-DKEK_PROFILE=ON`) |
 | `demo/` | The demo scene and its platform layers: SDL3 (desktop, browser), DOS, headless |
 | `template/` | The starter game a new game is copied from. A project of its own over `kek::kek` |
 | `tests/` | Unity suites, one executable each, run by CTest |
 | `bench/` | `kek_bench_raster`: rasteriser timings and per-scene frame checksums |
 | `tools/kek_editor/` | Dear ImGui editor, C++20. Scene and model tools are stubs |
-| `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C. Models from Blender go through `blender_to_kmf.py` (KMF v2, animated or static; run headless Blender with a clean `PATH`); textures from turnaround sheets through `blender_turnaround.py`; the template's `kek-models` skill is the pipeline. `sprite_to_ksf.py` cuts PNG frames into a `.ksf` and its atlas; `make_sky.py` writes a sky's six faces |
+| `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C. Models from Blender go through `blender_to_kmf.py` (KMF v2, animated or static; run headless Blender with a clean `PATH`); textures from turnaround sheets through `blender_turnaround.py`; the template's `kek-models` skill is the pipeline. `sprite_to_ksf.py` cuts PNG frames into a `.ksf` and its atlas; `make_sky.py` writes a sky's six faces; `wav_to_ksb.py` (stdlib-only) packs WAVs and procedural `sfxr` presets into a `.ksb` sound bank |
 
 ## Build, test, look
 
@@ -108,7 +108,8 @@ needs nothing from this tree. `png_write.*`, `platform_assets_fs.*` and
 `profile_report.*` are identical copies; `main_headless.c` differs only in its
 header comment, its includes' paths, the block that names the scene and
 memory, and `--storage` / `kek_quit_requested` handling; `main_sdl.c` also
-takes its sizes from `game.h` and binds `e->storage` and `kek_quit_requested`
+takes its sizes from `game.h`, binds `e->storage` and `kek_quit_requested`,
+and pushes software-mixed audio from `KEK_Audio` into an `SDL_AudioStream`
 (both SDL layers dirty-track `kek_palette_version` to rebuild the palette only
 on change); `dos/platform_dos_keyboard.*` and `dos/platform_dos_clock.*` are
 identical copies, and `dos/main_dos.c` takes its sizes and scene from `game.h`,

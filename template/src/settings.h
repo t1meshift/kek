@@ -2,6 +2,7 @@
 #define GAME_SETTINGS_H
 
 #include <kek.h>
+#include <kek_audio.h>
 
 /* Persistent configuration filename (8.3 for DOS). */
 #define GAME_SETTINGS_FILE "kek.cfg"
@@ -10,17 +11,19 @@
 typedef struct GAME_Menu {
     int open;
     int selected;
+    const KEK_SoundBank* sounds;
 } GAME_Menu;
 
-/* Loads graphics settings from GAME_SETTINGS_FILE via e->storage.
+/* Loads graphics and audio settings from GAME_SETTINGS_FILE via e->storage.
    Missing file or NULL storage leaves defaults untouched. */
 void game_settings_load(KEK_engine* e);
 
-/* Writes current graphics settings to GAME_SETTINGS_FILE via e->storage.
-   No-op if e->storage is NULL. */
+/* Writes current graphics and audio settings to GAME_SETTINGS_FILE via
+   e->storage. No-op if e->storage is NULL. */
 void game_settings_save(KEK_engine* e);
 
 void game_menu_init(GAME_Menu* menu);
+void game_menu_set_sounds(GAME_Menu* menu, const KEK_SoundBank* sounds);
 
 /* Handles Escape toggle, menu navigation and setting changes.
    Returns nonzero while the menu is open or on the frame it closes

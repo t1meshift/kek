@@ -52,6 +52,7 @@ if(NOT DJGPP AND NOT TARGET SDL3::SDL3)
     endif()
     if(NOT SDL3_FOUND)
       if(EMSCRIPTEN)
+        # Keep SDL_AUDIO enabled under Emscripten for WebAudio output.
         set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
         set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
         set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)

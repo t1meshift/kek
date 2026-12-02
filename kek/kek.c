@@ -98,6 +98,9 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
     memset(&result.keyboard, 0, sizeof(result.keyboard));
     result.quit_requested = 0;
     result.palette_version = 1u;
+    result.audio = 0;
+    result.audio_settings = kek_audio_settings_default();
+    result.audio_settings_version = 1u;
 #ifdef KEK_PROFILE
     memset(&result.profile, 0, sizeof(result.profile));
 #endif

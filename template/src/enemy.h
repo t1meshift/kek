@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <kek.h>
+#include <kek_audio.h>
 #include <kek_collide.h>
 #include <kek_entity.h>
 #include <kek_level.h>
@@ -43,6 +44,7 @@ typedef struct GAME_Enemies {
        camera and dithered, playing "puff" once. A slot with no set is free;
        one whose clip has finished is freed by the update. */
     const KEK_SpriteSet* effects;
+    const KEK_SoundBank* sounds;
     KEK_Sprite puffs[GAME_PUFFS_MAX];
     int next_puff;           /* the slot taken when all are busy: the next in turn */
     int hits;             /* blows that landed on the player */
@@ -54,6 +56,7 @@ typedef struct GAME_Enemies {
    makes no dust). Returns 0 if the club is missing; spawning then does
    nothing, and the game runs on without enemies. Every slot starts empty. */
 int game_enemies_load(GAME_Enemies* g, KEK_engine* e, const KEK_SpriteSet* effects);
+void game_enemies_set_sounds(GAME_Enemies* g, const KEK_SoundBank* sounds);
 
 /* A grunt, the model `grunt` (the level's instance has it loaded), standing
    at `from`, patrolling to `to` and back. Returns 0 when there is no slot,

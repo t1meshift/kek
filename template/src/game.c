@@ -20,9 +20,11 @@ a kek built with KEK_PROFILE, and F6 splits the triangles' time into setup, edge
 #include <kek_2d.h>
 #include <kek_3d.h>
 #include <kek_arena.h>
+#include <kek_audio.h>
 #include <kek_collide.h>
 #include <kek_file_image.h>
 #include <kek_file_level.h>
+#include <kek_file_sound.h>
 #include <kek_file_sprite.h>
 #include <kek_sprite.h>
 #include <kek_model.h>
@@ -94,6 +96,7 @@ typedef struct GAME_MainScene {
        dust and the potions are drawn from, and the potions standing in the
        level. A taken potion's slot has no set. */
     KEK_SpriteSet sprites;
+    KEK_SoundBank sounds;
     KEK_Sprite potions[GAME_POTIONS_MAX];
     int potions_count;
     int potions_taken;
@@ -183,9 +186,12 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
        is empty: no dust, no potions. Without assets/club.kmf there are no
        grunts. */
     (void)kek_file_sprite_load(e, "sprites.ksf", &s->sprites);
+    (void)kek_file_sound_load(e, "sounds.ksb", &s->sounds);
+    game_menu_set_sounds(&s->menu, &s->sounds);
     s->potions_count = 0;
     s->potions_taken = 0;
     (void)game_enemies_load(&s->enemies, e, &s->sprites);
+    game_enemies_set_sounds(&s->enemies, &s->sounds);
 
     /* What each instance is, by its class; the file says where. */
     for (uint16_t i = 0; i < s->instances_count; ++i) {
@@ -241,6 +247,7 @@ static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
     s->instances_count = 0;
     /* The atlas went with the mark; the sprites that point at the set go too. */
     memset(&s->sprites, 0, sizeof s->sprites);
+    memset(&s->sounds, 0, sizeof s->sounds);
     memset(&s->enemies, 0, sizeof s->enemies);
     s->potions_count = 0;
     s->pyramid = KEK_MODEL_HANDLE_INVALID;
@@ -284,12 +291,17 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
     }
 
     game_player_update(&s->player, e, s->level.solids, s->level.solids_count, t);
+    {
+        KEK_camera cam = game_player_camera(&s->player);
+        kek_audio_set_listener_camera(e->audio, &cam);
+    }
 
     for (int i = 0; i < s->pickups_count; ++i) {
         GAME_Pickup* p = &s->pickups[i];
         if (!p->taken && kek_aabb_overlap(s->player.body, game_pickup_box_(p))) {
             p->taken = 1;
             ++s->taken;
+            (void)kek_audio_play_bank(e->audio, &s->sounds, "pickup", 1.f, 0.f, 1.f);
         }
     }
 
@@ -301,10 +313,12 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
         if (p->set && kek_aabb_overlap(s->player.body, game_potion_box_(p))) {
             p->set = 0;
             ++s->potions_taken;
+            (void)kek_audio_play_bank(e->audio, &s->sounds, "potion", 1.f, 0.f, 1.f);
         }
     }
 
     if (kek_key_pressed(e, KEK_SCANCODE_F)) {
+        (void)kek_audio_play_bank(e->audio, &s->sounds, "swing", 1.f, 0.f, 1.f);
         (void)game_enemies_strike(&s->enemies, e, game_player_eye(&s->player), game_player_forward(&s->player));
     }
     game_enemies_update(&s->enemies, e, &s->level, game_player_feet(&s->player), t);

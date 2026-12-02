@@ -3,30 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KEK — demo</title>
+<title>KEK — software 3D engine demo</title>
 <style>
   html, body {
     margin: 0;
-    height: 100%;
+    min-height: 100%;
     background: #101010;
     color: #b4b4b4;
-    font: 13px/1.5 ui-monospace, "DejaVu Sans Mono", monospace;
+    font: 13px/1.55 ui-monospace, "DejaVu Sans Mono", monospace;
   }
 
   body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 12px;
-    padding: 16px;
+    gap: 14px;
+    padding: 20px 16px 48px;
     box-sizing: border-box;
   }
 
   /* The renderer presents 320x200 upscaled to 1280x800; CSS only fits that
      8:5 image into the viewport, and nearest-neighbour keeps the pixels hard. */
   #canvas {
-    width: min(100%, calc((100vh - 80px) * 1.6));
+    width: min(100%, calc((100vh - 96px) * 1.6), 960px);
     aspect-ratio: 8 / 5;
     display: block;
     background: #000;
@@ -37,15 +36,134 @@
   #status {
     min-height: 1.5em;
     text-align: center;
+    color: #d8d8d8;
   }
 
-  a { color: #b4b4b4; }
+  .info {
+    width: min(100%, 760px);
+    border-top: 1px solid #282828;
+    padding-top: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .info h1 {
+    margin: 0;
+    font-size: 15px;
+    color: #e6e6e6;
+    font-weight: 600;
+  }
+
+  .info h2 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    color: #d8d8d8;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  .info p {
+    margin: 0;
+  }
+
+  .info ul {
+    margin: 0;
+    padding-left: 18px;
+  }
+
+  .info li {
+    margin: 3px 0;
+  }
+
+  .controls {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 16px;
+    margin: 0;
+  }
+
+  .controls dt {
+    color: #e6e6e6;
+    white-space: nowrap;
+  }
+
+  .controls dd {
+    margin: 0;
+  }
+
+  kbd {
+    background: #1d1d1d;
+    border: 1px solid #333;
+    border-radius: 2px;
+    padding: 0 4px;
+    color: #e6e6e6;
+    font: inherit;
+  }
+
+  a { color: #d0d0d0; }
+  a:hover { color: #fff; }
 </style>
 </head>
 <body>
 
 <canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
 <div id="status">Loading…</div>
+
+<main class="info">
+  <section>
+    <h1>KEK — C99 software 3D engine</h1>
+    <p>
+      Pure C99 software rasteriser and engine with zero dynamic allocations: a 320&times;200
+      frame of 256-color palette indices, built to run on a Pentium or 486DX under DOS and
+      compiled here to WebAssembly via Emscripten and SDL3.
+    </p>
+  </section>
+
+  <section>
+    <h2>What is in this demo</h2>
+    <ul>
+      <li><strong>Three-room level with portal culling</strong> — only rooms visible through doorways are rasterised, scissored to their portal rectangles.</li>
+      <li><strong>Baked vertex lighting, fog &amp; sky</strong> — point lights and shadows baked per vertex, indoor colour fog in the hall and corridor, dissolving fog into a 6-face skybox in the open courtyard.</li>
+      <li><strong>32&times;32 mirror behind the spawn</strong> — turn around at the start to see a live render-to-texture reflection on the south wall (rendered only while you are in the hall looking at it).</li>
+      <li><strong>Animated models &amp; world sprites</strong> — vertex-animated grunts with attached clubs, depth-tested dithered dust puffs and glinting potion pickups, plus AABB collision, stairs and jumping.</li>
+      <li><strong>Software audio mixer &amp; tracker music</strong> — pure-C99 integer mixer driving procedural <code>sfxr</code>-style sound effects (<code>.ksb</code>) and a 4-channel ProTracker module (<code>.kmu</code>).</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Controls</h2>
+    <dl class="controls">
+      <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Walk / strafe</dd>
+      <dt><kbd>Shift</kbd> / <kbd>Space</kbd></dt><dd>Run / jump</dd>
+      <dt><kbd>&larr;</kbd> <kbd>&rarr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt><dd>Look around</dd>
+      <dt><kbd>F</kbd></dt><dd>Strike a grunt in front of you</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Settings menu (graphics &amp; audio)</dd>
+      <dt><kbd>Tab</kbd></dt><dd>Cycle portal visibility debug overlay (rooms seen / all rooms)</dd>
+      <dt><kbd>F1</kbd>–<kbd>F4</kbd></dt><dd>Toggle lighting, fog, sky, and entities</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>Credits</h2>
+    <ul>
+      <li>
+        <strong>Music</strong>: &ldquo;May is 4 Her&rdquo; by Drozerix (2022), samples by Estrayk
+        &mdash; Public Domain, from
+        <a href="https://modarchive.org/index.php?request=view_by_moduleid&amp;query=197296" target="_blank" rel="noopener">The Mod Archive (#197296)</a>.
+      </li>
+      <li>
+        <strong>Bitmap font</strong>: Spleen 5&times;8 by Frederic Cambus
+        &mdash; BSD-2-Clause (<a href="https://github.com/fcambus/spleen" target="_blank" rel="noopener">fcambus/spleen</a>).
+      </li>
+      <li>
+        <strong>Source</strong>:
+        <a href="https://github.com/t1meshift/kek" target="_blank" rel="noopener">github.com/t1meshift/kek</a>.
+      </li>
+    </ul>
+  </section>
+</main>
 
 <script>
   var statusElement = document.getElementById('status');
@@ -58,7 +176,7 @@
     setStatus: function (text) {
       // Emscripten reports download/startup progress here and clears it with an
       // empty string once main() is running.
-      statusElement.textContent = text || 'Click the canvas, then use the keyboard.';
+      statusElement.textContent = text || 'Click the canvas to focus and enable audio.';
     },
     onRuntimeInitialized: function () { canvasElement.focus(); }
   };
@@ -66,9 +184,9 @@
   Module.setStatus('Loading…');
   window.onerror = function () { Module.setStatus('Something broke — see the console.'); };
 
-  // Keep the page from scrolling out from under the game.
+  // Keep the page from scrolling or losing focus out from under the game.
   canvasElement.addEventListener('keydown', function (e) {
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].indexOf(e.key) !== -1) {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Tab'].indexOf(e.key) !== -1) {
       e.preventDefault();
     }
   });

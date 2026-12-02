@@ -393,16 +393,15 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   through stdio, which in the Emscripten build is MEMFS. Mounting IDBFS over the directory and
   syncing it after a flush is the web build's business, in the demo's and the template's
   `main_sdl.c` alike; nothing has needed it before a game saves.
-- **No sprites in the world.** The 2D blits (`kek_2d.h`) draw in screen pixels and neither test nor
-  write depth: a HUD, not a puff of dust behind a pillar. Every effect is a model today, and the
-  template's `step` dust is a grey box. Wanted: a picture at a point in the world, scaled by distance,
-  hidden by what is in front of it, fogged and shaded, as Doom drew its things. A sprite faces the
-  camera, so the whole of it is at one depth: no perspective divide and no triangle setup, a scaled
-  blit with a depth test and the transparent index, one fog and shade row for all of it. Cheaper than
-  two textured triangles, far cheaper than a model, which is what dust, blood, sparks, muzzle
-  flashes, explosions, smoke, pickups and foliage want. Frames from an atlas; Doom's eight angles only
-  if a game asks for them. A sprite belongs to a room, as an entity does, and is skipped when its room
-  is not seen. Needs nothing from the level items, so it can come at any time.
+- **Sprites, what is left.** The first cut (Done) is one depth per sprite, upright sprites that do not
+  lean, a value-type set with fixed tables, and eight views. Remaining, each when a game asks:
+  an upright sprite under a pitched camera is shortened but stays vertical on screen (Build's
+  limit); a sheared draw would lean it. Transparency is tested per pixel, row by row; if profiling
+  on the target shows it dear, a column/post layout (Doom's) skips the empty runs. A `.ksf` laid out
+  for an atlas a power of two larger could load against a 2ⁿ smaller KIF, its frame rectangles
+  divided (the 4-pixel grid is there for it); today the size must match. Sixteen views. A sprite
+  is one depth, so it does not meet a wall where it stands in one; and the profile reports
+  (`profile_report.c`, the template's overlay) fold sprite time into "rest".
 - **A game's own palette, as a workflow.** The engine takes any palette (`kek_set_palette`) and
   derives its shading table from it, but the converters (`bmp_to_kif.py`, `obj_to_kmf.py`) and the
   `kek-models` skill assume VGA's default, which has no ramps for skin or warm materials: the
@@ -536,6 +535,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | No profiler for the hot path | What a frame spent was found by cutting stages out of the bench on the VM or read as one number off the HUD; the template's 100 ms at its spawn had no breakdown. `-DKEK_PROFILE=ON` (`kek_profile.h`): counters per engine (faces by where they went, triangles by path, rows, divides, spans and pixels tested and written per pixel loop, the level's walk) and stage times from a clock the platform hands in (`rdtsc` or `uclock()` on DOS, the performance counter on SDL, `clock()` headless); the hooks compile to nothing without it. The bench prints them under each scene, the template's F5 is an overlay, `--profile` and DOS's `PROFILE.TXT` average a run. It says where to look, not by how much a change won: that is still one executable with both variants | `8d8ce95`, `d1d8faf`, `0276f8a`, `8008f89` |
 | Rooms drawn whole behind their doorways | A room seen through a portal was drawn whole: what lay outside its doorway was set up and walked for the depth test to reject, ~9,400 pixels a frame of the template's open room through the dissolving loop alone, and the room beyond could show through an open room's dissolving wall. `kek_3d_set_scissor`; `kek_level_draw` cuts each room to the rectangle `kek_level_see` found for it. Pentium 100, one executable, the template's spawn: 105.9 → 87.4 ms | `3b8e88f` |
 | Some DOS builds faulted before `main` | A GPF in libc's first `__dpmi_int`, by layout alone. 86Box leaves ESP low when an INT's frame, which CWSDPMI's ring-3 INT 31h gate puts on our stack, faults into a stack page not yet mapped; libc's first call met that whenever the stack top was 0xF0 into a page. Every DOS executable now sets `_CRT0_FLAG_LOCK_MEMORY`, so every page is present before `main` | `2e3e0dd` |
+| No sprites in the world | The 2D blits drew in screen pixels and neither tested nor wrote depth, so every effect was a model and the template's dust a grey box. `kek_sprite.h`: a picture from a KIF atlas at a point in the world, one scaled rectangle at the pivot's depth (no divide a pixel), depth-tested and written as the rasteriser does, one shade and one fog value (colour or dissolving) from its room, dithered translucency, eight views with mirror frames, clips over `KEK_AnimTable`; sets from `.ksf` (`kek_file_sprite.h`, `scripts/sprite_to_ksf.py`); the template's dust and a potion pickup | `e7f3bfd`, `0ad0600`, `8ed0440` |
 
 ### Found on the way, not from a backlog item
 

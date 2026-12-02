@@ -21,7 +21,7 @@ These shape several items below, so they are recorded once here.
 | Level visibility | Rooms and hand-placed portals, walked at run time with a narrowing screen rectangle, as Tomb Raider did. Rooms are brushes plus a volume of boxes and need not be convex: the depth buffer sorts inside one. No PVS, no level compiler (Tier 4) |
 | Level light | Baked per vertex when the map is built, by a library function a level tool calls (`kek_level_bake_light`), point lights traced against the level's boxes with soft shadows, no bounce; `.klf` stores the shade bytes and each side's cut, which the loader never decides again. Brush sides cut on a world-aligned grid (4 units by default; 2 tripled the triangles), not adaptively, for fear of T-junction cracks; a side lit evenly stays whole. Models take their room's light: a direction, an ambient and a brightness the bake works out per room. No lightmaps |
 | Sky | A cube, drawn after the world into pixels with empty depth, so it costs only the sky that shows. Not a panorama: it cannot pitch (Tier 4) |
-| Audio | Own format, most likely sound banks |
+| Audio | Own `.ksb` (`KSND`) sound bank format (`PCM8`, `PCM16`, 4-bit `IMA-ADPCM`), pure-C99 integer push-mixer in `kek/` (`kek_audio.h`), `sfxr`-style procedural synthesis in `scripts/wav_to_ksb.py`, and tracker playback over `kek_audio` for music |
 | 2D coordinates | Screen pixels. `kek_2d_triangle` overflows `int` past ~46,000 px on both axes and stays that way: no screen-space caller gets near it. Noted in [kek_2d.h](kek/include/kek_2d.h) |
 | Library boundary | The library is the product: `kek/` and nothing that needs an OS. Platform layers and asset providers over stdio belong to consumers — the demo has its own, and a game copies them rather than linking against them |
 | Memory | The application owns all of it. The library keeps no storage of its own; every buffer it uses is handed to it, so each target decides where memory comes from |
@@ -368,29 +368,27 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   work, but not triangle or row setup. Compare it with lower-resolution rendering, including
   reconstruction cost and artifacts on moving edges at 320×200, before considering it for the engine.
 - **Settings and configuration** (core foundation in [Done](#done): `kek_cfg.h`,
-  `KEK_GraphicsSettings`, `e->storage`, `kek_request_quit`, `kek.cfg` and the template's Escape
-  menu). Remaining as those subsystems land:
+  `KEK_GraphicsSettings`, `KEK_AudioSettings` (`6671ff9`), `e->storage`, `kek_request_quit`,
+  `kek.cfg` and the template's Escape menu). Remaining as those subsystems land:
   - *Graphics*: `dynamic` lighting mode once dynamic light lands, and optionally a coarser light
     grid.
-  - *Audio* (when audio lands): sample rate (`11025` / `22050` Hz), mono/stereo, 8/16-bit, channel
-    count, SFX/music volume, DOS Sound Blaster settings.
+  - *Audio*: DOS Sound Blaster hardware settings (`port`/`IRQ`/`DMA`, Stage 2).
   - *Input* (when mouse lands): mouse sensitivity, invert Y, bindings.
 - **Mouse, gamepad, joystick.** Only the keyboard exists. Their state goes into `KEK_engine` beside
   `KEK_KeyboardState`, fed by each platform the way keys are: SDL3 on the desktop, the INT 33h mouse
   driver and the game port on DOS. The headless runners get options to script them, as `--hold`
   scripts keys. Mouse-look in the template waits for this; sensitivity, Y-invert and bindings live
   in the shared configuration above.
-- **No audio at all**; `SDL_AUDIO` is explicitly disabled in the web build
-  ([CMakeLists.txt](CMakeLists.txt)). Own format by analogy with KMF/KIF, most likely sound banks — a set
-  of short samples in one file behind a shared table, to save space. Portable from the start: the
-  mixer belongs to the engine and fills a buffer the platform asks for, and SDL3's audio callback is
-  one frontend for it, a Sound Blaster's DMA on DOS another. Not a mixer in an SDL platform layer.
-  Output format is configurable in settings (e.g. 11/22 kHz mono/stereo, 8/16-bit, channel count)
-  so slower CPUs can trade quality for time cheaply.
-  - *Music* — `needs a decision`: tracker playback (MOD/S3M or a compact own format) over the same
-    integer mixer (identical sound across DOS, SDL3 and Web, small files), OPL2/AdLib FM (zero CPU
-    on DOS via port `0x388`, small FM synth on SDL/Web), MIDI, or streamed IMA-ADPCM as the digital
-    equivalent of Quake/Tomb Raider's CD Audio (feasible under the 8 MB / hard-disk target).
+- **Audio: DOS Sound Blaster DMA and tracker music.** Stage 1 (pure-C99 integer push-mixer in
+  `kek_audio.h`, `.ksb` (`KSND`) sound banks, stdlib `scripts/wav_to_ksb.py` + `sfxr` synth,
+  `[audio]` config/menu, SDL3 desktop/Web push stream in `template/`, and template SFX) is in
+  [Done](#done) (`6671ff9`). Remaining stages:
+  - *Stage 2 — DOS Sound Blaster Auto-Init DMA*: 8-bit SB Pro / 16-bit SB16 driver in
+    `template/platform/dos/` (and `demo/` if needed), `BLASTER` env autodetect with `[audio]` INI
+    override, minimal IRQ ack while `kek_audio_mix` fills the next DMA half-buffer synchronously
+    from the main loop.
+  - *Stage 3 — Tracker music*: compact 4–8-channel tracker player (`.mod` or compact own bank
+    format) mixing into `kek_audio` under `music_volume`, identical across DOS, SDL3 and Web.
 - **Level primitives beyond solid drawn boxes.** Today every brush in a room is both drawn and
   added to `level.solids`, and `.klf` has only point `INST` records with `params[2]`. Missing for
   real levels (hand-crafted and generated alike):
@@ -581,6 +579,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | Settings, config file and template menu | No runtime settings or persistent config (`KEK.CFG`). Streaming no-alloc INI reader/writer (`kek_cfg.h`), `KEK_GraphicsSettings` (`lighting`, `fog`, `sky`, `sprite_translucency`), `e->storage` and `kek_request_quit`, wired across SDL, DOS, `--storage` headless and the template's Escape menu | `729444c` |
 | Depth-only clear and dirty-tracked palette uploads | `kek_flush_buffers` cleared colour with depth, palette updates always recomputed shading, and SDL/DOS rebuilt or pushed 768 DAC bytes every frame. Added `kek_clear_depth` for 3D viewmodels/render targets, `kek_set_display_palette` and `kek_palette_version` dirty tracking | `2b1b4df` |
 | Custom palette workflow, .kpf format and script deduplication | Default VGA palette duplicated in three places, no `.kpf` loader, and no `--palette` across asset scripts or `game_model_view`. Added `KPAL` (`.kpf`) loader with optional precomputed shading (`kek_file_palette.h`), `scripts/kek_palette.py` reading `kek/kek_palette.c`, `make_palette.py`, `--palette` across converters and `game_model_view`, `scripts/requirements.txt` and pipeline round-trip tests | `49c44dc`, `62b0df8` |
+| Audio Stage 1: integer mixer, .ksb banks, sfxr pipeline and SDL3 backend | No audio playback, sound bank format or `[audio]` settings. Added pure-C99 fixed-point push-mixer (`kek_audio.h`: PCM8/PCM16/4-bit IMA-ADPCM, 8/16-bit mono/stereo, 2D/3D spatialization, voice stealing, generation handles, arena-release auto-stop), `.ksb` (`KSND`) loader (`kek_file_sound.h`), stdlib `scripts/wav_to_ksb.py` with seeded `sfxr` synth, `[audio]` in `kek.cfg` and expanded Escape menu, SDL3 push stream in `template/platform/main_sdl.c`, and 8 template SFX | `6671ff9` |
 
 ### Found on the way, not from a backlog item
 

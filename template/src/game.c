@@ -390,14 +390,16 @@ static void game_profile_overlay_(const GAME_MainScene* s, KEK_engine* e) {
         (void)snprintf(lines[count++], GAME_PROFILE_LINE, "no profiler: build kek with KEK_PROFILE");
     } else {
         float rest = f->ms[KEK_PROFILE_RENDER] - f->ms[KEK_PROFILE_LEVEL_WALK] - f->ms[KEK_PROFILE_LEVEL_DRAW]
-                     - f->ms[KEK_PROFILE_ENTITIES] - f->ms[KEK_PROFILE_SKY] - f->ms[KEK_PROFILE_HUD];
+                     - f->ms[KEK_PROFILE_ENTITIES] - f->ms[KEK_PROFILE_SPRITES] - f->ms[KEK_PROFILE_SKY]
+                     - f->ms[KEK_PROFILE_HUD];
 
         (void)snprintf(lines[count++], GAME_PROFILE_LINE, "frame %.1f: update %.1f render %.1f present %.1f",
                        f->frame_ms / n, f->ms[KEK_PROFILE_UPDATE] / n, f->ms[KEK_PROFILE_RENDER] / n,
                        f->ms[KEK_PROFILE_PRESENT] / n);
-        (void)snprintf(lines[count++], GAME_PROFILE_LINE, "walk %.1f draw %.1f ents %.1f sky %.1f hud %.1f",
+        (void)snprintf(lines[count++], GAME_PROFILE_LINE, "walk %.1f draw %.1f ents %.1f spr %.1f sky %.1f hud %.1f",
                        f->ms[KEK_PROFILE_LEVEL_WALK] / n, f->ms[KEK_PROFILE_LEVEL_DRAW] / n,
-                       f->ms[KEK_PROFILE_ENTITIES] / n, f->ms[KEK_PROFILE_SKY] / n, f->ms[KEK_PROFILE_HUD] / n);
+                       f->ms[KEK_PROFILE_ENTITIES] / n, f->ms[KEK_PROFILE_SPRITES] / n, f->ms[KEK_PROFILE_SKY] / n,
+                       f->ms[KEK_PROFILE_HUD] / n);
         /* The fine stages nest (kek_profile.h): the parts are differences. */
         (void)snprintf(lines[count++], GAME_PROFILE_LINE, "rest %.1f models %.1f xform %.1f (F6 %s)",
                        rest / n,

@@ -43,7 +43,7 @@ To see where a frame goes rather than guess from what switching parts off
 gives back, configure kek with its profiler, `-DKEK_PROFILE=ON` (a build
 directory of its own: it changes `KEK_engine`). F5 then shows an overlay,
 the last 32 frames averaged: stage times in milliseconds (update, render,
-present; the level's walk and draw, entities, sky, the HUD, and "rest", the
+present; the level's walk and draw, entities, sprites, sky, the HUD, and "rest", the
 render the engine's stages do not cover, which is the props), then what the
 engine counted: models, vertices, faces and where they went, triangles by
 path, rows, and each pixel loop's spans, pixels looked at and pixels written,

@@ -186,7 +186,7 @@ typedef struct KEK_SpriteRow_ {
     const uint8_t* src;          /* the atlas row, indexed by the fixed-point column */
     const uint8_t* const* rows;  /* the shading table's rows by x & 3 */
     const uint8_t* keep;         /* by x & 3: 0 where translucency leaves the pixel */
-    int32_t limit[4];            /* fog's thresholds by x & 3 */
+    const int32_t* limit;        /* fog's thresholds by x & 3 */
     int32_t fog;
     uint16_t depth;
     uint8_t transparent;
@@ -347,7 +347,10 @@ static void kek_sprite_draw_one_(KEK_engine* e, const KEK_Sprite* spr) {
     KEK_FVec3 view;
     KEK_SpriteRow_ row;
     const uint8_t* shade_rows[4][4];
-    uint8_t keep[4];
+    uint8_t keep[2][4];
+    int32_t limits[4][4];
+    uint16_t* db;
+    uint8_t* fb;
     uint8_t flags = spr->flags;
     float z, inv_z, fog, metres, kx, sx, sy, x0, x1, y0, y1, bias;
     int index, views, mirror, facing, shade;
@@ -450,13 +453,25 @@ static void kek_sprite_draw_one_(KEK_engine* e, const KEK_Sprite* spr) {
 
     /* One shade for the whole sprite, the engine's light's brightness as a
        model's dimming is (kek_3d_draw_model_frame), unless it is lit by
-       nothing. The rows it picks, by the pixel's place in the 4x4 pattern. */
+       nothing. The rows it picks, by the pixel's place in the 4x4 pattern.
+       Everything a row picks by its y is worked out here, once a sprite:
+       a sprite is a few rows of a few pixels, so per-row work was most of
+       its cost (callgrind, 4,800 instructions a sprite of ~80 pixels). */
     shade = (flags & KEK_SPRITE_FULLBRIGHT) != 0 || light->fullbright ? 0
           : kek_3d_shade_to_fixed((1.f - light->brightness) * (float)(KEK_PALETTE_SHADING_LEVELS - 1));
-    for (int yy = 0; yy < 4; ++yy) {
-        for (int xx = 0; xx < 4; ++xx) {
-            shade_rows[yy][xx] = kek_3d_shade_row_at(e, shade, xx, yy);
+    kek_3d_shade_rows(e, shade, shade_rows);
+    /* Translucency by the checkerboard, or every second pixel of every
+       second row: by y & 1 and x & 3. */
+    for (int k = 0; k < 4; ++k) {
+        for (int odd = 0; odd < 2; ++odd) {
+            keep[odd][k] = (flags & KEK_SPRITE_DITHER_25) != 0 ? (uint8_t)(odd == 0 && (k & 1) == 0)
+                         : (flags & KEK_SPRITE_DITHER_50) != 0 ? (uint8_t)(((odd + k) & 1) == 0)
+                         : 1u;
         }
+    }
+    /* Fog's thresholds by the world's own tables, by y & 3. */
+    for (int k = 0; k < 4; ++k) {
+        kek_3d_fog_limits(k, limits[k]);
     }
 
     /* The depth the sprite is tested and written at: its pivot's, a quarter
@@ -469,9 +484,9 @@ static void kek_sprite_draw_one_(KEK_engine* e, const KEK_Sprite* spr) {
     row.fog = kek_3d_fog_to_fixed(fog);
     row.write_depth = (flags & (KEK_SPRITE_DITHER_50 | KEK_SPRITE_DITHER_25)) == 0;
 
-    for (int y = iya; y < iyb; ++y) {
-        const int fogged = row.fog > 0;
-        KEK_SpriteRow_ r = row;
+    db = e->db + (size_t)iya * e->w;
+    fb = e->fb + (size_t)iya * e->w;
+    for (int y = iya; y < iyb; ++y, db += e->w, fb += e->w) {
         uint32_t src_row = v >> 16;
         uint32_t written;
 
@@ -479,28 +494,18 @@ static void kek_sprite_draw_one_(KEK_engine* e, const KEK_Sprite* spr) {
         if (src_row >= (uint32_t)h) {
             src_row = (uint32_t)h - 1u;
         }
-        /* A row's dither: translucency by the checkerboard, or its every
-           second pixel of every second row; the shade's and fog's by the
-           world's own tables. */
-        for (int k = 0; k < 4; ++k) {
-            keep[k] = (flags & KEK_SPRITE_DITHER_25) != 0 ? (uint8_t)((y & 1) == 0 && (k & 1) == 0)
-                    : (flags & KEK_SPRITE_DITHER_50) != 0 ? (uint8_t)(((y + k) & 1) == 0)
-                    : 1u;
-        }
-        r.db = e->db + (size_t)y * e->w;
-        r.fb = e->fb + (size_t)y * e->w;
-        r.src = atlas->data + (size_t)(fr->y + src_row) * atlas->width + fr->x;
-        r.rows = shade_rows[y & 3];
-        r.keep = keep;
-        if (fogged) {
-            kek_3d_fog_limits(y, r.limit);
-        }
-        if (!fogged) {
-            written = kek_sprite_row_plain_(&r, ixa, ixb, u, du);
+        row.db = db;
+        row.fb = fb;
+        row.src = atlas->data + (size_t)(fr->y + src_row) * atlas->width + fr->x;
+        row.rows = shade_rows[y & 3];
+        row.keep = keep[y & 1];
+        row.limit = limits[y & 3];
+        if (row.fog <= 0) {
+            written = kek_sprite_row_plain_(&row, ixa, ixb, u, du);
         } else if (light->fog_mode == KEK_FOG_DISSOLVE) {
-            written = kek_sprite_row_dissolve_(&r, ixa, ixb, u, du);
+            written = kek_sprite_row_dissolve_(&row, ixa, ixb, u, du);
         } else {
-            written = kek_sprite_row_fog_(&r, ixa, ixb, u, du);
+            written = kek_sprite_row_fog_(&row, ixa, ixb, u, du);
         }
         (void)written;
         KEK_PROFILE_SPAN_(&e->profile.counters, KEK_PROFILE_LOOP_SPRITE, ixb - ixa);

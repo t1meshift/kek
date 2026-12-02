@@ -113,9 +113,10 @@ const uint8_t* kek_3d_dither_row(int y);
    the table; fog 0..1 in 65536ths. */
 int kek_3d_shade_to_fixed(float shade);
 int32_t kek_3d_fog_to_fixed(float fog);
-/* The shading table's row for a pixel at x, y of that fixed shade, dithered
-   to the next darker row by the same pattern as a face's. */
-const uint8_t* kek_3d_shade_row_at(const KEK_engine* engine, int shade_fixed, int x, int y);
+/* The shading table's rows for a fixed shade at each place of the 4x4
+   pattern, rows[y & 3][x & 3], dithered to the next darker row by the same
+   pattern as a face's. */
+void kek_3d_shade_rows(const KEK_engine* engine, int shade_fixed, const uint8_t* rows[4][4]);
 /* What fog (fixed, as above) is compared with to take a pixel of row y, by
    x & 3: the pixel is fogged where it is greater. */
 void kek_3d_fog_limits(int y, int32_t limit[4]);

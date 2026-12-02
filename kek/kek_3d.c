@@ -2314,8 +2314,18 @@ int32_t kek_3d_fog_to_fixed(float fog) {
     return kek_3d_fog_fixed(fog);
 }
 
-const uint8_t* kek_3d_shade_row_at(const KEK_engine* engine, int shade_fixed, int x, int y) {
-    return kek_3d_shade_row(engine, shade_fixed, x, y);
+/* kek_3d_shade_row for each place of the 4x4 pattern, with the division
+   done once rather than sixteen times: a sprite pays this for every sprite
+   it draws. */
+void kek_3d_shade_rows(const KEK_engine* engine, int shade_fixed, const uint8_t* rows[4][4]) {
+    const uint8_t* whole = engine->shading_palette + (size_t)256 * (size_t)(shade_fixed / KEK_3D_SHADE_ONE);
+    const int fraction = shade_fixed % KEK_3D_SHADE_ONE;
+
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            rows[y][x] = fraction > KEK_3D_BAYER4[y][x] ? whole + 256 : whole;
+        }
+    }
 }
 
 void kek_3d_fog_limits(int y, int32_t limit[4]) {

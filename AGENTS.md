@@ -21,7 +21,7 @@ the engine from the user's side.
 | `tests/` | Unity suites, one executable each, run by CTest |
 | `bench/` | `kek_bench_raster`: rasteriser timings and per-scene frame checksums; `kek_bench_mix`: the audio mixer's cost per output format (`--assets template/assets`), with output checksums |
 | `tools/kek_editor/` | Dear ImGui editor, C++20. Scene and model tools are stubs |
-| `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C. Models from Blender go through `blender_to_kmf.py` (KMF v2, animated or static; run headless Blender with a clean `PATH`); textures from turnaround sheets through `blender_turnaround.py`; the template's `kek-models` skill is the pipeline. `sprite_to_ksf.py` cuts PNG frames into a `.ksf` and its atlas; `make_sky.py` writes a sky's six faces; `wav_to_ksb.py` (stdlib-only) packs WAVs and procedural `sfxr` presets into a `.ksb` sound bank; `mod_to_kmu.py` (stdlib-only) converts a ProTracker `.mod` into a `.kmu` song |
+| `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C. Models from Blender go through `blender_to_kmf.py` (KMF v2, animated or static; run headless Blender with a clean `PATH`); textures from turnaround sheets through `blender_turnaround.py`; the template's `kek-models` skill is the pipeline. `sprite_to_ksf.py` cuts PNG frames into a `.ksf` and its atlas; `make_sky.py` writes a sky's six faces; `wav_to_ksb.py` (stdlib-only) packs WAVs and procedural `sfxr` presets into a `.ksb` sound bank; `mod_to_kmu.py` (stdlib-only) converts a ProTracker `.mod` into a `.kmu` song. `scripts/dos/` holds the 86Box HDD/VM runner scripts (`make_vm.sh`, `make_hdd.sh`, `make_boot_floppy.sh`, `run_vm.sh`, `mbr_chainload.S`, `ami471.nvr.hdd`) |
 
 ## Build, test, look
 
@@ -128,7 +128,9 @@ and bound targets); `kek_set_display_palette` updates `palette` and bumps
 ## Performance
 
 Speed is judged on the target, not the desktop: DJGPP builds under 86Box
-(Pentium 100 and 486DX2-66), with a setup that lives outside this repository.
+(Pentium 100 and 486DX2-66), driven by `scripts/dos/` (see
+`scripts/dos/README.md`; the DJGPP toolchain, FreeDOS boot floppy and base
+86Box VM directories live outside this repository).
 Emulated Pentium `fdiv` is far cheaper than the real one, so divide-heavy
 changes are checked on the 486. BACKLOG's Tier 2 has the numbers so far and
 what has already been tried. Compare whole frames, not microbenchmarks: libm

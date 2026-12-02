@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a sky for kek_3d_draw_sky: six KIF faces of a clear sky with clouds.
 
-    make_sky.py OUT_DIR [--size 128] [--prefix sky] [--seed 1]
+    make_sky.py OUT_DIR [--size 128] [--prefix sky] [--seed 1] [--palette FILE]
 
 writes OUT_DIR/sky_px.kif, sky_nx.kif, sky_py.kif, sky_ny.kif, sky_pz.kif and
 sky_nz.kif, in the engine's default palette: a gradient from palette index 77
@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bmp_to_kif import save_kif  # noqa: E402
+from kek_palette import DEFAULT_PALETTE_888, load_palette, nearest_palette_index  # noqa: E402
 
 # Face order and axes as KEK_SkyFace: the axis the face looks along, then its
 # right and up as seen from inside the cube.
@@ -106,21 +107,21 @@ def dithered(ramp, position, threshold):
     return ramp[whole + 1] if position - whole > threshold else ramp[whole]
 
 
-def texel(d, threshold, seed):
+def texel(d, threshold, seed, horizon=HORIZON, ramp=RAMP, cloud=CLOUD):
     if d[1] <= 0.0:
-        return HORIZON
+        return horizon
     # The deepest blue from 50 degrees up: a dither magnified a few times
     # over a wide stretch of the top face reads as a pattern, not a shade.
     elevation = math.asin(min(1.0, d[1])) / math.radians(50)
-    sky = dithered(RAMP, elevation * (len(RAMP) - 1), threshold)
+    sky = dithered(ramp, elevation * (len(ramp) - 1), threshold)
     c = clouds(d, seed)
     if c <= 0.0:
         return sky
     # Thin cloud is sky with flecks of its lightest colour, then the cloud
     # ramp; the same dither picks between them.
     if c < 0.2:
-        return CLOUD[0] if c / 0.2 > threshold else sky
-    return dithered(CLOUD, (c - 0.2) / 0.8 * (len(CLOUD) - 1), threshold)
+        return cloud[0] if c / 0.2 > threshold else sky
+    return dithered(cloud, (c - 0.2) / 0.8 * (len(cloud) - 1), threshold)
 
 
 def main():
@@ -129,17 +130,33 @@ def main():
     parser.add_argument("--size", type=int, default=128, help="face side, a power of two up to 256")
     parser.add_argument("--prefix", default="sky")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--palette", type=Path, help="Target palette file (.kpf, .json, .png, or .bmp)")
     args = parser.parse_args()
     size = args.size
     if size < 1 or size > 256 or size & (size - 1):
         parser.error("--size must be a power of two up to 256")
+    horizon = HORIZON
+    ramp = RAMP
+    cloud = CLOUD
+    if args.palette is not None:
+        target = load_palette(args.palette)
+        horizon = nearest_palette_index(DEFAULT_PALETTE_888[HORIZON], target)
+        ramp = [nearest_palette_index(DEFAULT_PALETTE_888[idx], target) for idx in RAMP]
+        cloud = [nearest_palette_index(DEFAULT_PALETTE_888[idx], target) for idx in CLOUD]
     args.out_dir.mkdir(parents=True, exist_ok=True)
     for face in FACES:
         pixels = bytearray(size * size)
         for j in range(size):
             for i in range(size):
                 threshold = (BAYER4[j & 3][i & 3] + 0.5) / 16.0
-                pixels[j * size + i] = texel(texel_direction(face, size, i, j), threshold, args.seed)
+                pixels[j * size + i] = texel(
+                    texel_direction(face, size, i, j),
+                    threshold,
+                    args.seed,
+                    horizon=horizon,
+                    ramp=ramp,
+                    cloud=cloud,
+                )
         save_kif(args.out_dir / f"{args.prefix}_{face[0]}.kif", size, size, pixels)
     return 0
 

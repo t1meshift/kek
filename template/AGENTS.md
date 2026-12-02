@@ -95,7 +95,7 @@ frames, so a walk from the spawn to elsewhere shows both.
 | `platform/platform_assets_fs.c` | Assets from files under a root directory |
 | `platform/png_write.c` | Indexed PNG writer for the runner |
 | `platform/profile_report.c` | The profiler's frames averaged and printed, for `--profile` and DOS's `PROFILE.TXT` |
-| `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides or a clip's frames on one PNG, `--attach` for what it holds |
+| `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides or a clip's frames on one PNG, `--attach` for what it holds, `--palette` for a `.kpf` palette |
 | `ART_DIRECTION.md` | The game's look: palette roles, budgets, shapes. Fill it in before making models |
 | `.claude/skills/kek-models/` | How to make a model in Blender (through its MCP server) and get it into the game |
 | `art/` | Sources, kept next to the game: `.blend` files (create it), and `make_sprites.py` with `sprites.json` and `sprites/*.png`, which draw and convert the sprites in `assets/sprites.ksf` |
@@ -187,7 +187,8 @@ Things to know:
   must continue its neighbour's picture, as a sky rendered from the cube's
   centre does.
 - **Making one**: kek's `scripts/make_sky.py assets` writes the template's
-  (a gradient from 77 up, and clouds); render or paint your own the same
+  (a gradient from 77 up, and clouds); pass `--palette assets/palette.kpf` to
+  map the sky colours to a custom palette. Render or paint your own the same
   way, and keep the names or change `GAME_SKY_FACES` in `game.c`.
 - **Order**: after the world, before the HUD, which it would cover. In a
   bound render target (a mirror) it draws into the target from that view.
@@ -201,14 +202,21 @@ VGA's own: 0..15 the classic 16 colours (0 black, 1 blue, 2 green, 4 red, 7
 light grey, 8 dark grey, 9 light blue, 10 light green, 12 light red, 14
 yellow, 15 white), 16..31 a grey ramp from black to white, then rings of 24
 hues at falling brightness and saturation; 77 is the sky blue the template
-uses. kek's `scripts/palette_to_bmp.py` writes it as a 256×1 BMP strip, to
-load into an image editor as the palette to paint textures with.
-`kek_set_palette` changes the palette and recomputes shading; `kek_set_display_palette`
-updates only the display palette without recomputing `shading_palette` (for
-per-frame tints/fades or pairing with a precomputed `kek_set_shading_palette`).
-Both increment `kek_palette_version`, which the SDL and DOS platform layers
-check so palette rebuilds and VGA DAC uploads only run when it changes.
-Textures and face colours are indices into whatever palette is current.
+uses. A game with its own palette builds a `.kpf` (`KPAL`) file with
+`scripts/make_palette.py` from a ramp JSON spec (with optional `--bmp` strip
+and `--png` swatch/shading sheet) and loads it at startup or per stage via
+`kek_file_palette_load(e, "palette.kpf")` (`kek_file_palette.h`), which
+installs both the 256 6-bit VGA entries and any precomputed shading table
+without recomputing at run time. `scripts/palette_to_bmp.py` writes a 256×1
+BMP strip (default palette or `--palette FILE`), to load into an image editor
+as the palette to paint textures with. `kek_set_palette` changes the palette
+from memory and recomputes shading; `kek_set_display_palette` updates only the
+display palette without recomputing `shading_palette` (for per-frame
+tints/fades or pairing with a precomputed `kek_set_shading_palette`). Both
+increment `kek_palette_version`, which `kek_file_palette_load` also bumps and
+which the SDL and DOS platform layers check so palette rebuilds and VGA DAC
+uploads only run when it changes. Textures and face colours are indices into
+whatever palette is current.
 
 **Light and fog.** `kek_3d_set_light(e, direction, ambient)`: one
 directional light, fixed in the world, plus ambient 0..1 (1 switches shading
@@ -265,16 +273,20 @@ loaded after takes it. `kek_texture_destroy` is for textures you made with
 are in kek's `scripts/` and need Python 3 with Pillow:
 
 ```sh
-python3 <kek>/scripts/obj_to_kmf.py model.obj assets/model.kmf --right-handed --convert-texture
-python3 <kek>/scripts/bmp_to_kif.py --nearest texture.bmp assets/texture.kif
-./build/Debug/game_model_view assets/model.kmf --out model.png
+python3 <kek>/scripts/make_palette.py art/palette.json assets/palette.kpf --png art/palette.png
+python3 <kek>/scripts/obj_to_kmf.py model.obj assets/model.kmf --right-handed --convert-texture --palette assets/palette.kpf
+python3 <kek>/scripts/bmp_to_kif.py --nearest --palette assets/palette.kpf texture.bmp assets/texture.kif
+./build/Debug/game_model_view assets/model.kmf --palette assets/palette.kpf --out model.png
 ```
 
 `--right-handed` is for OBJ from Blender and most tools; without it such a
 model draws inside out. Materials named `pal_<N>` give their faces palette
 index N exactly. KIF images are up to 1024×1024. `--nearest` maps colours to
-the nearest palette entry instead of refusing ones that are not in it. For
-making models, follow the `kek-models` skill: it has the budgets, the
+the nearest palette entry instead of refusing ones that are not in it.
+`--palette` accepts `.kpf`, `.json`, `.png`, or `.bmp` across the converters
+(`bmp_to_kif.py`, `obj_to_kmf.py`, `sprite_to_ksf.py`, `make_sky.py`,
+`blender_to_kmf.py`, `palette_to_bmp.py`), and `.kpf` on `game_model_view`.
+For making models, follow the `kek-models` skill: it has the budgets, the
 orientation and the tested Blender export.
 
 **Writing files and settings** (`kek_asset.h`, `kek_cfg.h`, `kek_settings.h`),
@@ -529,8 +541,8 @@ what stands, `"center"` for an effect), clips (`first`, `steps`, `fps`,
 size) and `orientation`: `upright` stands on the world's vertical (turning
 only about Y), `facing` is always square to the screen. The converter packs
 the frames on a 4-pixel grid into one power-of-two atlas, quantises to the
-engine's palette as `bmp_to_kif.py` does and writes `assets/x.ksf` and the
-atlas it names. `art/make_sprites.py` is the template's whole pipeline: it
+engine's palette (or `--palette FILE`) as `bmp_to_kif.py` does and writes
+`assets/x.ksf` and the atlas it names. `art/make_sprites.py` is the template's whole pipeline: it
 draws `dust` and `potion` with Pillow and runs the converter; run it again
 after changing it, `python3 art/make_sprites.py` (`--kek DIR` or `$KEK_DIR`
 names kek's tree). Keep the atlas small: it is in the arena.

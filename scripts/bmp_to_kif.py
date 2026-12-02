@@ -1,7 +1,20 @@
 #!/usr/bin/env python3
+import argparse
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from kek_palette import (  # noqa: E402
+    DEFAULT_PALETTE_666,
+    DEFAULT_PALETTE_888,
+    build_exact_palette_lookup_first_match,
+    load_palette,
+    nearest_palette_index,
+    palette666_to_888,
+    rgb666_to_rgb888,
+)
 
 KIF_MAGIC = b"KIMG"
 KIF_VERSION = 1
@@ -15,6 +28,11 @@ BMP_PALETTE_ENTRY_STRUCT = struct.Struct("<BBBB")  # B, G, R, reserved
 KIF_HEADER_STRUCT = struct.Struct("<4sHHHB5x")
 # magic[4], version(u16), width(u16), height(u16), encoding(u8), reserved[5]
 
+# Re-exported from kek_palette.py (single source of truth in kek/kek_palette.c)
+# for callers importing ENGINE_PALETTE_666 / ENGINE_PALETTE_888 directly.
+ENGINE_PALETTE_666 = DEFAULT_PALETTE_666
+ENGINE_PALETTE_888 = DEFAULT_PALETTE_888
+
 
 class ConversionError(Exception):
     pass
@@ -27,122 +45,10 @@ def read_exact(f, n: int) -> bytes:
     return data
 
 
-def rgb666_to_rgb888(v: int) -> int:
-    return round(v * 255 / 63)
-
-
-def palette666_to_888(palette666: list[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
-    return [
-        (rgb666_to_rgb888(r), rgb666_to_rgb888(g), rgb666_to_rgb888(b))
-        for r, g, b in palette666
-    ]
-
-
-# Alpha column from your C array is ignored.
-ENGINE_PALETTE_666 = [
-    (0, 0, 0), (0, 0, 42), (0, 42, 0), (0, 42, 42),
-    (42, 0, 0), (42, 0, 42), (42, 21, 0), (42, 42, 42),
-    (21, 21, 21), (21, 21, 63), (21, 63, 21), (21, 63, 63),
-    (63, 21, 21), (63, 21, 63), (63, 63, 21), (63, 63, 63),
-    (0, 0, 0), (5, 5, 5), (8, 8, 8), (11, 11, 11),
-    (14, 14, 14), (17, 17, 17), (20, 20, 20), (24, 24, 24),
-    (28, 28, 28), (32, 32, 32), (36, 36, 36), (40, 40, 40),
-    (45, 45, 45), (50, 50, 50), (56, 56, 56), (63, 63, 63),
-    (0, 0, 63), (16, 0, 63), (31, 0, 63), (47, 0, 63),
-    (63, 0, 63), (63, 0, 47), (63, 0, 31), (63, 0, 16),
-    (63, 0, 0), (63, 16, 0), (63, 31, 0), (63, 47, 0),
-    (63, 63, 0), (47, 63, 0), (31, 63, 0), (16, 63, 0),
-    (0, 63, 0), (0, 63, 16), (0, 63, 31), (0, 63, 47),
-    (0, 63, 63), (0, 47, 63), (0, 31, 63), (0, 16, 63),
-    (31, 31, 63), (39, 31, 63), (47, 31, 63), (55, 31, 63),
-    (63, 31, 63), (63, 31, 55), (63, 31, 47), (63, 31, 39),
-    (63, 31, 31), (63, 39, 31), (63, 47, 31), (63, 55, 31),
-    (63, 63, 31), (55, 63, 31), (47, 63, 31), (39, 63, 31),
-    (31, 63, 31), (31, 63, 39), (31, 63, 47), (31, 63, 55),
-    (31, 63, 63), (31, 55, 63), (31, 47, 63), (31, 39, 63),
-    (45, 45, 63), (49, 45, 63), (54, 45, 63), (58, 45, 63),
-    (63, 45, 63), (63, 45, 58), (63, 45, 54), (63, 45, 49),
-    (63, 45, 45), (63, 49, 45), (63, 54, 45), (63, 58, 45),
-    (63, 63, 45), (58, 63, 45), (54, 63, 45), (49, 63, 45),
-    (45, 63, 45), (45, 63, 49), (45, 63, 54), (45, 63, 58),
-    (45, 63, 63), (45, 58, 63), (45, 54, 63), (45, 49, 63),
-    (0, 0, 28), (7, 0, 28), (14, 0, 28), (21, 0, 28),
-    (28, 0, 28), (28, 0, 21), (28, 0, 14), (28, 0, 7),
-    (28, 0, 0), (28, 7, 0), (28, 14, 0), (28, 21, 0),
-    (28, 28, 0), (21, 28, 0), (14, 28, 0), (7, 28, 0),
-    (0, 28, 0), (0, 28, 7), (0, 28, 14), (0, 28, 21),
-    (0, 28, 28), (0, 21, 28), (0, 14, 28), (0, 7, 28),
-    (14, 14, 28), (17, 14, 28), (21, 14, 28), (24, 14, 28),
-    (28, 14, 28), (28, 14, 24), (28, 14, 21), (28, 14, 17),
-    (28, 14, 14), (28, 17, 14), (28, 21, 14), (28, 24, 14),
-    (28, 28, 14), (24, 28, 14), (21, 28, 14), (17, 28, 14),
-    (14, 28, 14), (14, 28, 17), (14, 28, 21), (14, 28, 24),
-    (14, 28, 28), (14, 24, 28), (14, 21, 28), (14, 17, 28),
-    (20, 20, 28), (22, 20, 28), (24, 20, 28), (26, 20, 28),
-    (28, 20, 28), (28, 20, 26), (28, 20, 24), (28, 20, 22),
-    (28, 20, 20), (28, 22, 20), (28, 24, 20), (28, 26, 20),
-    (28, 28, 20), (26, 28, 20), (24, 28, 20), (22, 28, 20),
-    (20, 28, 20), (20, 28, 22), (20, 28, 24), (20, 28, 26),
-    (20, 28, 28), (20, 26, 28), (20, 24, 28), (20, 22, 28),
-    (0, 0, 16), (4, 0, 16), (8, 0, 16), (12, 0, 16),
-    (16, 0, 16), (16, 0, 12), (16, 0, 8), (16, 0, 4),
-    (16, 0, 0), (16, 4, 0), (16, 8, 0), (16, 12, 0),
-    (16, 16, 0), (12, 16, 0), (8, 16, 0), (4, 16, 0),
-    (0, 16, 0), (0, 16, 4), (0, 16, 8), (0, 16, 12),
-    (0, 16, 16), (0, 12, 16), (0, 8, 16), (0, 4, 16),
-    (8, 8, 16), (10, 8, 16), (12, 8, 16), (14, 8, 16),
-    (16, 8, 16), (16, 8, 14), (16, 8, 12), (16, 8, 10),
-    (16, 8, 8), (16, 10, 8), (16, 12, 8), (16, 14, 8),
-    (16, 16, 8), (14, 16, 8), (12, 16, 8), (10, 16, 8),
-    (8, 16, 8), (8, 16, 10), (8, 16, 12), (8, 16, 14),
-    (8, 16, 16), (8, 14, 16), (8, 12, 16), (8, 10, 16),
-    (11, 11, 16), (12, 11, 16), (13, 11, 16), (15, 11, 16),
-    (16, 11, 16), (16, 11, 15), (16, 11, 13), (16, 11, 12),
-    (16, 11, 11), (16, 12, 11), (16, 13, 11), (16, 15, 11),
-    (16, 16, 11), (15, 16, 11), (13, 16, 11), (12, 16, 11),
-    (11, 16, 11), (11, 16, 12), (11, 16, 13), (11, 16, 15),
-    (11, 16, 16), (11, 15, 16), (11, 13, 16), (11, 12, 16),
-    (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0),
-    (0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0),
-]
-
-if len(ENGINE_PALETTE_666) != 256:
-    raise RuntimeError(f"Expected 256 palette entries, got {len(ENGINE_PALETTE_666)}")
-
-ENGINE_PALETTE_888 = palette666_to_888(ENGINE_PALETTE_666)
-
-
-def build_exact_palette_lookup_first_match(
-    palette888: list[tuple[int, int, int]]
-) -> dict[tuple[int, int, int], int]:
-    lookup: dict[tuple[int, int, int], int] = {}
-    for i, rgb in enumerate(palette888):
-        lookup.setdefault(rgb, i)
-    return lookup
-
-
-def nearest_palette_index(
-    rgb: tuple[int, int, int],
-    palette888: list[tuple[int, int, int]],
-) -> int:
-    r, g, b = rgb
-    best_index = 0
-    best_dist = None
-    for i, (pr, pg, pb) in enumerate(palette888):
-        dr = r - pr
-        dg = g - pg
-        db = b - pb
-        dist = dr * dr + dg * dg + db * db
-        if best_dist is None or dist < best_dist:
-            best_dist = dist
-            best_index = i
-    return best_index
-
-
 def print_unique_remap_info(
     bmp_palette: list[tuple[int, int, int]],
     remap_table: list[int],
-    engine_palette_888: list[tuple[int, int, int]],
+    target_palette_888: list[tuple[int, int, int]],
 ) -> None:
     groups: dict[tuple[tuple[int, int, int], int], list[int]] = {}
 
@@ -153,10 +59,10 @@ def print_unique_remap_info(
 
     print("Unique palette remaps:")
     for (bmp_rgb, engine_index), bmp_indices in groups.items():
-        engine_rgb = engine_palette_888[engine_index]
+        engine_rgb = target_palette_888[engine_index]
         print(
             f"  BMP {bmp_rgb} at indices {bmp_indices} -> "
-            f"engine[{engine_index}] {engine_rgb}"
+            f"palette[{engine_index}] {engine_rgb}"
         )
 
 
@@ -164,8 +70,10 @@ def load_bmp_8bit_and_remap(
     path: Path,
     *,
     nearest: bool = False,
+    palette_888: list[tuple[int, int, int]] | None = None,
 ) -> tuple[int, int, bytearray]:
-    exact_lookup = build_exact_palette_lookup_first_match(ENGINE_PALETTE_888)
+    target_palette = ENGINE_PALETTE_888 if palette_888 is None else palette_888
+    exact_lookup = build_exact_palette_lookup_first_match(target_palette)
 
     with path.open("rb") as f:
         file_header = read_exact(f, BMP_FILE_HEADER_STRUCT.size)
@@ -245,12 +153,12 @@ def load_bmp_8bit_and_remap(
                 if not nearest:
                     raise ConversionError(
                         f"BMP palette color at index {bmp_index} = {rgb} "
-                        "does not exist in engine palette exactly. "
+                        "does not exist in target palette exactly. "
                         "Use --nearest to allow approximate remapping."
                     )
-                remap_table[bmp_index] = nearest_palette_index(rgb, ENGINE_PALETTE_888)
+                remap_table[bmp_index] = nearest_palette_index(rgb, target_palette)
 
-        print_unique_remap_info(bmp_palette, remap_table, ENGINE_PALETTE_888)
+        print_unique_remap_info(bmp_palette, remap_table, target_palette)
 
         f.seek(bf_off_bits)
 
@@ -295,31 +203,33 @@ def save_kif(path: Path, width: int, height: int, pixels: bytearray) -> None:
         f.write(pixels)
 
 
-def convert_bmp_to_kif(src_path: Path, dst_path: Path, *, nearest: bool = False) -> None:
-    width, height, pixels = load_bmp_8bit_and_remap(src_path, nearest=nearest)
+def convert_bmp_to_kif(
+    src_path: Path,
+    dst_path: Path,
+    *,
+    nearest: bool = False,
+    palette_888: list[tuple[int, int, int]] | None = None,
+    palette_path: Path | str | None = None,
+) -> None:
+    if palette_888 is None and palette_path is not None:
+        palette_888 = load_palette(palette_path)
+    width, height, pixels = load_bmp_8bit_and_remap(src_path, nearest=nearest, palette_888=palette_888)
     save_kif(dst_path, width, height, pixels)
 
 
 def main() -> int:
-    args = sys.argv[1:]
-    nearest = False
+    parser = argparse.ArgumentParser(description="Convert an 8-bit BMP to KIF.")
+    parser.add_argument("input", type=Path, help="Input 8-bit BMP file")
+    parser.add_argument("output", type=Path, nargs="?", help="Output .kif file")
+    parser.add_argument("--nearest", action="store_true", help="Allow approximate palette remapping")
+    parser.add_argument("--palette", type=Path, help="Target palette file (.kpf, .json, .png, or .bmp)")
+    args = parser.parse_args()
 
-    if "--nearest" in args:
-        nearest = True
-        args.remove("--nearest")
-
-    if len(args) not in (1, 2):
-        print(
-            f"Usage: {Path(sys.argv[0]).name} [--nearest] input.bmp [output.kif]",
-            file=sys.stderr,
-        )
-        return 1
-
-    src_path = Path(args[0])
-    dst_path = Path(args[1]) if len(args) == 2 else src_path.with_suffix(".kif")
+    src_path = args.input
+    dst_path = args.output if args.output is not None else src_path.with_suffix(".kif")
 
     try:
-        convert_bmp_to_kif(src_path, dst_path, nearest=nearest)
+        convert_bmp_to_kif(src_path, dst_path, nearest=args.nearest, palette_path=args.palette)
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

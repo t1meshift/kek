@@ -51,6 +51,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 from bmp_to_kif import ENGINE_PALETTE_888, save_kif  # noqa: E402
+from kek_palette import PaletteError, load_palette  # noqa: E402
 
 KMDL_HEADER = struct.Struct("<4sHHHHHHHBx")
 KMDL_ANIM = struct.Struct("<HHHH")
@@ -178,12 +179,12 @@ def _sample_tags(tags, depsgraph):
     return [_kek_tag(o.evaluated_get(depsgraph).matrix_world) for o in tags]
 
 
-def _image_to_kif(image, path):
+def _image_to_kif(image, path, palette=ENGINE_PALETTE_888):
     w, h = image.size
     if w & (w - 1) or h & (h - 1):
         raise KekExportError("texture %r is %dx%d; sides must be powers of two" % (image.name, w, h))
     lookup = {}
-    for i, rgb in enumerate(ENGINE_PALETTE_888):
+    for i, rgb in enumerate(palette):
         lookup.setdefault(rgb, i)
     px = list(image.pixels)
     out = bytearray(w * h)
@@ -203,9 +204,24 @@ def _image_to_kif(image, path):
     save_kif(Path(path), w, h, out)
 
 
-def export(out_path, collection=None, uv_layer=None, report=print):
+def _resolve_palette(palette):
+    if palette is None:
+        return ENGINE_PALETTE_888
+    if isinstance(palette, (str, Path)):
+        try:
+            return load_palette(palette)
+        except (OSError, ValueError, PaletteError) as ex:
+            raise KekExportError("cannot load palette %r: %s" % (str(palette), ex))
+    pal = [tuple(int(c) for c in entry) for entry in palette]
+    if len(pal) != 256:
+        raise KekExportError("palette must have 256 entries, got %d" % len(pal))
+    return pal
+
+
+def export(out_path, collection=None, uv_layer=None, palette=None, report=print):
     """Writes out_path (.kmf) and, if textured, its .kif beside it. Returns a summary dict."""
     out_path = Path(out_path)
+    pal888 = _resolve_palette(palette)
     scene = bpy.context.scene
     coll = _find_collection(collection)
     if coll.name not in scene.collection.children and coll not in scene.collection.children_recursive:
@@ -339,7 +355,7 @@ def export(out_path, collection=None, uv_layer=None, report=print):
             # opened: the file then has to be on the disk under that name.
             warnings.append("texture %s is not an 8.3 name; on DOS copy it as %s.KIF or rename the image"
                             % (kif.name, kif.stem[:8].upper()))
-        _image_to_kif(image, kif)
+        _image_to_kif(image, kif, palette=pal888)
         tex_name = kif.name.encode("utf-8") + b"\0"
         if len(tex_name) > 255:
             raise KekExportError("texture name too long")
@@ -389,13 +405,14 @@ def _main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     if not argv or argv[0].startswith("-"):
         print("usage: blender --background FILE.blend --python blender_to_kmf.py -- OUT.kmf "
-              "[--collection NAME] [--uv LAYER]")
+              "[--collection NAME] [--uv LAYER] [--palette FILE]")
         sys.exit(2)
     out = argv[0]
     coll = argv[argv.index("--collection") + 1] if "--collection" in argv else None
     uv = argv[argv.index("--uv") + 1] if "--uv" in argv else None
+    pal = argv[argv.index("--palette") + 1] if "--palette" in argv else None
     try:
-        s = export(out, collection=coll, uv_layer=uv)
+        s = export(out, collection=coll, uv_layer=uv, palette=pal)
     except KekExportError as ex:
         print("error: %s" % ex)
         sys.exit(1)

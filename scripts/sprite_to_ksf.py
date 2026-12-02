@@ -54,8 +54,8 @@ where it was in the PNG. "same_as" keeps its source's pixels, pivot and size;
 the atlas holds them once. Clips are the first frame, steps and views:
 the frame for step s and view d is first + s * views + d.
 
---palette is the place for a game's own palette; it is not implemented, and
-the engine's default is used.
+Pass --palette FILE (.kpf, .json, .png, or .bmp) to quantise against a game's
+own palette instead of the engine's default.
 """
 import argparse
 import json
@@ -72,6 +72,7 @@ from bmp_to_kif import (  # noqa: E402  the one copy of the palette and its look
     nearest_palette_index,
     save_kif,
 )
+from kek_palette import PaletteError, load_palette as kek_load_palette  # noqa: E402
 
 try:
     from PIL import Image
@@ -112,11 +113,11 @@ CLIP_LOOP = 1
 
 
 def load_palette(path):
-    """The hook for a game's own palette (BACKLOG: "A game's own palette").
-
-    Returns a list of 256 (r, g, b) in 0..255. Not implemented: only the
-    engine's default is used, the one bmp_to_kif.py has."""
-    raise ConversionError(f"--palette {path}: custom palettes are not implemented; the engine's default is used")
+    """Load a 256-entry RGB888 palette (.kpf, .json, .png, or .bmp)."""
+    try:
+        return kek_load_palette(path)
+    except (OSError, ValueError, PaletteError) as e:
+        raise ConversionError(str(e)) from e
 
 
 def name_bytes(name, what):
@@ -150,7 +151,7 @@ class Quantiser:
             i = nearest_palette_index(rgb, self.palette)
         else:
             raise ConversionError(
-                f"{where}: colour {rgb} is not in the engine palette exactly; use --nearest to allow approximate remapping")
+                f"{where}: colour {rgb} is not in the target palette exactly; use --nearest to allow approximate remapping")
         if i == self.transparent:
             raise ConversionError(
                 f"{where}: colour {rgb} is palette index {i}, which is this set's transparent index; "
@@ -402,7 +403,7 @@ def main():
     ap.add_argument("ksf", help="the .ksf to write")
     ap.add_argument("--atlas", help="where to write the atlas KIF (default: the atlas's name, next to the .ksf)")
     ap.add_argument("--nearest", action="store_true", help="remap colours that are not in the palette to the nearest")
-    ap.add_argument("--palette", help="a game's own palette (not implemented)")
+    ap.add_argument("--palette", help="Target palette file (.kpf, .json, .png, or .bmp)")
     args = ap.parse_args()
     try:
         atlas_path = args.atlas

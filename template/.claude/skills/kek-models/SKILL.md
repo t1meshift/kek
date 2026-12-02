@@ -74,7 +74,9 @@ without asking. The MCP runs any Python you send, with no real sandbox.
    kek's scripts on the host (Blender's own Python cannot import them):
 
    ```sh
-   cd <kek>/scripts && python3 -c "from bmp_to_kif import ENGINE_PALETTE_888 as P; print(P[77])"
+   cd <kek>/scripts && python3 -c "from kek_palette import load_palette; P = load_palette('path/to/palette.kpf'); print(P[77])"
+   # or for the engine's default palette:
+   cd <kek>/scripts && python3 -c "from kek_palette import DEFAULT_PALETTE_888 as P; print(P[77])"
    ```
 
    Pixels not in the palette are refused unless `--nearest` is passed, which
@@ -108,6 +110,7 @@ without asking. The MCP runs any Python you send, with no real sandbox.
    ```sh
    python3 <kek>/scripts/obj_to_kmf.py art/export/crate.obj assets/crate.kmf --right-handed
    # with a texture: add --convert-texture (writes assets/<image>.kif next to it)
+   # with a game palette: add --palette assets/palette.kpf
    ```
 
    `--right-handed` is not optional for Blender output: without it the model
@@ -119,6 +122,7 @@ without asking. The MCP runs any Python you send, with no real sandbox.
    ```sh
    cmake --build build
    ./build/Debug/game_model_view assets/crate.kmf --out /tmp/crate.png
+   # with a game palette: add --palette assets/palette.kpf
    ```
 
    It prints triangles, texture size and the box in metres, and writes eight
@@ -181,11 +185,17 @@ a whole character, `demo/art/grunt.blend` (248 triangles).
    itself, or in a pixel editor on the 64×64 image. Keep to the palette.
 
 5. **Look with and without light.** `game_model_view --ambient 1` shows the
-   texture as painted; the default shows it lit. If the shadowed side turns
-   grey or blue, that is the palette, not the texture: shading darkens a
+   texture as painted; the default shows it lit (pass `--palette
+   assets/palette.kpf` if the game uses a custom palette). If the shadowed side
+   turns grey or blue, that is the palette, not the texture: shading darkens a
    colour to the nearest darker palette entry, and VGA's default palette has
    no dark skin or warm browns. A game with characters needs its own
-   palette with ramps for its materials (see ART_DIRECTION.md).
+   palette with ramps for its materials (see `ART_DIRECTION.md`): author a
+   ramp JSON spec and build `assets/palette.kpf` (plus optional `--bmp` strip
+   and `--png` swatch sheet) with `scripts/make_palette.py`, then pass
+   `--palette assets/palette.kpf` to `obj_to_kmf.py`, `bmp_to_kif.py`,
+   `sprite_to_ksf.py`, `make_sky.py`, `blender_to_kmf.py`, and
+   `game_model_view`.
 
 ## 6. Animating
 
@@ -217,9 +227,10 @@ frame into the model, so the engine draws a character in one call. Reference:
   ```sh
   PATH=/usr/bin:/bin blender --background art/grunt.blend \
       --python <kek>/scripts/blender_to_kmf.py -- assets/grunt.kmf --collection kek_grunt
+  # add --palette assets/palette.kpf if the model's texture uses a custom palette
   ```
 
-  or through MCP: `runpy.run_path("<kek>/scripts/blender_to_kmf.py")["export"](path, collection=...)`.
+  or through MCP: `runpy.run_path("<kek>/scripts/blender_to_kmf.py")["export"](path, collection=..., palette=...)`.
   It does the axes, winding, `pal_<N>` colours and the atlas's KIF itself;
   static models go through it too (a collection without a rig).
 - **Check every clip**: `game_model_view assets/grunt.kmf --clip walk` draws

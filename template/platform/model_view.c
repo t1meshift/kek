@@ -8,6 +8,7 @@ shaded, quantised to a byte an axis.
 
     game_model_view MODEL.kmf [--out PATH] [--views N] [--pitch DEG] [--scale N]
                               [--light X,Y,Z] [--ambient A] [--bg INDEX] [--clip NAME]
+                              [--attach TAG=HELD.kmf] [--palette FILE.kpf]
 
   MODEL.kmf      a path; its texture is looked up in the same directory
   --out PATH     the contact sheet, default model.png
@@ -26,6 +27,9 @@ shaded, quantised to a byte an axis.
   --attach TAG=HELD.kmf
                  draws HELD.kmf (beside MODEL.kmf) on the model's tag TAG on
                  every frame, as kek_entity_draw does: a weapon in a hand
+  --palette FILE.kpf
+                 loads a .kpf (KPAL) palette and its precomputed shading table
+                 before drawing; default is the engine's VGA palette
 
 The camera frames the model's box whatever its size; the box's dimensions
 are printed, so scale is read from the numbers, not the picture. Each view is
@@ -40,6 +44,7 @@ labelled with where the camera is. Frames, clips and events are listed.
 #include <kek_3d.h>
 #include <kek_anim.h>
 #include <kek_file_model.h>
+#include <kek_file_palette.h>
 #include <kek_model.h>
 #include <kek_texture.h>
 #include "platform_assets_fs.h"
@@ -127,9 +132,30 @@ static int mv_parse_vec3_(const char* s, KEK_FVec3* out) {
 static void mv_usage_(const char* argv0) {
     (void)fprintf(stderr,
                   "usage: %s MODEL.kmf [--out PATH] [--views N] [--pitch DEG] [--scale N]\n"
-                  "          [--light X,Y,Z] [--ambient A] [--bg INDEX] [--clip NAME] [--attach TAG=HELD.kmf]\n"
+                  "          [--light X,Y,Z] [--ambient A] [--bg INDEX] [--clip NAME]\n"
+                  "          [--attach TAG=HELD.kmf] [--palette FILE.kpf]\n"
                   "See the comment at the top of model_view.c.\n",
                   argv0);
+}
+
+static int mv_split_path_(const char* path, char* root, size_t root_size, const char** out_name) {
+    const char* name = strrchr(path, '/');
+    if (!name) {
+        name = strrchr(path, '\\');
+    }
+    if (name) {
+        size_t len = (size_t)(name - path) + 1u;
+        if (len >= root_size) {
+            return 0;
+        }
+        memcpy(root, path, len);
+        root[len] = '\0';
+        *out_name = name + 1;
+    } else {
+        root[0] = '\0';
+        *out_name = path;
+    }
+    return 1;
 }
 
 /* The engine applies Euler X, then Y, then Z; a camera that turns by yaw and
@@ -206,6 +232,7 @@ int main(int argc, char** argv) {
     long bg = 24;
     const char* clip_name = NULL;
     const char* attach = NULL;
+    const char* palette_path = NULL;
     KEK_ModelHandle handle;
     KEK_model* m;
     KEK_texture* tex;
@@ -253,6 +280,8 @@ int main(int argc, char** argv) {
             clip_name = value;
         } else if (!strcmp(arg, "--attach")) {
             attach = value;
+        } else if (!strcmp(arg, "--palette")) {
+            palette_path = value;
         } else {
             mv_usage_(argv[0]);
             return 2;
@@ -266,22 +295,9 @@ int main(int argc, char** argv) {
 
     /* The provider glues root and name together: split the path at its last
        separator, so the texture the model names is found beside it. */
-    name = strrchr(model_path, '/');
-    if (!name) {
-        name = strrchr(model_path, '\\');
-    }
-    if (name) {
-        size_t len = (size_t)(name - model_path) + 1;
-        if (len >= sizeof MV_ROOT) {
-            (void)fprintf(stderr, "path too long\n");
-            return 2;
-        }
-        memcpy(MV_ROOT, model_path, len);
-        MV_ROOT[len] = '\0';
-        ++name;
-    } else {
-        MV_ROOT[0] = '\0';
-        name = model_path;
+    if (!mv_split_path_(model_path, MV_ROOT, sizeof MV_ROOT, &name)) {
+        (void)fprintf(stderr, "path too long\n");
+        return 2;
     }
 
     if (!kek_init(e, &(KEK_desc){ .width = MV_W, .height = MV_H }, MV_MEMORY, sizeof MV_MEMORY)) {
@@ -290,6 +306,29 @@ int main(int argc, char** argv) {
     }
     fs_asset_provider_init(&MV_ASSETS, MV_ROOT);
     e->assets = &MV_ASSETS.base;
+
+    if (palette_path) {
+        char pal_root[MV_PATH_MAX];
+        const char* pal_name = NULL;
+        FS_AssetProvider pal_assets;
+        int loaded;
+
+        if (!mv_split_path_(palette_path, pal_root, sizeof pal_root, &pal_name)) {
+            (void)fprintf(stderr, "palette path too long\n");
+            return 2;
+        }
+        fs_asset_provider_init(&pal_assets, pal_root);
+        e->assets = &pal_assets.base;
+        loaded = kek_file_palette_load(e, pal_name);
+        e->assets = &MV_ASSETS.base;
+        if (!loaded && pal_root[0] == '\0' && MV_ROOT[0] != '\0') {
+            loaded = kek_file_palette_load(e, pal_name);
+        }
+        if (!loaded) {
+            (void)fprintf(stderr, "could not load palette %s\n", palette_path);
+            return 1;
+        }
+    }
 
     handle = kek_file_model_load(e, name);
     m = kek_model_get(e, handle);
@@ -333,6 +372,9 @@ int main(int argc, char** argv) {
     }
 
     (void)printf("model     %s\n", model_path);
+    if (palette_path) {
+        (void)printf("palette   %s\n", palette_path);
+    }
     (void)printf("triangles %u\n", (unsigned)m->faces_count);
     (void)printf("vertices  %u\n", (unsigned)m->verts_count);
     (void)printf("uvs       %u (%u faces textured)\n", (unsigned)m->uvs_count, textured_faces);

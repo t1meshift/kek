@@ -1,143 +1,40 @@
 #!/usr/bin/env python3
-import re
-import struct
+import argparse
+import sys
+from pathlib import Path
 
-PALETTE_C = r"""
-KEK_palette_item KEK_DEFAULT_PALETTE[256] =
-{
-    {  0,  0,  0 },   {  0,  0, 42 },   {  0, 42,  0 },   {  0, 42, 42 },
-    { 42,  0,  0 },   { 42,  0, 42 },   { 42, 21,  0 },   { 42, 42, 42 },
-    { 21, 21, 21 },   { 21, 21, 63 },   { 21, 63, 21 },   { 21, 63, 63 },
-    { 63, 21, 21 },   { 63, 21, 63 },   { 63, 63, 21 },   { 63, 63, 63 },
-    {  0,  0,  0 },   {  5,  5,  5 },   {  8,  8,  8 },   { 11, 11, 11 },
-    { 14, 14, 14 },   { 17, 17, 17 },   { 20, 20, 20 },   { 24, 24, 24 },
-    { 28, 28, 28 },   { 32, 32, 32 },   { 36, 36, 36 },   { 40, 40, 40 },
-    { 45, 45, 45 },   { 50, 50, 50 },   { 56, 56, 56 },   { 63, 63, 63 },
-    {  0,  0, 63 },   { 16,  0, 63 },   { 31,  0, 63 },   { 47,  0, 63 },
-    { 63,  0, 63 },   { 63,  0, 47 },   { 63,  0, 31 },   { 63,  0, 16 },
-    { 63,  0,  0 },   { 63, 16,  0 },   { 63, 31,  0 },   { 63, 47,  0 },
-    { 63, 63,  0 },   { 47, 63,  0 },   { 31, 63,  0 },   { 16, 63,  0 },
-    {  0, 63,  0 },   {  0, 63, 16 },   {  0, 63, 31 },   {  0, 63, 47 },
-    {  0, 63, 63 },   {  0, 47, 63 },   {  0, 31, 63 },   {  0, 16, 63 },
-    { 31, 31, 63 },   { 39, 31, 63 },   { 47, 31, 63 },   { 55, 31, 63 },
-    { 63, 31, 63 },   { 63, 31, 55 },   { 63, 31, 47 },   { 63, 31, 39 },
-    { 63, 31, 31 },   { 63, 39, 31 },   { 63, 47, 31 },   { 63, 55, 31 },
-    { 63, 63, 31 },   { 55, 63, 31 },   { 47, 63, 31 },   { 39, 63, 31 },
-    { 31, 63, 31 },   { 31, 63, 39 },   { 31, 63, 47 },   { 31, 63, 55 },
-    { 31, 63, 63 },   { 31, 55, 63 },   { 31, 47, 63 },   { 31, 39, 63 },
-    { 45, 45, 63 },   { 49, 45, 63 },   { 54, 45, 63 },   { 58, 45, 63 },
-    { 63, 45, 63 },   { 63, 45, 58 },   { 63, 45, 54 },   { 63, 45, 49 },
-    { 63, 45, 45 },   { 63, 49, 45 },   { 63, 54, 45 },   { 63, 58, 45 },
-    { 63, 63, 45 },   { 58, 63, 45 },   { 54, 63, 45 },   { 49, 63, 45 },
-    { 45, 63, 45 },   { 45, 63, 49 },   { 45, 63, 54 },   { 45, 63, 58 },
-    { 45, 63, 63 },   { 45, 58, 63 },   { 45, 54, 63 },   { 45, 49, 63 },
-    {  0,  0, 28 },   {  7,  0, 28 },   { 14,  0, 28 },   { 21,  0, 28 },
-    { 28,  0, 28 },   { 28,  0, 21 },   { 28,  0, 14 },   { 28,  0,  7 },
-    { 28,  0,  0 },   { 28,  7,  0 },   { 28, 14,  0 },   { 28, 21,  0 },
-    { 28, 28,  0 },   { 21, 28,  0 },   { 14, 28,  0 },   {  7, 28,  0 },
-    {  0, 28,  0 },   {  0, 28,  7 },   {  0, 28, 14 },   {  0, 28, 21 },
-    {  0, 28, 28 },   {  0, 21, 28 },   {  0, 14, 28 },   {  0,  7, 28 },
-    { 14, 14, 28 },   { 17, 14, 28 },   { 21, 14, 28 },   { 24, 14, 28 },
-    { 28, 14, 28 },   { 28, 14, 24 },   { 28, 14, 21 },   { 28, 14, 17 },
-    { 28, 14, 14 },   { 28, 17, 14 },   { 28, 21, 14 },   { 28, 24, 14 },
-    { 28, 28, 14 },   { 24, 28, 14 },   { 21, 28, 14 },   { 17, 28, 14 },
-    { 14, 28, 14 },   { 14, 28, 17 },   { 14, 28, 21 },   { 14, 28, 24 },
-    { 14, 28, 28 },   { 14, 24, 28 },   { 14, 21, 28 },   { 14, 17, 28 },
-    { 20, 20, 28 },   { 22, 20, 28 },   { 24, 20, 28 },   { 26, 20, 28 },
-    { 28, 20, 28 },   { 28, 20, 26 },   { 28, 20, 24 },   { 28, 20, 22 },
-    { 28, 20, 20 },   { 28, 22, 20 },   { 28, 24, 20 },   { 28, 26, 20 },
-    { 28, 28, 20 },   { 26, 28, 20 },   { 24, 28, 20 },   { 22, 28, 20 },
-    { 20, 28, 20 },   { 20, 28, 22 },   { 20, 28, 24 },   { 20, 28, 26 },
-    { 20, 28, 28 },   { 20, 26, 28 },   { 20, 24, 28 },   { 20, 22, 28 },
-    {  0,  0, 16 },   {  4,  0, 16 },   {  8,  0, 16 },   { 12,  0, 16 },
-    { 16,  0, 16 },   { 16,  0, 12 },   { 16,  0,  8 },   { 16,  0,  4 },
-    { 16,  0,  0 },   { 16,  4,  0 },   { 16,  8,  0 },   { 16, 12,  0 },
-    { 16, 16,  0 },   { 12, 16,  0 },   {  8, 16,  0 },   {  4, 16,  0 },
-    {  0, 16,  0 },   {  0, 16,  4 },   {  0, 16,  8 },   {  0, 16, 12 },
-    {  0, 16, 16 },   {  0, 12, 16 },   {  0,  8, 16 },   {  0,  4, 16 },
-    {  8,  8, 16 },   { 10,  8, 16 },   { 12,  8, 16 },   { 14,  8, 16 },
-    { 16,  8, 16 },   { 16,  8, 14 },   { 16,  8, 12 },   { 16,  8, 10 },
-    { 16,  8,  8 },   { 16, 10,  8 },   { 16, 12,  8 },   { 16, 14,  8 },
-    { 16, 16,  8 },   { 14, 16,  8 },   { 12, 16,  8 },   { 10, 16,  8 },
-    {  8, 16,  8 },   {  8, 16, 10 },   {  8, 16, 12 },   {  8, 16, 14 },
-    {  8, 16, 16 },   {  8, 14, 16 },   {  8, 12, 16 },   {  8, 10, 16 },
-    { 11, 11, 16 },   { 12, 11, 16 },   { 13, 11, 16 },   { 15, 11, 16 },
-    { 16, 11, 16 },   { 16, 11, 15 },   { 16, 11, 13 },   { 16, 11, 12 },
-    { 16, 11, 11 },   { 16, 12, 11 },   { 16, 13, 11 },   { 16, 15, 11 },
-    { 16, 16, 11 },   { 15, 16, 11 },   { 13, 16, 11 },   { 12, 16, 11 },
-    { 11, 16, 11 },   { 11, 16, 12 },   { 11, 16, 13 },   { 11, 16, 15 },
-    { 11, 16, 16 },   { 11, 15, 16 },   { 11, 13, 16 },   { 11, 12, 16 },
-    {  0,  0,  0 },   {  0,  0,  0 },   {  0,  0,  0 },   {  0,  0,  0 },
-    {  0,  0,  0 },   {  0,  0,  0 },   {  0,  0,  0 },   {  0,  0,  0 }
-};
-"""
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from kek_palette import (  # noqa: E402
+    DEFAULT_PALETTE_666,
+    PaletteError,
+    load_palette_666,
+    write_palette_bmp_256x1,
+)
 
 OUT_FILE = "palette_256x1.bmp"
 
 
-def parse_palette(text):
-    matches = re.findall(r'\{\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\}', text)
-    if len(matches) != 256:
-        raise ValueError(f"Expected 256 palette entries, got {len(matches)}")
-    return [(int(r), int(g), int(b)) for r, g, b in matches]
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Write a 256x1 BMP strip from the engine default palette or a custom palette file."
+    )
+    parser.add_argument("output", nargs="?", type=Path, help=f"Output BMP path (default: {OUT_FILE})")
+    parser.add_argument("-o", "--out", type=Path, dest="out_opt", help=f"Output BMP path (default: {OUT_FILE})")
+    parser.add_argument("--palette", type=Path, help="Palette file (.kpf, .json, .png, or .bmp)")
+    args = parser.parse_args()
 
+    out_path = args.out_opt or args.output or Path(OUT_FILE)
+    try:
+        palette = load_palette_666(args.palette) if args.palette is not None else DEFAULT_PALETTE_666
+        write_palette_bmp_256x1(out_path, palette)
+    except (OSError, ValueError, PaletteError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
-def scale_6bit_to_8bit(v):
-    return (v * 255) // 63
-
-
-def build_pixels_256x1(palette):
-    width = 256
-    height = 1
-
-    row = bytearray()
-    for r6, g6, b6 in palette:
-        r8 = scale_6bit_to_8bit(r6)
-        g8 = scale_6bit_to_8bit(g6)
-        b8 = scale_6bit_to_8bit(b6)
-        row.extend((b8, g8, r8))  # BMP uses BGR
-
-    while len(row) % 4 != 0:
-        row.append(0)
-
-    return width, height, row
-
-
-def write_bmp(path, width, height, pixel_data):
-    file_header_size = 14
-    dib_header_size = 40
-    pixel_offset = file_header_size + dib_header_size
-    file_size = pixel_offset + len(pixel_data)
-
-    with open(path, "wb") as f:
-        # BITMAPFILEHEADER
-        f.write(b"BM")
-        f.write(struct.pack("<I", file_size))
-        f.write(struct.pack("<HH", 0, 0))
-        f.write(struct.pack("<I", pixel_offset))
-
-        # BITMAPINFOHEADER
-        f.write(struct.pack("<I", dib_header_size))
-        f.write(struct.pack("<i", width))
-        f.write(struct.pack("<i", height))
-        f.write(struct.pack("<H", 1))    # planes
-        f.write(struct.pack("<H", 24))   # bits per pixel
-        f.write(struct.pack("<I", 0))    # BI_RGB
-        f.write(struct.pack("<I", len(pixel_data)))
-        f.write(struct.pack("<i", 2835)) # x pixels per meter
-        f.write(struct.pack("<i", 2835)) # y pixels per meter
-        f.write(struct.pack("<I", 0))    # colors used
-        f.write(struct.pack("<I", 0))    # important colors
-
-        f.write(pixel_data)
-
-
-def main():
-    palette = parse_palette(PALETTE_C)
-    width, height, pixels = build_pixels_256x1(palette)
-    write_bmp(OUT_FILE, width, height, pixels)
-    print(f"Wrote {OUT_FILE} ({width}x{height})")
+    print(f"Wrote {out_path} (256x1)")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

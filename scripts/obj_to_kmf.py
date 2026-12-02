@@ -6,11 +6,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from bmp_to_kif import ConversionError as TextureConversionError
 from bmp_to_kif import ENGINE_PALETTE_888
 from bmp_to_kif import build_exact_palette_lookup_first_match
 from bmp_to_kif import convert_bmp_to_kif
 from bmp_to_kif import nearest_palette_index
+from kek_palette import load_palette
 
 try:
     from PIL import Image
@@ -313,21 +316,22 @@ def diffuse_rgb_to_palette_index(
     rgb: tuple[float, float, float],
     *,
     nearest: bool,
+    palette888: list[tuple[int, int, int]] = ENGINE_PALETTE_888,
 ) -> int:
     rgb_888 = (
         max(0, min(255, round(rgb[0] * 255))),
         max(0, min(255, round(rgb[1] * 255))),
         max(0, min(255, round(rgb[2] * 255))),
     )
-    exact_lookup = build_exact_palette_lookup_first_match(ENGINE_PALETTE_888)
+    exact_lookup = build_exact_palette_lookup_first_match(palette888)
 
     if rgb_888 in exact_lookup:
         return exact_lookup[rgb_888]
     if nearest:
-        return nearest_palette_index(rgb_888, ENGINE_PALETTE_888)
+        return nearest_palette_index(rgb_888, palette888)
 
     raise ObjConversionError(
-        f"Material diffuse color {rgb_888} does not exist in engine palette exactly. "
+        f"Material diffuse color {rgb_888} does not exist in target palette exactly. "
         "Use --nearest to allow approximate palette remapping."
     )
 
@@ -337,13 +341,14 @@ def emit_indexed_bmp_with_engine_palette(
     dst_path: Path,
     *,
     nearest: bool,
+    palette888: list[tuple[int, int, int]] = ENGINE_PALETTE_888,
 ) -> None:
     if Image is None:
         raise ObjConversionError(
             "Pillow is required to convert non-BMP textures. Install it with `pip install pillow`."
         )
 
-    exact_lookup = build_exact_palette_lookup_first_match(ENGINE_PALETTE_888)
+    exact_lookup = build_exact_palette_lookup_first_match(palette888)
 
     with Image.open(src_path) as img:
         rgba = img.convert("RGBA")
@@ -361,15 +366,15 @@ def emit_indexed_bmp_with_engine_palette(
             if rgb in exact_lookup:
                 remapped[i] = exact_lookup[rgb]
             elif nearest:
-                remapped[i] = nearest_palette_index(rgb, ENGINE_PALETTE_888)
+                remapped[i] = nearest_palette_index(rgb, palette888)
             else:
                 raise ObjConversionError(
-                    f"Texture color {rgb} does not exist in engine palette exactly. "
+                    f"Texture color {rgb} does not exist in target palette exactly. "
                     "Use --nearest to allow approximate palette remapping."
                 )
 
     palette_flat: list[int] = []
-    for r, g, b in ENGINE_PALETTE_888:
+    for r, g, b in palette888:
         palette_flat.extend((r, g, b))
 
     indexed = Image.frombytes("P", (width, height), bytes(remapped))
@@ -432,6 +437,7 @@ def build_face_colors_from_materials(
     mtllibs: list[Path],
     *,
     nearest: bool,
+    palette888: list[tuple[int, int, int]] = ENGINE_PALETTE_888,
 ) -> bytes:
     material_colors = resolve_material_colors(mtllibs)
     face_colors = bytearray()
@@ -453,7 +459,7 @@ def build_face_colors_from_materials(
             face_colors.append(15)
             continue
 
-        face_colors.append(diffuse_rgb_to_palette_index(rgb, nearest=nearest))
+        face_colors.append(diffuse_rgb_to_palette_index(rgb, nearest=nearest, palette888=palette888))
         found_any = True
 
     return bytes(face_colors) if found_any else b""
@@ -516,6 +522,7 @@ def maybe_convert_texture(
     output_dir: Path,
     nearest: bool,
     convert_texture: bool,
+    palette888: list[tuple[int, int, int]] = ENGINE_PALETTE_888,
 ) -> tuple[Path | None, Path | None]:
     if texture_source is None or texture_name is None or not convert_texture:
         return None, None
@@ -525,12 +532,17 @@ def maybe_convert_texture(
 
     if texture_source.suffix.lower() != ".bmp":
         emitted_bmp_path = output_dir / texture_source.with_suffix(".bmp").name
-        emit_indexed_bmp_with_engine_palette(texture_source, emitted_bmp_path, nearest=nearest)
+        emit_indexed_bmp_with_engine_palette(
+            texture_source,
+            emitted_bmp_path,
+            nearest=nearest,
+            palette888=palette888,
+        )
         bmp_source = emitted_bmp_path
 
     output_path = output_dir / texture_name
     try:
-        convert_bmp_to_kif(bmp_source, output_path, nearest=nearest)
+        convert_bmp_to_kif(bmp_source, output_path, nearest=nearest, palette_888=palette888)
     except TextureConversionError as exc:
         raise ObjConversionError(f"Texture conversion failed: {exc}") from exc
 
@@ -564,7 +576,9 @@ def convert_obj_to_kmdl(
     nearest: bool,
     keep_uvs: bool,
     right_handed: bool = False,
+    palette_path: Path | None = None,
 ) -> tuple[Path | None, str | None]:
+    palette888 = load_palette(palette_path) if palette_path is not None else ENGINE_PALETTE_888
     vertices, uvs, normals, triangles, mtllibs = parse_obj(src_path)
     if right_handed:
         vertices, normals, triangles = convert_right_handed(vertices, normals, triangles)
@@ -596,7 +610,12 @@ def convert_obj_to_kmdl(
         flags |= KMDL_FLAG_HAS_FACE_COLORS
         face_colors = bytes([face_color]) * len(triangles)
     else:
-        face_colors = build_face_colors_from_materials(triangles, mtllibs, nearest=nearest)
+        face_colors = build_face_colors_from_materials(
+            triangles,
+            mtllibs,
+            nearest=nearest,
+            palette888=palette888,
+        )
         if face_colors:
             flags |= KMDL_FLAG_HAS_FACE_COLORS
     if has_texture:
@@ -614,6 +633,7 @@ def convert_obj_to_kmdl(
         dst_path.parent,
         nearest,
         convert_texture,
+        palette888=palette888,
     )
 
     header = KMDL_HEADER_STRUCT.pack(
@@ -676,6 +696,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Allow approximate palette remapping when converting BMP to KIF",
     )
     parser.add_argument(
+        "--palette",
+        type=Path,
+        help="Target palette file (.kpf, .json, .png, or .bmp)",
+    )
+    parser.add_argument(
         "--face-color",
         type=int,
         help="Optional fallback face color index (0..255) written for all faces",
@@ -714,6 +739,7 @@ def main() -> int:
             nearest=args.nearest,
             keep_uvs=args.keep_uvs,
             right_handed=args.right_handed,
+            palette_path=args.palette,
         )
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)

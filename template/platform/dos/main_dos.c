@@ -9,6 +9,7 @@
    goes to ports 0x3C8/0x3C9 every frame, as main_sdl.c rebuilds it every
    frame: a game may change it at any time, and 768 port writes are nothing
    beside a frame. */
+#include <crt0.h>
 #include <dos.h>
 #include <dpmi.h>
 #include <go32.h>
@@ -26,6 +27,20 @@
 #include "platform_dos_keyboard.h"
 #include <game.h>
 #include <kek.h>
+
+/* Every page of the program present from the start: crt0 locks its first
+   block, and each one sbrk adds (the stack, the heap), before main.
+   Without it 86Box (6.0, 486 and Pentium alike) can return from an INT with
+   the stack moved. CWSDPMI's INT 31h gate is ring 3, so the CPU pushes the
+   12-byte frame onto our own stack, and CWSDPMI maps a page only when it is
+   first touched. When the frame straddles into such a page, the push that
+   faults is retried, but 86Box keeps ESP where the pushes before it left
+   it, so the call returns with ESP 4 or 8 bytes low and the caller pops
+   the wrong words. A real CPU undoes them. Whether an INT lands on such a
+   boundary is the binary's layout: libc's first __dpmi_int, before main,
+   faulted in every build whose stack top was 0xF0 into a page. Locking
+   costs pages that 16 MB has, and interrupt handlers want them locked. */
+int _crt0_startup_flags = _CRT0_FLAG_LOCK_MEMORY;
 
 #define APP_FRAME_WIDTH GAME_FRAME_WIDTH
 #define APP_FRAME_HEIGHT GAME_FRAME_HEIGHT

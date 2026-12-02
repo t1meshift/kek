@@ -19,6 +19,14 @@ target_include_directories(unity PUBLIC
   ${KEK_UNITY_DIR}/src
 )
 
+# Under DJGPP every suite takes dos_startup.c, which has crt0 lock the
+# program's memory before main (the file says why).
+function(kek_dos_startup name)
+  if(DJGPP)
+    target_sources(${name} PRIVATE dos_startup.c)
+  endif()
+endfunction()
+
 # kek_add_test(<name> [extra sources...]) builds tests/<name>.c into an
 # executable of the same name and registers it with CTest. Limits a test
 # needs smaller than usual — a full arena, a full handle table — it sets up
@@ -32,6 +40,7 @@ function(kek_add_test name)
   )
   kek_target_warnings(${name})
   target_link_libraries(${name} PRIVATE kek unity)
+  kek_dos_startup(${name})
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
@@ -95,5 +104,6 @@ else()
   )
   kek_target_warnings(test_profile)
   target_link_libraries(test_profile PRIVATE kek_profiled unity)
+  kek_dos_startup(test_profile)
   add_test(NAME test_profile COMMAND test_profile)
 endif()

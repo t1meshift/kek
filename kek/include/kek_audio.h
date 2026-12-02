@@ -9,10 +9,16 @@ extern "C" {
 #include <stdint.h>
 #include "kek_asset.h"
 #include "kek_math.h"
+#include "kek_music.h"
 
 #ifndef KEK_ENGINE_DEFINED
 #define KEK_ENGINE_DEFINED
 typedef struct KEK_engine KEK_engine;
+#endif
+
+#ifndef KEK_AUDIO_DEFINED
+#define KEK_AUDIO_DEFINED
+typedef struct KEK_Audio KEK_Audio;
 #endif
 
 #ifndef KEK_CAMERA_DEFINED
@@ -44,7 +50,7 @@ typedef struct KEK_AudioSettings {
     uint8_t bits;         /* 8 = unsigned 8-bit, 16 = signed 16-bit */
     uint8_t max_voices;   /* 1..KEK_AUDIO_VOICES_MAX */
     uint8_t sfx_volume;   /* 0..100 */
-    uint8_t music_volume; /* 0..100 (reserved for tracker music, persisted now) */
+    uint8_t music_volume; /* 0..100, scales tracker music (kek_music.h) */
     /* Sound card hardware string for the DOS platform layer, in the syntax of
        the BLASTER environment variable ("A220 I5 D1 H5 T6"); [audio] blaster.
        kek never interprets it, it only carries and persists it so a game that
@@ -114,15 +120,18 @@ typedef struct KEK_AudioVoice {
 
 /* Software push-mixer owned by the caller or platform layer. Attached to an
    engine via kek_audio_attach() so settings changes and arena releases keep
-   it synchronized without adding audio state to KEK_MEMORY_SIZE. */
-typedef struct KEK_Audio {
+   it synchronized without adding audio state to KEK_MEMORY_SIZE. The music
+   player's state makes it a few KB larger than the voices alone. */
+struct KEK_Audio {
     KEK_AudioSettings settings;
     KEK_AudioVoice voices[KEK_AUDIO_VOICES_MAX];
     KEK_FVec3 listener_pos;
     KEK_FVec3 listener_forward;
     KEK_FVec3 listener_right;
     uint32_t play_counter;
-} KEK_Audio;
+    /* The tracker player (kek_music.h): channels of its own beside the voices. */
+    KEK_MusicPlayer music;
+};
 
 /* Default settings: enabled, 22050 Hz, stereo, 16-bit, 16 voices, sfx 80, music 70. */
 KEK_AudioSettings kek_audio_settings_default(void);
@@ -186,8 +195,10 @@ int kek_audio_is_playing(const KEK_Audio* audio, KEK_VoiceHandle handle);
 uint32_t kek_audio_active_voices(const KEK_Audio* audio);
 
 /* Mixes frames of audio into out_buffer according to audio->settings
-   (mono/stereo x 8-bit unsigned/16-bit signed LE). Uses an integer fixed-point
-   inner loop with no dynamic allocation. */
+   (mono/stereo x 8-bit unsigned/16-bit signed LE): the voices and, if one
+   plays, the song, summed before the clamp. Uses an integer fixed-point inner
+   loop with no dynamic allocation. The song's clock is the frames mixed, so
+   it does not matter how they are split across calls. */
 void kek_audio_mix(KEK_Audio* audio, void* out_buffer, uint32_t frames);
 
 #ifdef __cplusplus

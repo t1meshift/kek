@@ -26,6 +26,7 @@ values — see [`kek_palette.h`](../kek/include/kek_palette.h)).
 | Level | `.klf` | `KLVL` | 1 | [`kek_file_level.c`](../kek/kek_file_level.c) | `kek_file_level_write` in the same file; the template's [`level.c`](../template/src/level.c) is an exporter over it |
 | Palette | `.kpf` | `KPAL` | 1 | [`kek_file_palette.c`](../kek/kek_file_palette.c) | [`make_palette.py`](../scripts/make_palette.py) |
 | Sound bank | `.ksb` | `KSND` | 1 | [`kek_file_sound.c`](../kek/kek_file_sound.c) | [`wav_to_ksb.py`](../scripts/wav_to_ksb.py) |
+| Song | `.kmu` | `KMUS` | 1 | [`kek_file_music.c`](../kek/kek_file_music.c) | [`mod_to_kmu.py`](../scripts/mod_to_kmu.py) |
 | Sprites | `.ksf` | `KSPR` | 1 | [`kek_file_sprite.c`](../kek/kek_file_sprite.c) | [`sprite_to_ksf.py`](../scripts/sprite_to_ksf.py) |
 
 The extension and the magic disagree on purpose: the magic is four bytes of a
@@ -674,3 +675,113 @@ that ends before `16 + sounds_count × 32 + data_size` bytes; and any
 - **Arena-bound lifetime.** Every `KEK_Sound` in `*bank` carries the bank's
   `arena_block`; releasing an arena mark taken before `kek_file_sound_load`
   automatically stops any active voice playing from that bank.
+
+---
+
+## KMU — tracker song
+
+A ProTracker module with its patterns unpacked into fixed cells, for the
+player in [`kek_music.h`](../kek/include/kek_music.h)
+([`kek_file_music.h`](../kek/include/kek_file_music.h)). Written by
+[`mod_to_kmu.py`](../scripts/mod_to_kmu.py) from `.mod` files with 4, 6 or 8
+channels (`M.K.`, `M!K!`, `FLT4`, `4CHN`, `6CHN`, `8CHN`); 15-sample
+Soundtracker modules and `FLT8` are refused. All integers are little-endian,
+unlike the `.mod`'s. The file is, in order: header, sample table, order list,
+patterns, sample data.
+
+### Header, 20 bytes
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 4 | `magic` | `"KMUS"`, not NUL-terminated |
+| 4 | 2 | `version` | 1. Anything else is refused |
+| 6 | 1 | `channels` | 4..8 |
+| 7 | 1 | `samples_count` | 1..31 |
+| 8 | 1 | `orders_count` | 1..128, the song length |
+| 9 | 1 | `restart_order` | `< orders_count`; where a looping song starts again (the `.mod`'s restart byte, 0 if it was out of range) |
+| 10 | 2 | `patterns_count` | 1..64 |
+| 12 | 4 | `data_size` | bytes of sample data after the patterns |
+| 16 | 4 | `reserved` | written as 0; anything else is refused |
+
+### Sample table, `samples_count` × 40 bytes
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 22 | `name` | NUL-padded text, not interpreted |
+| 22 | 1 | `finetune` | signed, -8..7 |
+| 23 | 1 | `volume` | 0..64 |
+| 24 | 4 | `data_offset` | into the sample data (`data_offset + length <= data_size`) |
+| 28 | 4 | `length` | bytes; 0 for an empty slot |
+| 32 | 4 | `loop_start` | 0 when there is no loop |
+| 36 | 4 | `loop_length` | 0: plays once; else at least 2 and `loop_start + loop_length <= length` |
+
+A slot a pattern can name but that holds nothing has `length` 0. Slots are
+numbered from 1 in the cells; the table has the first `samples_count`.
+
+### Order list, 128 bytes
+
+`orders_count` pattern numbers, each `< patterns_count`, padded with zeros to
+128. Positions in it, not pattern numbers, are what `kek_music_play` and
+`kek_music_queue` take.
+
+### Patterns, `patterns_count` × 64 rows × `channels` × 4 bytes
+
+Pattern-major, then row, then channel. A cell is four bytes:
+
+| Offset | Field | Notes |
+| --- | --- | --- |
+| 0 | `note` | 0 none, 1..36: C-1 .. B-3, the index into ProTracker's period table (1 is period 856, 13 is 428, 36 is 113) |
+| 1 | `sample` | 0 none, else `1..samples_count` |
+| 2 | `effect` | ProTracker's command, 0..15 (`E` keeps its sub-command in `param`) |
+| 3 | `param` | the two nibbles; effect 0 with param 0 is no effect |
+
+### Sample data, `data_size` bytes
+
+Signed 8-bit PCM, as in the `.mod`, played at the Amiga's PAL rate for the
+note's period (`3546895 / period` Hz). A looping sample is cut where its loop
+ends: nothing past it is ever played.
+
+### What the converter does to the module
+
+Patterns the order list does not use are dropped and the rest renumbered in
+order of first use, the order list is cut at the song length, a period that
+is not in the table becomes the nearest note, a sample of one word or less is
+an empty slot, `E0x` (the Amiga filter) and `EFx` (invert loop) become no
+command, and a `.mod` that uses more than 64 patterns is refused. Finetune
+changes the period by the table of `kek_music.c` (finetune 0 is ProTracker's
+row, the others that row scaled by 2^(-finetune/96), not ProTracker's
+hand-set values).
+
+### What the player plays
+
+Commands `0` arpeggio, `1` and `2` portamento, `3` tone portamento, `4`
+vibrato, `5` and `6` their volume-slide combinations, `7` tremolo, `8` panning
+(a stereo output only), `9` sample offset (with memory), `A` volume slide,
+`B` position jump, `C` set volume, `D` pattern break, `F` speed (1..31) and
+tempo (32..255 BPM), and `E1` `E2` fine portamento, `E4` `E7` vibrato and
+tremolo waveform (sine, ramp, square; waveform 3, random in ProTracker, is a
+square, and +4 does not restart on a note), `E5` finetune, `E6` pattern loop,
+`E9` retrigger, `EA` `EB` fine volume slide, `EC` note cut, `ED` note delay,
+`EE` pattern delay. `E3` (glissando) is read and ignored, as are `E0`, `E8`
+and `EF`. `F00` stops the song; a `B` past the last order ends it as the
+order list running out does. A stereo output pans a 4-channel song L R R L
+with the far side at a quarter; mono ignores panning.
+
+### What the loader refuses
+
+A missing file, null arguments, a wrong magic or version, a count outside its
+range, a `restart_order` that is not an order, non-zero `reserved`; a sample
+with a finetune or volume out of range, an extent past `data_size`, or a loop
+that is one byte, runs past the sample or has a start without a length; an
+order naming a pattern the file does not have; a cell with a note above 36, a
+sample above `samples_count` or an effect above 15; an insufficient arena; and
+a file that ends before `20 + samples_count × 40 + 128 + patterns × 64 ×
+channels × 4 + data_size` bytes.
+
+### What the loader does, not what the file says
+
+- **One block.** The patterns and the sample data are one arena allocation,
+  made after the header, the tables and the lengths are checked; a failure
+  after it frees the block and clears `*song`, so a failed load leaks nothing.
+- **Arena-bound lifetime.** `KEK_Song.arena_block` is that block; releasing a
+  mark taken before the load stops the music if it is playing from it.

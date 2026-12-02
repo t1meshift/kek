@@ -24,6 +24,7 @@ a kek built with KEK_PROFILE, and F6 splits the triangles' time into setup, edge
 #include <kek_collide.h>
 #include <kek_file_image.h>
 #include <kek_file_level.h>
+#include <kek_file_music.h>
 #include <kek_file_sound.h>
 #include <kek_file_sprite.h>
 #include <kek_sprite.h>
@@ -48,6 +49,7 @@ a kek built with KEK_PROFILE, and F6 splits the triangles' time into setup, edge
 static const char* const GAME_SKY_FACES[KEK_SKY_FACES] = {
     "sky_px.kif", "sky_nx.kif", "sky_py.kif", "sky_ny.kif", "sky_pz.kif", "sky_nz.kif"
 };
+
 /* What the scene keeps of the level's instances, by class: more in the file
    are left out. */
 #define GAME_INSTANCES_MAX 32
@@ -97,6 +99,7 @@ typedef struct GAME_MainScene {
        level. A taken potion's slot has no set. */
     KEK_SpriteSet sprites;
     KEK_SoundBank sounds;
+    KEK_Song music;
     KEK_Sprite potions[GAME_POTIONS_MAX];
     int potions_count;
     int potions_taken;
@@ -188,6 +191,12 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     (void)kek_file_sprite_load(e, "sprites.ksf", &s->sprites);
     (void)kek_file_sound_load(e, "sounds.ksb", &s->sounds);
     game_menu_set_sounds(&s->menu, &s->sounds);
+    /* The song (art/music.mod, see art/CREDITS.md), looping from its start.
+       A song that does not load is no music. e->audio is NULL under the
+       headless runner, and every call is then a no-op. */
+    if (kek_file_music_load(e, "music.kmu", &s->music) == KEK_FILEMUSIC_OK) {
+        (void)kek_music_play(e->audio, &s->music, 0u, 1);
+    }
     s->potions_count = 0;
     s->potions_taken = 0;
     (void)game_enemies_load(&s->enemies, e, &s->sprites);
@@ -248,6 +257,7 @@ static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
     /* The atlas went with the mark; the sprites that point at the set go too. */
     memset(&s->sprites, 0, sizeof s->sprites);
     memset(&s->sounds, 0, sizeof s->sounds);
+    memset(&s->music, 0, sizeof s->music);
     memset(&s->enemies, 0, sizeof s->enemies);
     s->potions_count = 0;
     s->pyramid = KEK_MODEL_HANDLE_INVALID;
@@ -286,9 +296,12 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
     KEK_RayHit hit;
 
     if (game_menu_update(&s->menu, e)) {
+        /* The menu holds the game still, and the music with it. */
+        kek_music_pause(e->audio);
         game_main_profile_step_(s, e);
         return;
     }
+    kek_music_resume(e->audio);
 
     game_player_update(&s->player, e, s->level.solids, s->level.solids_count, t);
     {

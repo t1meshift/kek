@@ -17,6 +17,7 @@ enum {
     GAME_MENU_TRANSLUCENCY,
     GAME_MENU_SOUND,
     GAME_MENU_SFX_VOLUME,
+    GAME_MENU_MUSIC_VOLUME,
     GAME_MENU_AUDIO_RATE,
     GAME_MENU_AUDIO_MODE,
     GAME_MENU_QUIT,
@@ -160,6 +161,25 @@ static void game_menu_apply_item_(GAME_Menu* menu, KEK_engine* e, int dir, int a
             }
             break;
 
+        case GAME_MENU_MUSIC_VOLUME:
+            if (dir != 0) {
+                int v = (int)a.music_volume + dir * 10;
+                if (v < 0) {
+                    v = 0;
+                } else if (v > 100) {
+                    v = 100;
+                }
+                if ((uint8_t)v != a.music_volume) {
+                    a.music_volume = (uint8_t)v;
+                    audio_changed = 1;
+                }
+            } else if (activate) {
+                int v = (((int)a.music_volume / 10) * 10 + 10) % 110;
+                a.music_volume = (uint8_t)v;
+                audio_changed = 1;
+            }
+            break;
+
         case GAME_MENU_AUDIO_RATE:
             if (dir != 0 || activate) {
                 a.sample_rate = (a.sample_rate == 22050u) ? 11025u : 22050u;
@@ -249,12 +269,13 @@ void game_menu_render(const GAME_Menu* menu, KEK_engine* e) {
         "Translucency",
         "Sound",
         "SFX Volume",
+        "Music Volume",
         "Audio Rate",
         "Audio Mode",
         "Quit"
     };
     const int box_w = 228;
-    const int box_h = 160;
+    const int box_h = 171;
     const int x0 = ((int)e->w - box_w) / 2;
     const int y0 = ((int)e->h - box_h) / 2;
     const int x1 = x0 + box_w;
@@ -309,6 +330,10 @@ void game_menu_render(const GAME_Menu* menu, KEK_engine* e) {
                 break;
             case GAME_MENU_SFX_VOLUME:
                 (void)snprintf(val_buf, sizeof(val_buf), "%u%%", (unsigned)a.sfx_volume);
+                val = val_buf;
+                break;
+            case GAME_MENU_MUSIC_VOLUME:
+                (void)snprintf(val_buf, sizeof(val_buf), "%u%%", (unsigned)a.music_volume);
                 val = val_buf;
                 break;
             case GAME_MENU_AUDIO_RATE:

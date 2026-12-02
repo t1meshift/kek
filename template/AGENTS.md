@@ -37,7 +37,8 @@ After any change that affects what is drawn, take a shot and look at it.
 top right is the frame rate, which on a target machine is the number that
 matters; the window and the headless runner pace it at 30. Escape opens the
 pause/settings menu (`src/settings.c`: `Resume`, `Lighting`, `Fog`, `Sky`,
-`Translucency`, `Sound`, `SFX Volume`, `Audio Rate`, `Audio Mode`, `Quit`),
+`Translucency`, `Sound`, `SFX Volume`, `Music Volume`, `Audio Rate`, `Audio Mode`,
+`Quit`),
 which previews changes live and persists `[video]` and `[audio]` to
 `kek.cfg` via `e->storage`. F1-F4 switch parts of the frame off to see what
 each costs: F1-F3 drive `KEK_GraphicsSettings` live (lighting, fog, sky), F4
@@ -99,7 +100,7 @@ frames, so a walk from the spawn to elsewhere shows both.
 | `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides or a clip's frames on one PNG, `--attach` for what it holds, `--palette` for a `.kpf` palette |
 | `ART_DIRECTION.md` | The game's look: palette roles, budgets, shapes. Fill it in before making models |
 | `.claude/skills/kek-models/` | How to make a model in Blender (through its MCP server) and get it into the game |
-| `art/` | Sources, kept next to the game: `.blend` files (create it), `make_sprites.py` with `sprites.json` and `sprites/*.png` (producing `assets/sprites.ksf` and `assets/sprite_atlas.kif`), and `make_sounds.py` with `sounds.json` (producing `assets/sounds.ksb`) |
+| `art/` | Sources, kept next to the game: `.blend` files (create it), `make_sprites.py` with `sprites.json` and `sprites/*.png` (producing `assets/sprites.ksf` and `assets/sprite_atlas.kif`), `make_sounds.py` with `sounds.json` (producing `assets/sounds.ksb`), `music.mod` (the song, converted to `assets/music.kmu` by kek's `scripts/mod_to_kmu.py`), and `CREDITS.md` for third-party material such as that song |
 | `assets/` | Copied next to the executables on every build, with the `level.klf` the build wrote |
 
 New `.c` files go into `game_core` in `CMakeLists.txt`. Nothing under `src/`
@@ -590,7 +591,8 @@ one, only the room's brightness.
 ## Audio
 
 Audio uses `kek_audio.h` (software push-mixer `KEK_Audio`, voices, 3D listener,
-and `KEK_AudioSettings`) and `kek_file_sound.h` (`.ksb` sound banks).
+and `KEK_AudioSettings`), `kek_file_sound.h` (`.ksb` sound banks), `kek_music.h`
+(the tracker player) and `kek_file_music.h` (`.kmu` songs).
 
 - **Mixer ownership.** The platform layer owns `KEK_Audio` and attaches it
   to the engine via `kek_audio_attach(&e, &audio)` (so `KEK_MEMORY_SIZE` does
@@ -621,13 +623,50 @@ and `KEK_AudioSettings`) and `kek_file_sound.h` (`.ksb` sound banks).
   `art/sounds.json` and convert with kek's stdlib-only
   `scripts/wav_to_ksb.py` (or `python3 art/make_sounds.py [--kek DIR]`).
   Supports `pcm8`, `pcm16`, and 4-bit `adpcm` (IMA-ADPCM).
+- **Music (`assets/music.kmu`).** A tracker song, played by the mixer itself:
+  nothing to step from `update`, and the same on DOS, SDL3 and the browser,
+  because its clock is the frames mixed (a tick is `rate * 2.5 / BPM`
+  frames), not the game's. It has channels of its own, 4 to 8, that sound
+  effects never take, mixed with the voices under `music_volume` (and panned
+  L R R L, a quarter across, on a stereo output). Load it after the arena
+  mark and play it from an order position; it stops by itself when the mark
+  is released, as a voice does:
+
+  ```c
+  KEK_Song music;                                          /* in the scene struct */
+  if (kek_file_music_load(e, "music.kmu", &music) == KEK_FILEMUSIC_OK)
+      kek_music_play(e->audio, &music, 0 /* order */, 1 /* loop */);
+  kek_music_pause(e->audio);  kek_music_resume(e->audio);  /* the Escape menu does */
+  kek_music_fade(e->audio, 0 /* percent */, 1500 /* ms */, 1 /* then stop */);
+  kek_music_queue(e->audio, 8);                            /* switch at the next bar */
+  kek_music_order(e->audio); kek_music_row(e->audio);      /* where it is, -1 if stopped */
+  ```
+
+  Every call is a no-op on a NULL `e->audio`, as under the headless runner.
+  The template plays its one song from the start, looping, and pauses it
+  under the Escape menu. `kek_music_queue` is how one song has more than one
+  mood: write the parts in one `.mod`, each ending in a `B` that loops it on
+  itself, and queue the other part's first order when the game's state
+  changes (a grunt starts hunting); the switch comes at the next pattern
+  boundary (the row-64 wrap, a `B` or a `D`), with whatever is sounding left
+  to ring, so short patterns make a short wait. The menu's `Music Volume` is
+  `music_volume` in `kek.cfg`.
+- **Making music.** Write a ProTracker `.mod` in any tracker (OpenMPT,
+  MilkyTracker, ...) with 4 to 8 channels and convert it with kek's
+  stdlib-only `scripts/mod_to_kmu.py song.mod assets/music.kmu`. Most of
+  ProTracker's commands play (the list, and what it does not play, is in
+  kek's `docs/formats.md`, KMU), and the result sounds as libopenmpt plays
+  the `.mod` (checked side by side on six modules). The whole song is in the
+  arena: the template's is 103 KB. Its source is `art/music.mod`, a public
+  domain module by Drozerix; `art/CREDITS.md` says where it came from, and
+  a song you bring in gets a line there too. After changing it, run
+  `python3 <kek>/scripts/mod_to_kmu.py art/music.mod assets/music.kmu`.
 
 ## What the engine does not have yet
 
 - **A level editor.** A level is written in C (`level.c`) and exported to
   `.klf` by the build.
-- **Mouse, gamepad and tracker music.** Not yet wired (tracker playback is
-  a planned follow-on stage).
+- **Mouse and gamepad.** Not yet wired.
 - **A ceiling as sky.** Quake's sky brushes, a ceiling that shows the sky
   through it, are not there: a room is open to the sky by having no
   ceiling.

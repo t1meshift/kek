@@ -125,6 +125,8 @@ set(KEK_ENGINE_SOURCES
   kek/include/kek_asset.h
   kek/include/kek_asset_memory.h
   kek/include/kek_audio.h
+  kek/include/kek_music.h
+  kek/include/kek_file_music.h
   kek/include/kek_brush.h
   kek/include/kek_cfg.h
   kek/include/kek_collide.h
@@ -156,6 +158,8 @@ set(KEK_ENGINE_SOURCES
   kek/kek_anim.c
   kek/kek_arena.c
   kek/kek_audio.c
+  kek/kek_music.c
+  kek/kek_file_music.c
   kek/kek_brush.c
   kek/kek_cfg.c
   kek/kek_collide.c

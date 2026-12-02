@@ -193,4 +193,15 @@ KEK_LevelError kek_level_check_baked(const void* desc, uint16_t rooms_count, KEK
    allocated at or after mark. */
 void kek_audio_release_arena_(KEK_engine* e, KEK_ArenaMark mark);
 
+/* kek_music.c, the tracker player inside the mixer. mix adds frames of the
+   song, scaled, into accum (frames * out_ch int32 sums, already in the
+   mixer's 16-bit scale); skip runs the same frames of the sequencer without
+   sound, for a muted mixer. retune re-derives the tick length and the
+   channels' steps after the output rate changed. release_arena stops a song
+   whose block was allocated at or after mark. */
+void kek_music_mix_(KEK_Audio* a, int32_t* accum, uint32_t frames, uint32_t out_ch);
+void kek_music_skip_(KEK_Audio* a, uint32_t frames);
+void kek_music_retune_(KEK_Audio* a);
+void kek_music_release_arena_(KEK_Audio* a, KEK_ArenaMark mark);
+
 #endif // KEK_INTERNAL_H

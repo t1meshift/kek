@@ -479,6 +479,7 @@ void kek_audio_configure(KEK_Audio* audio, const KEK_AudioSettings* settings) {
         v->step_fp = kek_audio_calc_step_fp_(v->sample_rate, v->pitch, audio->settings.sample_rate);
         kek_audio_update_voice_gains_(audio, v);
     }
+    kek_music_retune_(audio);
 }
 
 void kek_audio_set_listener(KEK_Audio* audio, KEK_FVec3 pos, KEK_FVec3 forward, KEK_FVec3 right) {
@@ -770,6 +771,7 @@ void kek_audio_release_arena_(KEK_engine* e, KEK_ArenaMark mark) {
     if (!e || !e->audio) {
         return;
     }
+    kek_music_release_arena_(e->audio, mark);
     for (uint32_t i = 0u; i < KEK_AUDIO_VOICES_MAX; ++i) {
         KEK_AudioVoice* v = &e->audio->voices[i];
         if (v->active && v->arena_block != 0u && kek_arena_block_after(v->arena_block, mark)) {
@@ -887,10 +889,12 @@ void kek_audio_mix(KEK_Audio* audio, void* out_buffer, uint32_t frames) {
                     kek_audio_advance_voice_(&audio->voices[i], chunk);
                 }
             }
+            kek_music_skip_(audio, chunk);
         } else {
             uint32_t total_samples = chunk * out_channels;
 
             memset(accum, 0, (size_t)total_samples * sizeof(int32_t));
+            kek_music_mix_(audio, accum, chunk, out_channels);
             for (uint32_t i = 0u; i < KEK_AUDIO_VOICES_MAX; ++i) {
                 KEK_AudioVoice* v = &audio->voices[i];
                 if (!v->active) {

@@ -365,6 +365,12 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   bake left whole it would show as a corner-to-corner gradient. No lightmaps: they need a surface
   cache, a unique UV unwrap and a level compiler, and four shading levels in 256 colours would throw
   away most of their resolution.
+- **Graphics settings.** At ~86 ms a frame at the template's spawn on a Pentium 100, a player will
+  want to trade looks for speed, as Quake's and Duke's menus let them: baked light or fullbright
+  (cheaper loops), fog on or off, colour fog instead of dissolving, the sky, sprites' translucency,
+  perhaps a coarser light grid. The template's F1–F4 already switch most of these for measuring;
+  what is missing is a set of them the engine takes as one setting, kept in the same configuration
+  file as the sound and input devices, and a menu in the template.
 - **A room's ceiling as sky.** A room is open to the sky by having no ceiling (and saying so,
   `KEK_LevelRoom.sky`), so it has to be the tallest thing around: what stands above its walls
   outside belongs to no portal and is not drawn. Quake's sky brushes, a ceiling drawn as the sky

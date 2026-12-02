@@ -19,7 +19,7 @@ the engine from the user's side.
 | `demo/` | The demo scene and its platform layers: SDL3 (desktop, browser), DOS, headless |
 | `template/` | The starter game a new game is copied from. A project of its own over `kek::kek` |
 | `tests/` | Unity suites, one executable each, run by CTest |
-| `bench/` | `kek_bench_raster`: rasteriser timings and per-scene frame checksums |
+| `bench/` | `kek_bench_raster`: rasteriser timings and per-scene frame checksums; `kek_bench_mix`: the audio mixer's cost per output format (`--assets template/assets`), with output checksums |
 | `tools/kek_editor/` | Dear ImGui editor, C++20. Scene and model tools are stubs |
 | `scripts/` | Asset converters (Python 3, Pillow): OBJ→KMF, BMP→KIF, BDF font→C. Models from Blender go through `blender_to_kmf.py` (KMF v2, animated or static; run headless Blender with a clean `PATH`); textures from turnaround sheets through `blender_turnaround.py`; the template's `kek-models` skill is the pipeline. `sprite_to_ksf.py` cuts PNG frames into a `.ksf` and its atlas; `make_sky.py` writes a sky's six faces; `wav_to_ksb.py` (stdlib-only) packs WAVs and procedural `sfxr` presets into a `.ksb` sound bank; `mod_to_kmu.py` (stdlib-only) converts a ProTracker `.mod` into a `.kmu` song |
 

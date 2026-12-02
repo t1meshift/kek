@@ -357,12 +357,12 @@ the demo as well, and the old `demo/` scene has been removed.
   `kek.cfg` and the template's Escape menu). Remaining as those subsystems land:
   - *Graphics*: `dynamic` lighting mode once dynamic light lands, and optionally a coarser light
     grid.
-  - *Input* (when mouse lands): mouse sensitivity, invert Y, bindings.
-- **Mouse, gamepad, joystick.** Only the keyboard exists. Their state goes into `KEK_engine` beside
-  `KEK_KeyboardState`, fed by each platform the way keys are: SDL3 on the desktop, the INT 33h mouse
-  driver and the game port on DOS. The headless runners get options to script them, as `--hold`
-  scripts keys. Mouse-look in the template waits for this; sensitivity, Y-invert and bindings live
-  in the shared configuration above.
+  - *Input*: key and button bindings (sensitivity and invert Y are in, `5361d1f`).
+- **Gamepad, joystick.** The mouse is in [Done](#done) (`5361d1f`). A gamepad's state goes into
+  `KEK_engine` beside `KEK_MouseState`, fed by SDL3 on the desktop and the game port on DOS, with
+  headless options to script it as `--mouse` does. Left over from the mouse: it has been run in
+  86Box (CuteMouse, PS/2) but not in a desktop window or a browser, and the DOS mickey scale (x2)
+  and `GAME_PLAYER_MOUSE` are first guesses at the feel.
 - **Audio on the target.** All three stages are in [Done](#done): the mixer and `.ksb` banks
   (`6671ff9`), the DOS Sound Blaster driver (`f3fce27`) and tracker music (`c5462f7`), heard in
   86Box 6.0 (Pentium 100) on an SB16 and an SB Pro 2. Remaining:
@@ -575,6 +575,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | Audio Stage 1: integer mixer, .ksb banks, sfxr pipeline and SDL3 backend | No audio playback, sound bank format or `[audio]` settings. Added pure-C99 fixed-point push-mixer (`kek_audio.h`: PCM8/PCM16/4-bit IMA-ADPCM, 8/16-bit mono/stereo, 2D/3D spatialization, voice stealing, generation handles, arena-release auto-stop), `.ksb` (`KSND`) loader (`kek_file_sound.h`), stdlib `scripts/wav_to_ksb.py` with seeded `sfxr` synth, `[audio]` in `kek.cfg` and expanded Escape menu, SDL3 push stream in `template/platform/main_sdl.c`, and 8 template SFX | `6671ff9` |
 | Audio Stage 2: DOS Sound Blaster auto-init DMA | The template's DOS layer had no sound. Added `template/platform/dos/platform_dos_sb.*`: SB16 16-bit stereo / SB Pro and 2.0 8-bit mono from an auto-init DMA ring topped up once a frame by the 8237 play position, ack-only IRQ, `[audio] blaster` (opaque `KEK_AudioSettings.blaster`) then `BLASTER` then `A220 I5 D1 H5`. Silent on any failure; heard in 86Box on SB16 and SB Pro 2 | `f3fce27` |
 | Audio Stage 3: tracker music | `music_volume` existed but nothing played music. Added `kek_music.h` (ProTracker replayer inside `kek_audio_mix`, 4–8 own channels, frame-counted ticks, queued transitions, pause/fade), `.kmu` (`KMUS`) with `kek_file_music.h` and stdlib `scripts/mod_to_kmu.py`; checked against libopenmpt on six modules (fixed finetune tables and arpeggio past B-3). Template plays Drozerix's public-domain "May is 4 Her", credited in `template/art/CREDITS.md` | `c5462f7` |
+| Mouse input and mouselook | Only the keyboard existed. Added `kek_mouse.h` (relative motion, cursor in frame pixels, buttons with the keyboard's edge rules, wheel, capture and presence flags), `KEK_InputSettings` with `[input]` (sensitivity, invert Y); SDL relative mode / browser pointer lock, DOS INT 33h polled per frame, headless `--mouse`/`--cursor`/`--click`/`--wheel`; template mouselook, left-click strike, mouse-driven Escape menu with a software cursor and two new rows | `5361d1f` |
 
 ### Found on the way, not from a backlog item
 

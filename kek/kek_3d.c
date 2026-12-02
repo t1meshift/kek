@@ -759,7 +759,7 @@ static void kek_3d_common(const KEK_engine* engine, const KEK_3D_ProjectedVertex
             vertices[1].fog * vertices[1].inv_z,
             vertices[2].fog * vertices[2].inv_z);
     }
-    c->fog_dissolve = c->fog_active && engine->light.fog_mode == KEK_FOG_DISSOLVE;
+    c->fog_dissolve = c->fog_active && kek_fog_effective_mode_(engine) == KEK_FOG_DISSOLVE;
     c->shade_uniform = kek_3d_shade_uniform(vertices, &c->shade_fixed);
     c->shade_row = engine->shading_palette + (size_t)256 * (size_t)(c->shade_fixed / KEK_3D_SHADE_ONE);
     c->shade_fraction = c->shade_fixed % KEK_3D_SHADE_ONE;
@@ -1107,7 +1107,7 @@ static void kek_3d_origin_near_(const KEK_engine* engine, KEK_3D_ProjectedVertex
    since a pixel's is a weighted mean of the corners' (fog over z over 1/z).
    Such a triangle writes nothing, so it is not set up at all. */
 static int kek_3d_dissolved_(const KEK_engine* engine, const KEK_3D_ProjectedVertex v[3]) {
-    return engine->light.fog_mode == KEK_FOG_DISSOLVE && v[0].fog >= 1.f && v[1].fog >= 1.f && v[2].fog >= 1.f;
+    return kek_fog_effective_mode_(engine) == KEK_FOG_DISSOLVE && v[0].fog >= 1.f && v[1].fog >= 1.f && v[2].fog >= 1.f;
 }
 
 static int kek_3d_affine_small_(const KEK_3D_ProjectedVertex v[3]);
@@ -2207,7 +2207,7 @@ void kek_3d_blit_vertex(KEK_engine* engine, KEK_3D_ProjectedVertex vertex, uint8
 
     if (kek_3d_fog_pixel(kek_3d_fog_fixed(vertex.fog),
                          kek_3d_fog_thresholds(vertex.screen.y), vertex.screen.x)) {
-        if (engine->light.fog_mode == KEK_FOG_DISSOLVE) {
+        if (kek_fog_effective_mode_(engine) == KEK_FOG_DISSOLVE) {
             return;
         }
         pixel = engine->light.fog_color;
@@ -2391,9 +2391,9 @@ static float kek_3d_face_shade(KEK_FVec3 normal, KEK_FVec3 light_view, float amb
 
 /* Keep coverage unclamped at vertices. Perspective interpolation reconstructs
    view depth before clamping at pixels, including on large floor triangles. */
-static float kek_3d_fog(const KEK_light* light, float z) {
-    if (light->fog_end > light->fog_start) {
-        return (z - light->fog_start) / (light->fog_end - light->fog_start);
+static float kek_3d_fog(const KEK_engine* e, float z) {
+    if (kek_fog_enabled_(e)) {
+        return (z - e->light.fog_start) / (e->light.fog_end - e->light.fog_start);
     }
     return 0.f;
 }
@@ -2555,7 +2555,7 @@ static void kek_3d_clip_sides_(KEK_engine* e, const KEK_3D_Lens_* lens, float ne
             {(int)x, (int)y}, (float)in[i].z, (float)inv_z,
             texture ? (float)(in[i].u * inv_z) : 0.f,
             texture ? (float)(in[i].v * inv_z) : 0.f,
-            (float)in[i].s, kek_3d_fog(&e->light, (float)in[i].z)};
+            (float)in[i].s, kek_3d_fog(e, (float)in[i].z)};
     }
     for (i = 1; i + 1 < count; ++i) {
         KEK_3D_ProjectedVertex triangle[3] = {projected[0], projected[i], projected[i + 1]};
@@ -2649,8 +2649,8 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
     if (mdl->verts_count >= 16
         && kek_3d_model_outside_frustum_(&lens, camera, &to_view, origin, e,
                                          fverts_wide ? 32767.5f : 127.5f,
-                                         e->light.fog_mode == KEK_FOG_DISSOLVE
-                                             && e->light.fog_end > e->light.fog_start
+                                         kek_fog_effective_mode_(e) == KEK_FOG_DISSOLVE
+                                             && kek_fog_enabled_(e)
                                              && e->light.fog_end < camera->far_plane
                                              ? e->light.fog_end : camera->far_plane)) {
         KEK_PROFILE_COUNT_(e, models_culled, 1);
@@ -2700,7 +2700,7 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
         if (v.z > near) {
             KEK_FVec3 p = kek_3d_project_float_(&lens, v);
             kek_3d_project_screen_(p, &projected[i].screen, &projected[i].inv_z);
-            projected[i].fog = kek_3d_fog(&e->light, v.z);
+            projected[i].fog = kek_3d_fog(e, v.z);
         }
     }
     KEK_PROFILE_END_(e, KEK_PROFILE_TRANSFORM);
@@ -2768,7 +2768,7 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
             KEK_PROFILE_COUNT_(e, faces_back, 1);
             continue;
         }
-        if (e->light.fullbright) {
+        if (kek_fullbright_(e)) {
             shade[0] = shade[1] = shade[2] = 0.f;
         } else if (vertex_shades) {
             shade[0] = (float)(255 - vertex_shades[face.a]) * shade_step;
@@ -2833,7 +2833,7 @@ void kek_3d_draw_model_frame(KEK_engine *e, KEK_model *mdl, uint16_t frame, KEK_
             clipped[k].u_over_z = face_is_textured ? cuv[k].x * clipped[k].inv_z : 0.f;
             clipped[k].v_over_z = face_is_textured ? cuv[k].y * clipped[k].inv_z : 0.f;
             clipped[k].shade = cshade[k];
-            clipped[k].fog = kek_3d_fog(&e->light, cv[k].z);
+            clipped[k].fog = kek_3d_fog(e, cv[k].z);
         }
         if (k != cn) {
             kek_3d_clip_sides_(e, &lens, near, fv, fuv, shade, face_texture, color);
@@ -3108,7 +3108,7 @@ void kek_3d_draw_sky(KEK_engine* e, const KEK_Sky* sky) {
     float kx, ky, x0, step[3];
     int y, k;
 
-    if (!e || !sky || !e->view_valid) {
+    if (!e || !sky || !e->view_valid || !e->graphics.sky) {
         return;
     }
     KEK_PROFILE_BEGIN_(e, KEK_PROFILE_SKY);

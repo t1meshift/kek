@@ -19,6 +19,8 @@ cmake --build build
 Run it from anywhere: assets resolve against `./assets/` by default, so from
 outside `build/Debug` pass `--assets build/Debug/assets` (or `assets`).
 
+- `--assets DIR` resolves assets (default `./assets/`).
+- `--storage DIR` binds a writable storage provider (`e->storage`, default `NULL`).
 - `--frames N` runs N updates and renders at a fixed `--dt` (default 1000/30 ms).
 - `--hold KEY:A-B` holds a key through frames A..B; `KEY:A` taps it on frame A;
   `KEY` holds it all run. Keys: letters, digits, `space enter escape tab
@@ -33,11 +35,13 @@ After any change that affects what is drawn, take a shot and look at it.
 
 `./build/Debug/game_sdl` is the same game in a window, for a human. The HUD's
 top right is the frame rate, which on a target machine is the number that
-matters; the window and the headless runner pace it at 30. F1-F4 switch
-parts of the frame off to see what each costs: F1 the light
-(`kek_3d_set_fullbright`), F2 the fog, F3 the sky, F4 the things (grunts,
-pickups, pyramids); what is off is listed under the frame rate. Tab is the
-portals, as below.
+matters; the window and the headless runner pace it at 30. Escape opens the
+pause/settings menu (`src/settings.c`: `Resume`, `Lighting`, `Fog`, `Sky`,
+`Translucency`, `Quit`), which previews changes live and persists `[video]` to
+`kek.cfg` via `e->storage`. F1-F4 switch parts of the frame off to see what
+each costs: F1-F3 drive `KEK_GraphicsSettings` live (lighting, fog, sky), F4
+hides the things (grunts, pickups, pyramids); any reduced/off setting is listed
+under the frame rate. Tab is the portals, as below.
 
 To see where a frame goes rather than guess from what switching parts off
 gives back, configure kek with its profiler, `-DKEK_PROFILE=ON` (a build
@@ -84,6 +88,7 @@ frames, so a walk from the spawn to elsewhere shows both.
 | `src/level.h` | What the game and the exporter agree on: room and portal indices, instance class names and what their params mean |
 | `src/player.c` | First-person player: walk, run, jump, climb steps, camera |
 | `src/enemy.c` | Grunts with clubs through the entity pass: patrol, chase, swing, die; their dust, a sprite |
+| `src/settings.c` | `kek.cfg` load/save over `e->storage` (`kek_cfg.h`, `kek_settings.h`) and the Escape pause/settings overlay |
 | `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
 | `platform/main_headless.c` | The headless runner above |
 | `platform/dos/` | DOS: VGA mode 13h and the keyboard straight to the hardware, for a 486 or a Pentium, and the profiler's clock. `game_dos` in a DJGPP build, below |
@@ -118,10 +123,12 @@ is freed and its handles stop resolving. The starting scene does this in
 pointer or NULL for a stale or invalid handle. Check it every time; do not
 keep the pointer across frames.
 
-**Scenes.** A `KEK_scene` is a struct of callbacks: `enter`, `exit`,
+**Scenes and quitting.** A `KEK_scene` is a struct of callbacks: `enter`, `exit`,
 `update(dt)`, `render`, plus optional `key_down`/`key_up`. Embed it as the
 first member of your scene struct and cast. `kek_request_scene(e, &other.base)`
 switches after the current update: `exit` of the old, `enter` of the new.
+`kek_request_quit(e)` sets `quit_requested`, which the platform loops (`main_sdl.c`,
+`main_dos.c`, `main_headless.c`) poll after `kek_update` to exit cleanly.
 
 **Time.** `update` gets `dt` in **milliseconds**, clamped to 100. Multiply
 speeds by `dt / 1000.f`.
@@ -263,19 +270,17 @@ the nearest palette entry instead of refusing ones that are not in it. For
 making models, follow the `kek-models` skill: it has the budgets, the
 orientation and the tested Blender export.
 
-**Writing files** (`kek_asset.h`), for saves and anything the game produces.
-The provider the platform hands the engine (`e->assets`) can write as well
-as read: `kek_asset_open_write(provider, "save.dat", &stream)`, then
+**Writing files and settings** (`kek_asset.h`, `kek_cfg.h`, `kek_settings.h`),
+for config, saves and anything the game produces. Read-only game assets come from
+`e->assets`; writable user files go through `e->storage` (`./` on SDL/DOS, or
+`--storage DIR` on `game_headless`, `NULL` when omitted). `kek_asset_open_write(e->storage, "kek.cfg", &stream)`, then
 `kek_asset_write`, then `kek_asset_flush` before `kek_asset_close` — flush
-is the only call that says whether the file came out whole. Paths are
-relative to `assets/` like reads, and missing directories are not created.
-`kek_asset_seek` goes back within what has been written, to fill in a
-header whose counts are known only at the end. A failed write leaves a
-partial file, so write a save to a second name and keep the old one until
-the new one flushes. Keep names 8.3 if the game is to run on DOS. In the
-browser the files live in memory and are gone on reload until the web
-build mounts persistent storage. For tests, `kek_asset_memory.h` writes into
-buffers the caller owns (`kek_asset_memory_set_files`) and reads them back.
+is the only call that says whether the file came out whole. Keep names 8.3 if
+the game is to run on DOS. `kek_cfg.h` provides a no-alloc INI reader/writer
+and pure-ASCII parsers, and `kek_settings.h` provides `KEK_GraphicsSettings`
+(`kek_set_graphics_settings`, `kek_get_graphics_settings`, and `[video]` INI
+helpers). For tests, `kek_asset_memory.h` writes into buffers the caller owns
+(`kek_asset_memory_set_files`) and reads them back.
 
 ## Levels and collision
 

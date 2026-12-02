@@ -26,11 +26,13 @@ a kek built with KEK_PROFILE, and F6 splits the triangles' time into setup, edge
 #include <kek_file_sprite.h>
 #include <kek_sprite.h>
 #include <kek_model.h>
+#include <kek_settings.h>
 #include <string.h>
 #include "enemy.h"
 #include "game.h"
 #include "level.h"
 #include "player.h"
+#include "settings.h"
 
 /* Fog. Indoors (the hall and the corridor, rooms with a ceiling) far walls
    fade into a dark warm brown, the colour of an unlit room; in the second
@@ -105,9 +107,9 @@ typedef struct GAME_MainScene {
     int fps_frames;
     float fps_seconds;
     float fps;
-    /* GAME_OFF_* bits, F1-F4: parts of the frame switched off, to see on the
-       target what each costs by the frame rate it gives back. */
-    unsigned off;
+    /* F4: grunts, pickups, pyramids not drawn; F1-F3 drive KEK_GraphicsSettings. */
+    int off_things;
+    GAME_Menu menu;
     /* F5: where the frame went, from the engine's profiler (kek_profile.h),
        which needs kek built with KEK_PROFILE. Frames are summed
        GAME_PROFILE_WINDOW at a time and the last whole window is shown,
@@ -118,11 +120,6 @@ typedef struct GAME_MainScene {
 } GAME_MainScene;
 
 #define GAME_PROFILE_WINDOW 32u
-
-#define GAME_OFF_LIGHT 1u  /* F1: fullbright, kek_3d_set_fullbright */
-#define GAME_OFF_FOG 2u    /* F2 */
-#define GAME_OFF_SKY 4u    /* F3 */
-#define GAME_OFF_THINGS 8u /* F4: grunts, pickups, pyramids not drawn */
 
 static GAME_MainScene GAME_MAIN;
 
@@ -157,6 +154,8 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     /* Everything the scene creates comes after this mark, and exit() gives
        it all back at once. */
     s->mark = kek_arena_mark(e);
+    game_menu_init(&s->menu);
+    game_settings_load(e);
 
     kek_3d_set_light(e, (KEK_FVec3){0.4f, -1.f, 0.6f}, 0.45f);
     kek_3d_set_fog(e, GAME_FOG_START, GAME_FOG_END);
@@ -228,7 +227,7 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     s->fps_frames = 0;
     s->fps_seconds = 0.f;
     s->fps = 0.f;
-    s->off = 0u;
+    s->off_things = 0;
     s->profile_shown = 0;
     memset(&s->profile_sum, 0, sizeof s->profile_sum);
     memset(&s->profile_window, 0, sizeof s->profile_window);
@@ -258,11 +257,31 @@ static KEK_AABB game_pickup_box_(const GAME_Pickup* p) {
     return kek_aabb_around(p->position, (KEK_FVec3){h, h, h});
 }
 
+static void game_main_profile_step_(GAME_MainScene* s, KEK_engine* e) {
+    if (kek_key_pressed(e, KEK_SCANCODE_F5)) {
+        s->profile_shown = !s->profile_shown;
+    }
+    if (kek_key_pressed(e, KEK_SCANCODE_F6)) {
+        kek_profile_set_fine(e, !kek_profile_fine(e));
+    }
+    kek_profile_frame_add(&s->profile_sum, kek_profile_frame(e));
+    if (++s->profile_frames == GAME_PROFILE_WINDOW) {
+        s->profile_window = s->profile_sum;
+        memset(&s->profile_sum, 0, sizeof s->profile_sum);
+        s->profile_frames = 0;
+    }
+}
+
 /* dt is milliseconds, already clamped by the engine. */
 static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
     GAME_MainScene* s = (GAME_MainScene*)scene;
     const float t = dt / 1000.f;
     KEK_RayHit hit;
+
+    if (game_menu_update(&s->menu, e)) {
+        game_main_profile_step_(s, e);
+        return;
+    }
 
     game_player_update(&s->player, e, s->level.solids, s->level.solids_count, t);
 
@@ -290,26 +309,32 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
     }
     game_enemies_update(&s->enemies, e, &s->level, game_player_feet(&s->player), t);
 
-    s->off ^= (kek_key_pressed(e, KEK_SCANCODE_F1) ? GAME_OFF_LIGHT : 0u)
-              | (kek_key_pressed(e, KEK_SCANCODE_F2) ? GAME_OFF_FOG : 0u)
-              | (kek_key_pressed(e, KEK_SCANCODE_F3) ? GAME_OFF_SKY : 0u)
-              | (kek_key_pressed(e, KEK_SCANCODE_F4) ? GAME_OFF_THINGS : 0u);
+    if (kek_key_pressed(e, KEK_SCANCODE_F1) || kek_key_pressed(e, KEK_SCANCODE_F2)
+        || kek_key_pressed(e, KEK_SCANCODE_F3)) {
+        KEK_GraphicsSettings g = kek_get_graphics_settings(e);
+        if (kek_key_pressed(e, KEK_SCANCODE_F1)) {
+            g.lighting = (g.lighting == KEK_LIGHT_OFF)
+                             ? (uint8_t)KEK_LIGHT_STATIC
+                             : (uint8_t)KEK_LIGHT_OFF;
+        }
+        if (kek_key_pressed(e, KEK_SCANCODE_F2)) {
+            g.fog = (g.fog == KEK_FOG_SETTING_OFF)
+                        ? (uint8_t)KEK_FOG_SETTING_FULL
+                        : (uint8_t)KEK_FOG_SETTING_OFF;
+        }
+        if (kek_key_pressed(e, KEK_SCANCODE_F3)) {
+            g.sky = (uint8_t)(g.sky ? 0u : 1u);
+        }
+        kek_set_graphics_settings(e, &g);
+    }
+    if (kek_key_pressed(e, KEK_SCANCODE_F4)) {
+        s->off_things = !s->off_things;
+    }
 
     /* F5 the profiler's overlay; F6 times every triangle, its rows and its
        spans, two clock reads each. kek_update has just closed
        the frame before this one, so kek_profile_frame is a whole frame. */
-    if (kek_key_pressed(e, KEK_SCANCODE_F5)) {
-        s->profile_shown = !s->profile_shown;
-    }
-    if (kek_key_pressed(e, KEK_SCANCODE_F6)) {
-        kek_profile_set_fine(e, !kek_profile_fine(e));
-    }
-    kek_profile_frame_add(&s->profile_sum, kek_profile_frame(e));
-    if (++s->profile_frames == GAME_PROFILE_WINDOW) {
-        s->profile_window = s->profile_sum;
-        memset(&s->profile_sum, 0, sizeof s->profile_sum);
-        s->profile_frames = 0;
-    }
+    game_main_profile_step_(s, e);
 
     if (kek_key_pressed(e, KEK_SCANCODE_TAB)) {
         s->debug = (GAME_Debug)((s->debug + 1) % GAME_DEBUG_COUNT);
@@ -453,12 +478,6 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     int cx = e->w / 2, cy = e->h / 2;
     char hud[96];
 
-    kek_3d_set_fullbright(e, (s->off & GAME_OFF_LIGHT) != 0u);
-    if (s->off & GAME_OFF_FOG) {
-        kek_3d_set_fog(e, 0.f, 0.f);
-    } else {
-        kek_3d_set_fog(e, GAME_FOG_START, GAME_FOG_END);
-    }
     if (kek_3d_begin_view(e, &camera)) {
         /* The rooms the portals let the camera see, and only those: after
            this, level.seen says which, for everything else in them. */
@@ -467,7 +486,7 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
            as the entity pass does for the grunts; the light set in enter()
            is what is left for a level without baked light. */
         light = e->light;
-        if (s->off & GAME_OFF_THINGS) {
+        if (s->off_things) {
             pyramid = 0;
             cube = 0;
         }
@@ -492,7 +511,7 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
                 {GAME_PICKUP_SIZE, GAME_PICKUP_SIZE, GAME_PICKUP_SIZE}});
         }
         e->light = light;
-        if (!(s->off & GAME_OFF_THINGS)) {
+        if (!s->off_things) {
             game_enemies_draw(&s->enemies, e, &s->level);
             /* Sprites after the world and before the sky, which fills what
                is left; each in its room's light and fog. */
@@ -504,7 +523,7 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
            away from the corridor, nothing is left for it, and the call and
            its scan of the depth buffer are skipped. A level that did not
            load draws nothing, so the sky is all there is. */
-        if (!(s->off & GAME_OFF_SKY) && (kek_level_sky_seen(&s->level) || s->level.rooms_count == 0)) {
+        if (kek_level_sky_seen(&s->level) || s->level.rooms_count == 0) {
             kek_3d_draw_sky(e, &s->sky);
         }
     }
@@ -537,11 +556,21 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, s->taken == s->pickups_count ? 14 : 15);
     (void)snprintf(hud, sizeof hud, "%4.1f fps", s->fps);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){e->w - 4 - 6 * 8, 4}, hud, 15);
-    if (s->off) {
-        int n = snprintf(hud, sizeof hud, "off:%s%s%s%s", (s->off & GAME_OFF_LIGHT) ? " light" : "",
-                         (s->off & GAME_OFF_FOG) ? " fog" : "", (s->off & GAME_OFF_SKY) ? " sky" : "",
-                         (s->off & GAME_OFF_THINGS) ? " things" : "");
-        kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){e->w - 4 - 6 * n, 14}, hud, 14);
+    {
+        KEK_GraphicsSettings g = kek_get_graphics_settings(e);
+        if (g.lighting == KEK_LIGHT_OFF || g.fog != KEK_FOG_SETTING_FULL
+            || !g.sky || !g.sprite_translucency || s->off_things) {
+            int n = snprintf(hud, sizeof hud, "off:%s%s%s%s%s",
+                             g.lighting == KEK_LIGHT_OFF ? " light" : "",
+                             g.fog == KEK_FOG_SETTING_OFF ? " fog"
+                                 : (g.fog == KEK_FOG_SETTING_COLOR ? " fog:col" : ""),
+                             !g.sky ? " sky" : "",
+                             !g.sprite_translucency ? " xluc" : "",
+                             s->off_things ? " things" : "");
+            if (n > 0) {
+                kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){e->w - 4 - 6 * n, 14}, hud, 14);
+            }
+        }
     }
     (void)snprintf(hud, sizeof hud, "%.1f %.1f %.1f %s aim %.1f", feet.x, feet.y, feet.z,
                    s->player.on_ground ? "ground" : "air", s->aim);
@@ -549,6 +578,7 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     if (s->profile_shown) {
         game_profile_overlay_(s, e);
     }
+    game_menu_render(&s->menu, e);
     kek_profile_end(e, KEK_PROFILE_HUD);
 }
 

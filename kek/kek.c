@@ -45,6 +45,7 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
     result.scene = 0;
     result.next_scene = 0;
     result.assets = 0;
+    result.storage = 0;
     result.fb = (uint8_t*)kek_memory_take_(&cursor, pixels);
     result.db = (uint16_t*)kek_memory_take_(&cursor, pixels * sizeof(uint16_t));
     result.palette = (KEK_palette_item*)kek_memory_take_(&cursor, 256u * sizeof(KEK_palette_item));
@@ -93,7 +94,9 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
     result.light.fog_color = 0;
     result.light.fog_mode = KEK_FOG_COLOR;
     result.light.fullbright = 0;
+    result.graphics = kek_graphics_settings_default();
     memset(&result.keyboard, 0, sizeof(result.keyboard));
+    result.quit_requested = 0;
 #ifdef KEK_PROFILE
     memset(&result.profile, 0, sizeof(result.profile));
 #endif
@@ -157,6 +160,16 @@ void kek_set_scene(KEK_engine *e, KEK_scene *scene) {
 
 void kek_request_scene(KEK_engine *e, KEK_scene *scene) {
     e->next_scene = scene;
+}
+
+void kek_request_quit(KEK_engine* engine) {
+    if (engine) {
+        engine->quit_requested = 1u;
+    }
+}
+
+int kek_quit_requested(const KEK_engine* engine) {
+    return engine ? (engine->quit_requested != 0u) : 0;
 }
 
 void kek_flush_buffers(KEK_engine* e) {

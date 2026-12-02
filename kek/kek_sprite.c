@@ -361,6 +361,9 @@ static void kek_sprite_draw_one_(KEK_engine* e, const KEK_Sprite* spr) {
     if (!def || !(spr->scale > 0.f) || !(spr->scale <= 1e6f) || !(def->pixels_per_metre > 0.f)) {
         return;
     }
+    if (!e->graphics.sprite_translucency) {
+        flags &= (uint8_t)~(KEK_SPRITE_DITHER_50 | KEK_SPRITE_DITHER_25);
+    }
     atlas = kek_texture_get(e, set->atlas);
     if (!atlas || !atlas->data || atlas->width != set->atlas_width || atlas->height != set->atlas_height) {
         return;
@@ -380,7 +383,7 @@ static void kek_sprite_draw_one_(KEK_engine* e, const KEK_Sprite* spr) {
 
     /* Fog from the pivot's depth, as a vertex's (kek_3d.c); complete, it is
        gone, as a triangle with every corner fogged is. */
-    fog = light->fog_end > light->fog_start ? (z - light->fog_start) / (light->fog_end - light->fog_start) : 0.f;
+    fog = kek_fog_enabled_(e) ? (z - light->fog_start) / (light->fog_end - light->fog_start) : 0.f;
     if (fog >= 1.f) {
         return;
     }
@@ -457,7 +460,7 @@ static void kek_sprite_draw_one_(KEK_engine* e, const KEK_Sprite* spr) {
        Everything a row picks by its y is worked out here, once a sprite:
        a sprite is a few rows of a few pixels, so per-row work was most of
        its cost (callgrind, 4,800 instructions a sprite of ~80 pixels). */
-    shade = (flags & KEK_SPRITE_FULLBRIGHT) != 0 || light->fullbright ? 0
+    shade = (flags & KEK_SPRITE_FULLBRIGHT) != 0 || kek_fullbright_(e) ? 0
           : kek_3d_shade_to_fixed((1.f - light->brightness) * (float)(KEK_PALETTE_SHADING_LEVELS - 1));
     kek_3d_shade_rows(e, shade, shade_rows);
     /* Translucency by the checkerboard, or every second pixel of every
@@ -502,7 +505,7 @@ static void kek_sprite_draw_one_(KEK_engine* e, const KEK_Sprite* spr) {
         row.limit = limits[y & 3];
         if (row.fog <= 0) {
             written = kek_sprite_row_plain_(&row, ixa, ixb, u, du);
-        } else if (light->fog_mode == KEK_FOG_DISSOLVE) {
+        } else if (kek_fog_effective_mode_(e) == KEK_FOG_DISSOLVE) {
             written = kek_sprite_row_dissolve_(&row, ixa, ixb, u, du);
         } else {
             written = kek_sprite_row_fog_(&row, ixa, ixb, u, du);

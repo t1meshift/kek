@@ -33,6 +33,7 @@ typedef struct App {
     SDL_Renderer* renderer;
     SDL_Texture* texture;
     FS_AssetProvider assets;
+    FS_AssetProvider storage;
     KEK_engine engine;
     uint32_t palette[256]; /* the engine's 18-bit palette, widened to RGBX8888 */
     uint64_t next_frame_ticks;
@@ -113,6 +114,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     }
     fs_asset_provider_init(&app->assets, "./assets/");
     app->engine.assets = &app->assets.base;
+    fs_asset_provider_init(&app->storage, "./");
+    app->engine.storage = &app->storage.base;
     kek_set_scene(&app->engine, game_init());
 
     if (!SDL_CreateWindowAndRenderer(GAME_TITLE, APP_WINDOW_WIDTH, APP_WINDOW_HEIGHT, window_flags,
@@ -164,6 +167,9 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     app->last_update_ticks = ticks;
 
     kek_update(&app->engine, dt);
+    if (kek_quit_requested(&app->engine)) {
+        return SDL_APP_SUCCESS;
+    }
     kek_render(&app->engine);
     kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);
     app_present(app);

@@ -16,6 +16,7 @@ extern "C" {
 #include "kek_pool.h"
 #include "kek_math.h"
 #include "kek_profile.h"
+#include "kek_settings.h"
 
 typedef struct KEK_camera {
     KEK_FVec3 position;
@@ -46,6 +47,7 @@ struct KEK_engine {
     KEK_scene* scene;
     KEK_scene* next_scene;
     KEK_AssetProvider* assets;
+    KEK_AssetProvider* storage;
     /* All four point into the block handed to kek_init. */
     KEK_palette_item* palette; /* 256-color palette */
     uint8_t* shading_palette;
@@ -84,7 +86,9 @@ struct KEK_engine {
     KEK_TextureHandle default_texture;
     KEK_TextureWarpMode texture_warp_mode;
     KEK_light light;
+    KEK_GraphicsSettings graphics;
     KEK_KeyboardState keyboard;
+    uint8_t quit_requested;
 #ifdef KEK_PROFILE
     /* Last, so that every field above is where it is without the profiler. */
     KEK_Profile profile;
@@ -158,6 +162,9 @@ void kek_invalidate_shading_palette(KEK_engine* e);
 
 void kek_set_scene(KEK_engine* engine, KEK_scene* scene);
 void kek_request_scene(KEK_engine* engine, KEK_scene* scene);
+/* Signals the platform loop to exit cleanly after the current update. */
+void kek_request_quit(KEK_engine* engine);
+int kek_quit_requested(const KEK_engine* engine);
 
 void kek_flush_buffers(KEK_engine* engine);
 

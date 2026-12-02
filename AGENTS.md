@@ -106,12 +106,15 @@ local green is not CI green.
 `template/platform/` is a copy of the demo's platform layer, so that a game
 needs nothing from this tree. `png_write.*`, `platform_assets_fs.*` and
 `profile_report.*` are identical copies; `main_headless.c` differs only in its
-header comment, its includes' paths and the block that names the scene and
-memory; `main_sdl.c` also takes its sizes from `game.h` and rebuilds the
-palette every frame; `dos/platform_dos_keyboard.*` and `dos/platform_dos_clock.*`
-are identical copies, and `dos/main_dos.c` takes its sizes and scene from
-`game.h`, pushes the palette every frame and has no `--frames` measurement.
-Fix a bug in one, fix it in the other.
+header comment, its includes' paths, the block that names the scene and
+memory, and `--storage` / `kek_quit_requested` handling; `main_sdl.c` also
+takes its sizes from `game.h`, rebuilds the palette every frame, and binds
+`e->storage` and `kek_quit_requested`; `dos/platform_dos_keyboard.*` and
+`dos/platform_dos_clock.*` are identical copies, and `dos/main_dos.c` takes its
+sizes and scene from `game.h`, pushes the palette every frame, binds
+`e->storage`, exits via `kek_quit_requested` instead of a hard Escape break,
+and has no `--frames` measurement.
+Fix a bug in the shared parts of one, fix it in the other.
 
 ## Performance
 

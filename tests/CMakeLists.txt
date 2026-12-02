@@ -45,6 +45,8 @@ function(kek_add_test name)
 endfunction()
 
 kek_add_test(test_asset_memory)
+kek_add_test(test_cfg)
+kek_add_test(test_settings test_support.c)
 kek_add_test(test_memory)
 kek_add_test(test_math)
 kek_add_test(test_palette)

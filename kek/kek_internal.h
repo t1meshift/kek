@@ -31,6 +31,22 @@ static inline void kek_line(KEK_engine* e, uint16_t y, uint16_t x0, uint16_t x1,
     memset(e->fb + (size_t)y * e->w + x0, pixel, (size_t)(x1 - x0) + 1);
 }
 
+static inline int kek_fullbright_(const KEK_engine* e) {
+    return e->light.fullbright || e->graphics.lighting == KEK_LIGHT_OFF;
+}
+
+static inline int kek_fog_enabled_(const KEK_engine* e) {
+    return e->graphics.fog != KEK_FOG_SETTING_OFF && e->light.fog_end > e->light.fog_start;
+}
+
+static inline KEK_FogMode kek_fog_effective_mode_(const KEK_engine* e) {
+    return (e->light.fog_mode == KEK_FOG_DISSOLVE
+            && e->graphics.fog == KEK_FOG_SETTING_FULL
+            && e->graphics.sky)
+               ? KEK_FOG_DISSOLVE
+               : KEK_FOG_COLOR;
+}
+
 /*
 The profiler's hooks (kek_profile.h). Under KEK_PROFILE they count and time;
 without it every one expands to nothing, not even an argument, so the hot

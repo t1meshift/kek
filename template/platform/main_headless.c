@@ -7,11 +7,12 @@ game draws. The same arguments give the same pictures every time.
 The frame, the memory and the first scene come from src/game.h, the same as
 for main_sdl.c, so a frame here is a frame there.
 
-    game_headless [--assets DIR] [--frames N] [--dt MS] [--scale N]
+    game_headless [--assets DIR] [--storage DIR] [--frames N] [--dt MS] [--scale N]
                       [--hold KEY[:FROM[-TO]]]... [--shot [FRAME:]PATH]...
                       [--profile PATH]
 
   --assets DIR   where assets are looked up, default ./assets/
+  --storage DIR  writable directory for config/saves, default none (e->storage = NULL)
   --frames N     frames to run, default 1
   --dt MS        the step handed to kek_update, default 1000 / KEK_TARGET_FPS
   --scale N      every pixel as an N x N square in the PNGs, 1..16, default 1
@@ -60,16 +61,19 @@ typedef struct HL_Hold {
 
 typedef struct HL_Shot {
     long frame; /* -1: the last one */
+    int is_last;
     const char* path;
 } HL_Shot;
 
 static unsigned char APP_ENGINE_MEMORY[KEK_MEMORY_SIZE(APP_FRAME_WIDTH, APP_FRAME_HEIGHT) + APP_ASSET_BUDGET];
 static KEK_engine APP_ENGINE;
 static FS_AssetProvider APP_ASSETS;
+static FS_AssetProvider APP_STORAGE;
 static HL_Hold HL_HOLDS[HL_MAX_HOLDS];
 static HL_Shot HL_SHOTS[HL_MAX_SHOTS];
 static ProfileReport HL_PROFILE;
 static char HL_ASSET_ROOT[HL_PATH_MAX];
+static char HL_STORAGE_ROOT[HL_PATH_MAX];
 
 typedef struct HL_KeyName {
     const char* name;
@@ -192,9 +196,11 @@ static int hl_parse_shot_(const char* spec, HL_Shot* out) {
 
     if (frame >= 0 && *p == ':' && p[1] != '\0') {
         out->frame = frame;
+        out->is_last = 0;
         out->path = p + 1;
     } else {
         out->frame = -1;
+        out->is_last = 1;
         out->path = spec;
     }
     return out->path[0] != '\0';
@@ -202,7 +208,7 @@ static int hl_parse_shot_(const char* spec, HL_Shot* out) {
 
 static void hl_usage_(const char* argv0) {
     (void)fprintf(stderr,
-            "usage: %s [--assets DIR] [--frames N] [--dt MS] [--scale N]\n"
+            "usage: %s [--assets DIR] [--storage DIR] [--frames N] [--dt MS] [--scale N]\n"
             "          [--hold KEY[:FROM[-TO]]]... [--shot [FRAME:]PATH]... [--profile PATH]\n"
             "See the comment at the top of main_headless.c.\n",
             argv0);
@@ -244,9 +250,24 @@ static void hl_palette_rgb_(const KEK_engine* e, uint8_t rgb[768]) {
     }
 }
 
+static int hl_prepare_dir_(const char* dir, char* out, size_t cap) {
+    size_t len = strlen(dir);
+
+    if (len + 2 > cap) {
+        return 0;
+    }
+    memcpy(out, dir, len + 1);
+    if (len && out[len - 1] != '/' && out[len - 1] != '\\') {
+        out[len] = '/';
+        out[len + 1] = '\0';
+    }
+    return 1;
+}
+
 int main(int argc, char** argv) {
     KEK_engine* e = &APP_ENGINE;
     const char* assets = "./assets/";
+    const char* storage = NULL;
     long frames = 1;
     float dt = 0.f;
     long scale = 1;
@@ -254,7 +275,6 @@ int main(int argc, char** argv) {
     int shots = 0;
     int failed = 0;
     const char* profile = NULL;
-    size_t len;
     uint8_t rgb[768];
 
     for (int i = 1; i < argc; ++i) {
@@ -273,6 +293,8 @@ int main(int argc, char** argv) {
         ++i;
         if (!strcmp(arg, "--assets")) {
             assets = value;
+        } else if (!strcmp(arg, "--storage")) {
+            storage = value;
         } else if (!strcmp(arg, "--frames")) {
             frames = hl_parse_count_(value, &end);
             if (frames < 1 || *end != '\0') {
@@ -313,6 +335,7 @@ int main(int argc, char** argv) {
 
     if (!shots) {
         HL_SHOTS[0].frame = -1;
+        HL_SHOTS[0].is_last = 1;
         HL_SHOTS[0].path = "shot.png";
         shots = 1;
     }
@@ -331,15 +354,13 @@ int main(int argc, char** argv) {
     }
 
     /* The file provider glues root and path together as they are. */
-    len = strlen(assets);
-    if (len + 2 > sizeof HL_ASSET_ROOT) {
+    if (!hl_prepare_dir_(assets, HL_ASSET_ROOT, sizeof HL_ASSET_ROOT)) {
         (void)fprintf(stderr, "--assets is too long\n");
         return 2;
     }
-    memcpy(HL_ASSET_ROOT, assets, len + 1);
-    if (len && HL_ASSET_ROOT[len - 1] != '/' && HL_ASSET_ROOT[len - 1] != '\\') {
-        HL_ASSET_ROOT[len] = '/';
-        HL_ASSET_ROOT[len + 1] = '\0';
+    if (storage && !hl_prepare_dir_(storage, HL_STORAGE_ROOT, sizeof HL_STORAGE_ROOT)) {
+        (void)fprintf(stderr, "--storage is too long\n");
+        return 2;
     }
 
     if (!kek_init(e, &(KEK_desc){ .width = APP_FRAME_WIDTH, .height = APP_FRAME_HEIGHT },
@@ -352,6 +373,10 @@ int main(int argc, char** argv) {
     }
     fs_asset_provider_init(&APP_ASSETS, HL_ASSET_ROOT);
     e->assets = &APP_ASSETS.base;
+    if (storage) {
+        fs_asset_provider_init(&APP_STORAGE, HL_STORAGE_ROOT);
+        e->storage = &APP_STORAGE.base;
+    }
     kek_set_scene(e, APP_INIT_SCENE());
     kek_profile_set_clock(e, hl_clock_, NULL, (float)CLOCKS_PER_SEC);
     profile_report_init(&HL_PROFILE);
@@ -380,23 +405,31 @@ int main(int argc, char** argv) {
         }
         kek_render(e);
 
-        crc = png_crc32(e->fb, (uint32_t)e->w * e->h);
-        for (int s = 0; s < shots; ++s) {
-            if (HL_SHOTS[s].frame != f) {
-                continue;
+        {
+            int quit = kek_quit_requested(e);
+            int last_frame = (f == frames - 1) || quit;
+
+            crc = png_crc32(e->fb, (uint32_t)e->w * e->h);
+            for (int s = 0; s < shots; ++s) {
+                if (HL_SHOTS[s].frame != f && !(quit && HL_SHOTS[s].is_last)) {
+                    continue;
+                }
+                /* The palette is read per shot: a scene may change it. */
+                hl_palette_rgb_(e, rgb);
+                if (png_write_indexed(HL_SHOTS[s].path, e->fb, e->w, e->h, (uint32_t)scale, rgb)) {
+                    (void)printf("frame %ld crc %08lx %s\n", f, (unsigned long)crc, HL_SHOTS[s].path);
+                } else {
+                    (void)fprintf(stderr, "frame %ld: could not write %s\n", f, HL_SHOTS[s].path);
+                    failed = 1;
+                }
+                reported = 1;
             }
-            /* The palette is read per shot: a scene may change it. */
-            hl_palette_rgb_(e, rgb);
-            if (png_write_indexed(HL_SHOTS[s].path, e->fb, e->w, e->h, (uint32_t)scale, rgb)) {
-                (void)printf("frame %ld crc %08lx %s\n", f, (unsigned long)crc, HL_SHOTS[s].path);
-            } else {
-                (void)fprintf(stderr, "frame %ld: could not write %s\n", f, HL_SHOTS[s].path);
-                failed = 1;
+            if (last_frame && !reported) {
+                (void)printf("frame %ld crc %08lx\n", f, (unsigned long)crc);
             }
-            reported = 1;
-        }
-        if (f == frames - 1 && !reported) {
-            (void)printf("frame %ld crc %08lx\n", f, (unsigned long)crc);
+            if (quit) {
+                break;
+            }
         }
     }
     kek_profile_next_frame(e);

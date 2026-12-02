@@ -49,6 +49,7 @@ int _crt0_startup_flags = _CRT0_FLAG_LOCK_MEMORY;
 
 typedef struct App {
     FS_AssetProvider assets;
+    FS_AssetProvider storage;
     KEK_engine engine;
     uint8_t* vga_fb; /* 0xA0000, through the near-pointer window */
     int graphics_mode_set;
@@ -148,6 +149,8 @@ int main(void) {
     }
     fs_asset_provider_init(&app->assets, "./assets/");
     app->engine.assets = &app->assets.base;
+    fs_asset_provider_init(&app->storage, "./");
+    app->engine.storage = &app->storage.base;
     kek_set_scene(&app->engine, game_init());
 
     atexit(app_shutdown_);
@@ -184,14 +187,13 @@ int main(void) {
         last_update_ticks = ticks;
 
         dos_keyboard_pump(&app->engine);
-        if (kek_key_pressed(&app->engine, KEK_SCANCODE_ESCAPE)) {
-            /* Keep owning IRQ1 until the key is released, so an Escape repeat
+        kek_update(&app->engine, dt);
+        if (kek_quit_requested(&app->engine)) {
+            /* Keep owning IRQ1 until Escape is released, so an Escape repeat
                cannot land in the DOS prompt as the original handler returns. */
             dos_keyboard_wait_for_escape_release();
             break;
         }
-
-        kek_update(&app->engine, dt);
         app_profile_frame_(app, frame++);
         kek_render(&app->engine);
         kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);

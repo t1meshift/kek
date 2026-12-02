@@ -1095,7 +1095,11 @@ int kek_level_fog_room(KEK_engine* e, const KEK_Level* level, uint16_t room) {
     if (!e || !level || room >= level->rooms_count) {
         return 0;
     }
-    kek_3d_set_fog_mode(e, level->rooms[room].sky ? KEK_FOG_DISSOLVE : KEK_FOG_COLOR);
+    kek_3d_set_fog_mode(e, (level->rooms[room].sky
+                            && e->graphics.fog == KEK_FOG_SETTING_FULL
+                            && e->graphics.sky)
+                               ? KEK_FOG_DISSOLVE
+                               : KEK_FOG_COLOR);
     return 1;
 }
 

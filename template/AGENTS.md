@@ -611,8 +611,8 @@ and `KEK_AudioSettings`) and `kek_file_sound.h` (`.ksb` sound banks).
   `rate` and `enabled` are honoured. The settings are `blaster` in
   `kek.cfg` if not empty, else the `BLASTER` variable, else `A220 I5 D1
   H5`. No card, an older DSP or any failure means a silent game, not an
-  error. It has been written against the hardware's documentation, not yet
-  heard on a real card.
+  error. Heard in 86Box on an SB16 and an SB Pro 2; not yet on a real
+  card.
 - **Sound banks (`assets/sounds.ksb`).** Load after an arena mark via
   `kek_file_sound_load(e, "sounds.ksb", &bank)`, and clear the bank after
   `kek_arena_release(e, mark)` (which also stops any active voices pointing

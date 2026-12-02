@@ -622,7 +622,11 @@ and `KEK_AudioSettings`), `kek_file_sound.h` (`.ksb` sound banks), `kek_music.h`
 - **Making sounds.** Describe WAV inputs or procedural `sfxr` presets in
   `art/sounds.json` and convert with kek's stdlib-only
   `scripts/wav_to_ksb.py` (or `python3 art/make_sounds.py [--kek DIR]`).
-  Supports `pcm8`, `pcm16`, and 4-bit `adpcm` (IMA-ADPCM).
+  Supports `pcm8`, `pcm16`, and 4-bit `adpcm` (IMA-ADPCM). The template
+  uses `pcm8`: ADPCM is half the size but is decoded as it plays, and on a
+  486DX2-66 four ADPCM voices at 22050 Hz stereo take 6.7 ms of a 30 fps
+  frame against 4.0 ms for PCM8 ones; 8-bit samples are also what an SB
+  Pro plays anyway.
 - **Music (`assets/music.kmu`).** A tracker song, played by the mixer itself:
   nothing to step from `update`, and the same on DOS, SDL3 and the browser,
   because its clock is the frames mixed (a tick is `rate * 2.5 / BPM`

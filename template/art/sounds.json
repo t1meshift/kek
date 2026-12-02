@@ -1,6 +1,6 @@
 {
   "rate": 11025,
-  "codec": "adpcm",
+  "codec": "pcm8",
   "sounds": [
     {
       "name": "step",

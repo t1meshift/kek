@@ -307,49 +307,6 @@ static void kek_audio_adpcm_reset_(KEK_AudioVoice* v) {
     v->adpcm_step_idx = step_idx;
 }
 
-static int32_t kek_audio_adpcm_sample_(KEK_AudioVoice* v) {
-    while (v->adpcm_pos < v->pos_int) {
-        uint32_t nib_idx = v->adpcm_pos;
-        uint32_t byte_idx = 4u + (nib_idx >> 1);
-        uint8_t byte_val = (byte_idx < v->byte_size) ? v->data[byte_idx] : 0u;
-        uint8_t nib = (nib_idx & 1u) ? (uint8_t)(byte_val >> 4) : (uint8_t)(byte_val & 0x0Fu);
-        int32_t step = KEK_IMA_STEP_TABLE_[v->adpcm_step_idx];
-        int32_t diff = step >> 3;
-        int32_t pred = v->adpcm_sample;
-        int32_t idx = v->adpcm_step_idx;
-
-        if (nib & 4u) {
-            diff += step;
-        }
-        if (nib & 2u) {
-            diff += step >> 1;
-        }
-        if (nib & 1u) {
-            diff += step >> 2;
-        }
-        if (nib & 8u) {
-            pred -= diff;
-        } else {
-            pred += diff;
-        }
-        if (pred > 32767) {
-            pred = 32767;
-        } else if (pred < -32768) {
-            pred = -32768;
-        }
-        idx += KEK_IMA_INDEX_TABLE_[nib & 0x0Fu];
-        if (idx < 0) {
-            idx = 0;
-        } else if (idx > 88) {
-            idx = 88;
-        }
-        v->adpcm_sample = pred;
-        v->adpcm_step_idx = idx;
-        ++v->adpcm_pos;
-    }
-    return v->adpcm_sample;
-}
-
 static uint32_t kek_audio_calc_step_fp_(uint16_t src_rate, float pitch, uint16_t dst_rate) {
     double ratio;
     double fp;
@@ -800,10 +757,139 @@ static void kek_audio_advance_voice_(KEK_AudioVoice* v, uint32_t frames) {
     }
 }
 
+/* The span loops below are the mixer's hot path (on a 486DX2-66 four SFX
+   voices at 22050 Hz stereo cost 7 ms a 30 fps frame through one generic
+   loop). Each runs n frames that cannot reach the end of the sample, so the
+   end test, the codec switch and the channel test are out of the loop; the
+   position lives in locals, because every store to accum (int32_t) may alias
+   the voice's uint32_t fields and would otherwise force them back to memory.
+   Output is bit-identical to the generic loop they replace. */
+
+/* PCM8: (x - 128) * 256 * gain / 256 is exactly (x - 128) * gain. */
+static void kek_audio_span_pcm8_(KEK_AudioVoice* v, int32_t* out, uint32_t n, uint32_t out_channels) {
+    const uint8_t* data = v->data;
+    uint32_t pos = v->pos_int;
+    uint32_t frac = v->pos_frac;
+    const uint32_t step = v->step_fp;
+    const int32_t gl = v->gain_l;
+    const int32_t gr = v->gain_r;
+
+    if (out_channels == 1u) {
+        for (uint32_t i = 0u; i < n; ++i) {
+            out[i] += ((int32_t)data[pos] - 128) * gl;
+            frac += step;
+            pos += frac >> 16;
+            frac &= 0xFFFFu;
+        }
+    } else {
+        for (uint32_t i = 0u; i < n; ++i) {
+            int32_t s = (int32_t)data[pos] - 128;
+            out[0] += s * gl;
+            out[1] += s * gr;
+            out += 2;
+            frac += step;
+            pos += frac >> 16;
+            frac &= 0xFFFFu;
+        }
+    }
+    v->pos_int = pos;
+    v->pos_frac = frac;
+}
+
+static void kek_audio_span_pcm16_(KEK_AudioVoice* v, int32_t* out, uint32_t n, uint32_t out_channels) {
+    const uint8_t* data = v->data;
+    uint32_t pos = v->pos_int;
+    uint32_t frac = v->pos_frac;
+    const uint32_t step = v->step_fp;
+    const int32_t gl = v->gain_l;
+    const int32_t gr = v->gain_r;
+
+    for (uint32_t i = 0u; i < n; ++i) {
+        int32_t s = kek_audio_read_i16_le_(data + (size_t)pos * 2u);
+        if (out_channels == 1u) {
+            out[i] += (s * gl) / 256;
+        } else {
+            out[0] += (s * gl) / 256;
+            out[1] += (s * gr) / 256;
+            out += 2;
+        }
+        frac += step;
+        pos += frac >> 16;
+        frac &= 0xFFFFu;
+    }
+    v->pos_int = pos;
+    v->pos_frac = frac;
+}
+
+/* IMA-ADPCM, decoded as the position passes each nibble: the decoder state
+   in locals too, one nibble a source sample. */
+static void kek_audio_span_adpcm_(KEK_AudioVoice* v, int32_t* out, uint32_t n, uint32_t out_channels) {
+    const uint8_t* data = v->data;
+    const uint32_t bytes = v->byte_size;
+    uint32_t pos = v->pos_int;
+    uint32_t frac = v->pos_frac;
+    const uint32_t step = v->step_fp;
+    const int32_t gl = v->gain_l;
+    const int32_t gr = v->gain_r;
+    uint32_t dec = v->adpcm_pos;
+    int32_t pred = v->adpcm_sample;
+    int32_t idx = v->adpcm_step_idx;
+
+    for (uint32_t i = 0u; i < n; ++i) {
+        while (dec < pos) {
+            uint32_t byte_idx = 4u + (dec >> 1);
+            uint32_t byte_val = (byte_idx < bytes) ? data[byte_idx] : 0u;
+            uint32_t nib = (dec & 1u) ? (byte_val >> 4) : (byte_val & 0x0Fu);
+            int32_t st = KEK_IMA_STEP_TABLE_[idx];
+            int32_t diff = st >> 3;
+
+            if (nib & 4u) {
+                diff += st;
+            }
+            if (nib & 2u) {
+                diff += st >> 1;
+            }
+            if (nib & 1u) {
+                diff += st >> 2;
+            }
+            pred = (nib & 8u) ? pred - diff : pred + diff;
+            if (pred > 32767) {
+                pred = 32767;
+            } else if (pred < -32768) {
+                pred = -32768;
+            }
+            idx += KEK_IMA_INDEX_TABLE_[nib];
+            if (idx < 0) {
+                idx = 0;
+            } else if (idx > 88) {
+                idx = 88;
+            }
+            ++dec;
+        }
+        if (out_channels == 1u) {
+            out[i] += (pred * gl) / 256;
+        } else {
+            out[0] += (pred * gl) / 256;
+            out[1] += (pred * gr) / 256;
+            out += 2;
+        }
+        frac += step;
+        pos += frac >> 16;
+        frac &= 0xFFFFu;
+    }
+    v->pos_int = pos;
+    v->pos_frac = frac;
+    v->adpcm_pos = dec;
+    v->adpcm_sample = pred;
+    v->adpcm_step_idx = idx;
+}
+
 static void kek_audio_mix_voice_(KEK_AudioVoice* v, int32_t* accum, uint32_t frames, uint32_t out_channels) {
-    for (uint32_t f = 0u; f < frames; ++f) {
-        int32_t sample = 0;
-        uint32_t frac;
+    uint32_t f = 0u;
+
+    while (f < frames) {
+        uint64_t room;
+        uint32_t n;
 
         if (v->pos_int >= v->sample_count) {
             if (!v->looping) {
@@ -815,33 +901,31 @@ static void kek_audio_mix_voice_(KEK_AudioVoice* v, int32_t* accum, uint32_t fra
                 kek_audio_adpcm_reset_(v);
             }
         }
-
+        /* Frame k reads pos + (frac + k * step) >> 16, which stays inside
+           the sample while frac + k * step < (count - pos) << 16. */
+        room = ((uint64_t)(v->sample_count - v->pos_int) << 16) - v->pos_frac;
+        n = frames - f;
+        if (room < (uint64_t)n * v->step_fp) {
+            n = (uint32_t)((room + v->step_fp - 1u) / v->step_fp);
+        }
         switch (v->codec) {
             case KEK_SOUND_PCM8:
-                sample = ((int32_t)v->data[v->pos_int] - 128) * 256;
+                kek_audio_span_pcm8_(v, accum + (size_t)f * out_channels, n, out_channels);
                 break;
             case KEK_SOUND_PCM16:
-                sample = kek_audio_read_i16_le_(v->data + (size_t)v->pos_int * 2u);
+                kek_audio_span_pcm16_(v, accum + (size_t)f * out_channels, n, out_channels);
                 break;
             case KEK_SOUND_IMA_ADPCM:
-                sample = kek_audio_adpcm_sample_(v);
+                kek_audio_span_adpcm_(v, accum + (size_t)f * out_channels, n, out_channels);
                 break;
             default:
-                sample = 0;
+                kek_audio_advance_voice_(v, n);
+                if (!v->active) {
+                    return;
+                }
                 break;
         }
-
-        if (out_channels == 1u) {
-            accum[f] += (sample * v->gain_l) / 256;
-        } else {
-            size_t idx = (size_t)f * 2u;
-            accum[idx] += (sample * v->gain_l) / 256;
-            accum[idx + 1u] += (sample * v->gain_r) / 256;
-        }
-
-        frac = v->pos_frac + v->step_fp;
-        v->pos_int += frac >> 16;
-        v->pos_frac = frac & 0xFFFFu;
+        f += n;
     }
 
     if (v->pos_int >= v->sample_count) {

@@ -101,6 +101,7 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
     result.audio = 0;
     result.audio_settings = kek_audio_settings_default();
     result.audio_settings_version = 1u;
+    result.frame_ms = 0.f;
 #ifdef KEK_PROFILE
     memset(&result.profile, 0, sizeof(result.profile));
 #endif
@@ -330,6 +331,10 @@ static void kek_apply_scene_switch_(KEK_engine* e) {
     }
 }
 
+float kek_frame_ms(const KEK_engine* e) {
+    return e ? e->frame_ms : 0.f;
+}
+
 void kek_update(KEK_engine* e, float dt) {
     KEK_scene* s;
 
@@ -338,7 +343,9 @@ void kek_update(KEK_engine* e, float dt) {
        into the scene's positions. */
     if (!(dt > 0.f)) {
         dt = 0.f;
-    } else if (dt > KEK_MAX_FRAME_MS) {
+    }
+    e->frame_ms = dt;
+    if (dt > KEK_MAX_FRAME_MS) {
         dt = KEK_MAX_FRAME_MS;
     }
 

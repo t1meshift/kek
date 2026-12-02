@@ -133,7 +133,9 @@ switches after the current update: `exit` of the old, `enter` of the new.
 `main_dos.c`, `main_headless.c`) poll after `kek_update` to exit cleanly.
 
 **Time.** `update` gets `dt` in **milliseconds**, clamped to 100. Multiply
-speeds by `dt / 1000.f`.
+speeds by `dt / 1000.f`. A frame-rate counter wants `kek_frame_ms(e)`
+instead, the time the platform measured before the clamp, or it never reads
+below 10 fps (the HUD's does).
 
 **Input.** Poll in `update`: `kek_key_held(e, KEK_SCANCODE_W)`,
 `kek_key_pressed` (went down since last update), `kek_key_released`. Each edge

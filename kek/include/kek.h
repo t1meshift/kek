@@ -99,6 +99,9 @@ struct KEK_engine {
     KEK_Audio* audio;
     KEK_AudioSettings audio_settings;
     uint32_t audio_settings_version;
+    /* The dt the platform passed to the last kek_update, before the clamp;
+       kek_frame_ms() reads it. */
+    float frame_ms;
 #ifdef KEK_PROFILE
     /* Last, so that every field above is where it is without the profiler. */
     KEK_Profile profile;
@@ -236,6 +239,13 @@ int kek_key_released(const KEK_engine* engine, uint16_t key);
    milliseconds — the platform layer measures it. Clamped to KEK_MAX_FRAME_MS
    before it reaches the scene. */
 void kek_update(KEK_engine* engine, float dt);
+
+/* The last kek_update's dt as the platform measured it, unclamped (0 for a
+   negative or NaN one, and before the first update): what a frame-rate
+   counter needs, since the scene's own dt stops at KEK_MAX_FRAME_MS and
+   would never read below 10 fps. Game logic should keep using the clamped
+   dt it is given. */
+float kek_frame_ms(const KEK_engine* engine);
 void kek_render(KEK_engine* engine);
 
 #ifdef __cplusplus

@@ -40,6 +40,7 @@ typedef struct Probe {
        or from the key_down callback through kek_set_scene(). */
     KEK_scene* request_on_press;
     KEK_scene* set_on_key_down;
+    float last_dt;
 } Probe;
 
 static KEK_engine e;
@@ -62,7 +63,7 @@ static void probe_enter(KEK_scene* scene, KEK_engine* engine) {
 
 static void probe_update(KEK_scene* scene, KEK_engine* engine, float dt) {
     Probe* p = (Probe*)scene;
-    (void)dt;
+    p->last_dt = dt;
     p->updates++;
     p->at_update = see(engine);
     if (p->request_on_press && kek_key_pressed(engine, KEY)) {
@@ -127,6 +128,23 @@ static Seen update(Probe* p) {
     kek_update(&e, DT);
     TEST_ASSERT_EQUAL_INT(before + 1, p->updates);
     return p->at_update;
+}
+
+/* ---- Frame time ---- */
+
+/* The scene gets dt clamped to KEK_MAX_FRAME_MS; kek_frame_ms() keeps what
+   the platform measured, or a frame-rate counter never reads below 10 fps. */
+void test_frame_ms_is_the_unclamped_dt(void) {
+    TEST_ASSERT_EQUAL_FLOAT(0.f, kek_frame_ms(&e));
+    kek_update(&e, 250.f);
+    TEST_ASSERT_EQUAL_FLOAT(KEK_MAX_FRAME_MS, A.last_dt);
+    TEST_ASSERT_EQUAL_FLOAT(250.f, kek_frame_ms(&e));
+    kek_update(&e, 40.f);
+    TEST_ASSERT_EQUAL_FLOAT(40.f, A.last_dt);
+    TEST_ASSERT_EQUAL_FLOAT(40.f, kek_frame_ms(&e));
+    kek_update(&e, -5.f);
+    TEST_ASSERT_EQUAL_FLOAT(0.f, kek_frame_ms(&e));
+    TEST_ASSERT_EQUAL_FLOAT(0.f, kek_frame_ms(NULL));
 }
 
 /* ---- Edges across frames ---- */
@@ -329,6 +347,7 @@ void test_a_press_after_a_switch_reaches_the_new_scene(void) {
 
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_frame_ms_is_the_unclamped_dt);
     RUN_TEST(test_nothing_is_held_after_init);
     RUN_TEST(test_a_press_is_seen_by_one_update_and_the_hold_by_every_update);
     RUN_TEST(test_a_tap_within_one_frame_is_pressed_and_released_in_the_same_update);

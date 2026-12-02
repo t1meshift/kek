@@ -109,7 +109,8 @@ typedef struct GAME_MainScene {
     float aim;
     /* Frames per second for the HUD, over half a second at a time. One
        update per frame on every platform, so updates over time are frames.
-       dt is clamped to KEK_MAX_FRAME_MS, so below 10 fps this reads high. */
+       The time is kek_frame_ms(), not dt: dt stops at KEK_MAX_FRAME_MS, and
+       a counter fed by it never read below 10 fps on a 486. */
     int fps_frames;
     float fps_seconds;
     float fps;
@@ -373,7 +374,7 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
     s->elapsed += t;
 
     s->fps_frames += 1;
-    s->fps_seconds += t;
+    s->fps_seconds += kek_frame_ms(e) / 1000.f;
     if (s->fps_seconds >= 0.5f) {
         s->fps = (float)s->fps_frames / s->fps_seconds;
         s->fps_frames = 0;

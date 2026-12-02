@@ -378,16 +378,14 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   driver and the game port on DOS. The headless runners get options to script them, as `--hold`
   scripts keys. Mouse-look in the template waits for this; sensitivity, Y-invert and bindings live
   in the shared configuration above.
-- **Audio: DOS Sound Blaster DMA and tracker music.** Stage 1 (pure-C99 integer push-mixer in
-  `kek_audio.h`, `.ksb` (`KSND`) sound banks, stdlib `scripts/wav_to_ksb.py` + `sfxr` synth,
-  `[audio]` config/menu, SDL3 desktop/Web push stream in `template/`, and template SFX) is in
-  [Done](#done) (`6671ff9`), and so is Stage 2, the DOS Sound Blaster driver (`f3fce27`).
-  Remaining:
-  - *Stage 2 on hardware*: heard in 86Box 6.0 (Pentium 100) on an SB16 and an SB Pro 2, both at
-    A220 I5 D1 (H5). Not yet on a real card, and the mixer's cost per frame on the 486 is not
-    measured.
-  - *Stage 3 — Tracker music*: compact 4–8-channel tracker player (`.mod` or compact own bank
-    format) mixing into `kek_audio` under `music_volume`, identical across DOS, SDL3 and Web.
+- **Audio on the target.** All three stages are in [Done](#done): the mixer and `.ksb` banks
+  (`6671ff9`), the DOS Sound Blaster driver (`f3fce27`) and tracker music (`c5462f7`), heard in
+  86Box 6.0 (Pentium 100) on an SB16 and an SB Pro 2. Remaining:
+  - *The 486*: the mixer's cost per frame, SFX and music together, at 11025 and 22050 Hz on the
+    DX2-66, before choosing the template's default rate there.
+  - *A real card*: nothing has been heard outside 86Box yet.
+  - *An A/B tool*: the libopenmpt-vs-kek renderer that checked the player lived in a scratchpad;
+    a `tools/` version would let any `.mod` be checked the same way.
 - **Level primitives beyond solid drawn boxes.** Today every brush in a room is both drawn and
   added to `level.solids`, and `.klf` has only point `INST` records with `params[2]`. Missing for
   real levels (hand-crafted and generated alike):
@@ -580,6 +578,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | Custom palette workflow, .kpf format and script deduplication | Default VGA palette duplicated in three places, no `.kpf` loader, and no `--palette` across asset scripts or `game_model_view`. Added `KPAL` (`.kpf`) loader with optional precomputed shading (`kek_file_palette.h`), `scripts/kek_palette.py` reading `kek/kek_palette.c`, `make_palette.py`, `--palette` across converters and `game_model_view`, `scripts/requirements.txt` and pipeline round-trip tests | `49c44dc`, `62b0df8` |
 | Audio Stage 1: integer mixer, .ksb banks, sfxr pipeline and SDL3 backend | No audio playback, sound bank format or `[audio]` settings. Added pure-C99 fixed-point push-mixer (`kek_audio.h`: PCM8/PCM16/4-bit IMA-ADPCM, 8/16-bit mono/stereo, 2D/3D spatialization, voice stealing, generation handles, arena-release auto-stop), `.ksb` (`KSND`) loader (`kek_file_sound.h`), stdlib `scripts/wav_to_ksb.py` with seeded `sfxr` synth, `[audio]` in `kek.cfg` and expanded Escape menu, SDL3 push stream in `template/platform/main_sdl.c`, and 8 template SFX | `6671ff9` |
 | Audio Stage 2: DOS Sound Blaster auto-init DMA | The template's DOS layer had no sound. Added `template/platform/dos/platform_dos_sb.*`: SB16 16-bit stereo / SB Pro and 2.0 8-bit mono from an auto-init DMA ring topped up once a frame by the 8237 play position, ack-only IRQ, `[audio] blaster` (opaque `KEK_AudioSettings.blaster`) then `BLASTER` then `A220 I5 D1 H5`. Silent on any failure; heard in 86Box on SB16 and SB Pro 2 | `f3fce27` |
+| Audio Stage 3: tracker music | `music_volume` existed but nothing played music. Added `kek_music.h` (ProTracker replayer inside `kek_audio_mix`, 4–8 own channels, frame-counted ticks, queued transitions, pause/fade), `.kmu` (`KMUS`) with `kek_file_music.h` and stdlib `scripts/mod_to_kmu.py`; checked against libopenmpt on six modules (fixed finetune tables and arpeggio past B-3). Template plays Drozerix's public-domain "May is 4 Her", credited in `template/art/CREDITS.md` | `c5462f7` |
 
 ### Found on the way, not from a backlog item
 

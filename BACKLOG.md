@@ -372,7 +372,6 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   `kek.cfg` and the template's Escape menu). Remaining as those subsystems land:
   - *Graphics*: `dynamic` lighting mode once dynamic light lands, and optionally a coarser light
     grid.
-  - *Audio*: DOS Sound Blaster hardware settings (`port`/`IRQ`/`DMA`, Stage 2).
   - *Input* (when mouse lands): mouse sensitivity, invert Y, bindings.
 - **Mouse, gamepad, joystick.** Only the keyboard exists. Their state goes into `KEK_engine` beside
   `KEK_KeyboardState`, fed by each platform the way keys are: SDL3 on the desktop, the INT 33h mouse
@@ -382,11 +381,12 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
 - **Audio: DOS Sound Blaster DMA and tracker music.** Stage 1 (pure-C99 integer push-mixer in
   `kek_audio.h`, `.ksb` (`KSND`) sound banks, stdlib `scripts/wav_to_ksb.py` + `sfxr` synth,
   `[audio]` config/menu, SDL3 desktop/Web push stream in `template/`, and template SFX) is in
-  [Done](#done) (`6671ff9`). Remaining stages:
-  - *Stage 2 — DOS Sound Blaster Auto-Init DMA*: 8-bit SB Pro / 16-bit SB16 driver in
-    `template/platform/dos/` (and `demo/` if needed), `BLASTER` env autodetect with `[audio]` INI
-    override, minimal IRQ ack while `kek_audio_mix` fills the next DMA half-buffer synchronously
-    from the main loop.
+  [Done](#done) (`6671ff9`), and so is Stage 2, the DOS Sound Blaster driver (`f3fce27`).
+  Remaining:
+  - *Stage 2 on hardware*: the driver is written against the documentation and has not been heard.
+    Listen in 86Box with an SB16 and an SB Pro 2 at 11025 and 22050 Hz, and fix what that shows
+    (IRQ delivery, the 8237 count read-back, the 22222 Hz time constant on DSP 2.x/3.x, exit
+    restoring the card). Measure the mixer's cost per frame on the 486.
   - *Stage 3 — Tracker music*: compact 4–8-channel tracker player (`.mod` or compact own bank
     format) mixing into `kek_audio` under `music_volume`, identical across DOS, SDL3 and Web.
 - **Level primitives beyond solid drawn boxes.** Today every brush in a room is both drawn and
@@ -580,6 +580,7 @@ on the hash has the reasoning, the measurements and what was verified.
 | Depth-only clear and dirty-tracked palette uploads | `kek_flush_buffers` cleared colour with depth, palette updates always recomputed shading, and SDL/DOS rebuilt or pushed 768 DAC bytes every frame. Added `kek_clear_depth` for 3D viewmodels/render targets, `kek_set_display_palette` and `kek_palette_version` dirty tracking | `2b1b4df` |
 | Custom palette workflow, .kpf format and script deduplication | Default VGA palette duplicated in three places, no `.kpf` loader, and no `--palette` across asset scripts or `game_model_view`. Added `KPAL` (`.kpf`) loader with optional precomputed shading (`kek_file_palette.h`), `scripts/kek_palette.py` reading `kek/kek_palette.c`, `make_palette.py`, `--palette` across converters and `game_model_view`, `scripts/requirements.txt` and pipeline round-trip tests | `49c44dc`, `62b0df8` |
 | Audio Stage 1: integer mixer, .ksb banks, sfxr pipeline and SDL3 backend | No audio playback, sound bank format or `[audio]` settings. Added pure-C99 fixed-point push-mixer (`kek_audio.h`: PCM8/PCM16/4-bit IMA-ADPCM, 8/16-bit mono/stereo, 2D/3D spatialization, voice stealing, generation handles, arena-release auto-stop), `.ksb` (`KSND`) loader (`kek_file_sound.h`), stdlib `scripts/wav_to_ksb.py` with seeded `sfxr` synth, `[audio]` in `kek.cfg` and expanded Escape menu, SDL3 push stream in `template/platform/main_sdl.c`, and 8 template SFX | `6671ff9` |
+| Audio Stage 2: DOS Sound Blaster auto-init DMA | The template's DOS layer had no sound. Added `template/platform/dos/platform_dos_sb.*`: SB16 16-bit stereo / SB Pro and 2.0 8-bit mono from an auto-init DMA ring topped up once a frame by the 8237 play position, ack-only IRQ, `[audio] blaster` (opaque `KEK_AudioSettings.blaster`) then `BLASTER` then `A220 I5 D1 H5`. Silent on any failure; not yet heard on hardware | `f3fce27` |
 
 ### Found on the way, not from a backlog item
 

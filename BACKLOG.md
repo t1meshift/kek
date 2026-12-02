@@ -328,6 +328,14 @@ need one.
 - **No file open/save** — no KMF/KIF import, no `.klf` output. SDL3 has `SDL_ShowOpenFileDialog`.
 - **Releases.** Editor binaries through GitHub Releases, built against the installed package the way
   CI builds the demo. Nothing publishes them yet.
+- **Level authoring pipeline** — `needs a decision`. Writing `src/level.c` by hand is error-prone
+  at scale (manual doorway cutouts, room volumes, portals aligned within `1/1024`). Two
+  complementary paths alongside or instead of a full ImGui `SceneEditor`: a **TrenchBroom `.map` →
+  `.klf` importer** for hand-crafted levels (which pairs naturally with convex/non-box brushes in
+  Tier 7, adding only room-volume and portal conventions since Quake relies on BSP/PVS), and a
+  **high-level declarative level builder / skill** (rooms, openings, stairs, triggers, lights →
+  automatic wall cuts, volumes, portals and a 2D floorplan check) for rapid iteration and
+  AI-assisted level creation.
 
 ## Tier 6 — Demo
 
@@ -359,23 +367,77 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   is an optional experiment for distant, pixel-heavy surfaces: it could skip half their pixel
   work, but not triangle or row setup. Compare it with lower-resolution rendering, including
   reconstruction cost and artifacts on moving edges at 320×200, before considering it for the engine.
+- **Settings and configuration.** Comes first because graphics, audio and input all share it: a
+  persistent configuration file over `KEK_AssetProvider` (8.3 filename such as `KEK.CFG` for DOS),
+  a small no-alloc config reader/writer, a single settings struct the engine consumes, and a
+  settings menu in `template/`:
+  - *Graphics* (building on the template's F1–F4, ~86 ms a frame at its spawn on a Pentium 100):
+    lighting mode (`off` / `static` / `dynamic` once dynamic light exists — `off` being fullbright
+    for cheaper loops on a 486DX), fog (`off` / `colour` / `dissolve`), sky, sprites'
+    translucency, perhaps a coarser light grid.
+  - *Audio* (when audio lands): sample rate (`11025` / `22050` Hz), mono/stereo, 8/16-bit, channel
+    count, SFX/music volume, DOS Sound Blaster settings.
+  - *Input* (when mouse lands): mouse sensitivity, invert Y, bindings.
+- **Mouse, gamepad, joystick.** Only the keyboard exists. Their state goes into `KEK_engine` beside
+  `KEK_KeyboardState`, fed by each platform the way keys are: SDL3 on the desktop, the INT 33h mouse
+  driver and the game port on DOS. The headless runners get options to script them, as `--hold`
+  scripts keys. Mouse-look in the template waits for this; sensitivity, Y-invert and bindings live
+  in the shared configuration above.
+- **No audio at all**; `SDL_AUDIO` is explicitly disabled in the web build
+  ([CMakeLists.txt](CMakeLists.txt)). Own format by analogy with KMF/KIF, most likely sound banks — a set
+  of short samples in one file behind a shared table, to save space. Portable from the start: the
+  mixer belongs to the engine and fills a buffer the platform asks for, and SDL3's audio callback is
+  one frontend for it, a Sound Blaster's DMA on DOS another. Not a mixer in an SDL platform layer.
+  Output format is configurable in settings (e.g. 11/22 kHz mono/stereo, 8/16-bit, channel count)
+  so slower CPUs can trade quality for time cheaply.
+  - *Music* — `needs a decision`: tracker playback (MOD/S3M or a compact own format) over the same
+    integer mixer (identical sound across DOS, SDL3 and Web, small files), OPL2/AdLib FM (zero CPU
+    on DOS via port `0x388`, small FM synth on SDL/Web), MIDI, or streamed IMA-ADPCM as the digital
+    equivalent of Quake/Tomb Raider's CD Audio (feasible under the 8 MB / hard-disk target).
+- **Level primitives beyond solid drawn boxes.** Today every brush in a room is both drawn and
+  added to `level.solids`, and `.klf` has only point `INST` records with `params[2]`. Missing for
+  real levels (hand-crafted and generated alike):
+  - *`CLIP` brushes*: invisible solids (invisible walls, smooth collision ramps over stairs, player
+    blockers, simple collision shells around detail geometry).
+  - *Non-solid / detail / illusionary brushes*: drawn geometry that does not collide (trim, fake
+    walls, water surfaces, cobwebs).
+  - *Trigger volumes*: axis-aligned boxes in `.klf` (level exits, door auto-open zones, ambushes,
+    hurt/water/ladder zones, checkpoints, secrets, ambient zones).
+  - *Moving / interactive brush entities*: doors, lifts/elevators that carry the player, buttons,
+    breakable walls (today a door requires a separate `.kmf` plus a manually moved box in
+    `level.solids`).
+  - *Entity wiring* (`needs a decision`): `target` / `targetname` (or IDs) connecting buttons and trigger volumes to
+    doors, portals and spawners; `params[2]` alone is too tight.
+  - *Cutout / alpha-masked surfaces* on geometry (grates, fences, windows — today only sprites
+    support transparent pixels).
+- **Non-box level geometry (ramps, angled walls, convex brushes)** — `needs a decision`.
+  `KEK_Brush` and `kek_collide` are strictly axis-aligned boxes (`KEK_AABB`), limiting geometry to
+  orthogonal rooms and stepped stairs. Supporting slopes/ramps, wedges, angled walls and arches
+  means extending brushes and collision beyond boxes (e.g. Quake-style convex plane brushes with
+  Minkowski-expanded AABB sweep and ray clipping, or wedge/slope primitives alongside AABBs, plus
+  slope walking/sliding in player movement). Directly governs whether a TrenchBroom `.map` importer
+  (Tier 5) can use real brush geometry rather than rejecting everything non-orthogonal.
+- **A room's ceiling as sky.** A room is open to the sky by having no ceiling (and saying so,
+  `KEK_LevelRoom.sky`), so it has to be the tallest thing around: what stands above its walls
+  outside belongs to no portal and is not drawn. Quake's sky brushes, a ceiling drawn as the sky
+  behind it, would let a courtyard sit among taller rooms. The flag, the fog it picks and skipping
+  the sky when no open room is seen are done (below); the sky brushes are what is left. Rendering
+  sky-flagged brush faces with real depth test and filling them directly by the skybox ray loop
+  (as Quake and GoldSrc did) solves courtyards among taller rooms cleanly and avoids a full-frame
+  depth scan when dissolve fog is off.
+- **Viewmodels / clearing depth alone (`kek_clear_depth`).** `kek_flush_buffers` clears both colour
+  and depth; there is no public call to clear only the depth buffer (respecting a bound render
+  target). Needed for 3D first-person viewmodels (weapons and hands — already budgeted in
+  [SKILL.md](template/.claude/skills/kek-models/SKILL.md)), drawn after the world and sky and before
+  the HUD so they never clip into walls.
 - **Dynamic light.** Baked level light (Tier 4, Done) does not move: muzzle flashes and explosions
   want extra shade for the vertices within a radius, added to the baked bytes for a frame. The cut
   is already where light varies, so a flash near a lit wall has vertices to land on; on a side the
   bake left whole it would show as a corner-to-corner gradient. No lightmaps: they need a surface
   cache, a unique UV unwrap and a level compiler, and four shading levels in 256 colours would throw
-  away most of their resolution.
-- **Graphics settings.** At ~86 ms a frame at the template's spawn on a Pentium 100, a player will
-  want to trade looks for speed, as Quake's and Duke's menus let them: baked light or fullbright
-  (cheaper loops), fog on or off, colour fog instead of dissolving, the sky, sprites' translucency,
-  perhaps a coarser light grid. The template's F1–F4 already switch most of these for measuring;
-  what is missing is a set of them the engine takes as one setting, kept in the same configuration
-  file as the sound and input devices, and a menu in the template.
-- **A room's ceiling as sky.** A room is open to the sky by having no ceiling (and saying so,
-  `KEK_LevelRoom.sky`), so it has to be the tallest thing around: what stands above its walls
-  outside belongs to no portal and is not drawn. Quake's sky brushes, a ceiling drawn as the sky
-  behind it, would let a courtyard sit among taller rooms. The flag, the fog it picks and skipping
-  the sky when no open room is seen are done (below); the sky brushes are what is left.
+  away most of their resolution. Dynamic lights use radius falloff on visible rooms' vertices with
+  no dynamic shadow rays (keeping them cheap on a Pentium) and sit behind the `off` / `static` /
+  `dynamic` lighting setting so a 486DX can drop down.
 - **Light brighter than the base colour.** Baked light saturates at the colour as it is (byte 255);
   overbright rows in the shading table, as Quake's colormap had, would let a light wash a wall
   brighter than its texture. Goes with a game's own palette, below.
@@ -386,15 +448,6 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   rounding each triangle's corners on its own where two faces meet at an inside corner with
   nothing drawn behind. The lit row, with three to four times the triangles, leaks 19 from 4. Not
   seen in the template's shots; worth a look at the edge rule before levels get dark corners.
-- **No audio at all**; `SDL_AUDIO` is explicitly disabled in the web build
-  ([CMakeLists.txt](CMakeLists.txt)). Own format by analogy with KMF/KIF, most likely sound banks — a set
-  of short samples in one file behind a shared table, to save space. Portable from the start: the
-  mixer belongs to the engine and fills a buffer the platform asks for, and SDL3's audio callback is
-  one frontend for it, a Sound Blaster's DMA on DOS another. Not a mixer in an SDL platform layer.
-- **Mouse, gamepad, joystick.** Only the keyboard exists. Their state goes into `KEK_engine` beside
-  `KEK_KeyboardState`, fed by each platform the way keys are: SDL3 on the desktop, the INT 33h mouse
-  driver and the game port on DOS. The headless runners get options to script them, as `--hold`
-  scripts keys. Mouse-look in the template waits for this.
 - **Written files do not survive a reload in the browser.** The SDL layer's file provider writes
   through stdio, which in the Emscripten build is MEMFS. Mounting IDBFS over the directory and
   syncing it after a flush is the web build's business, in the demo's and the template's
@@ -414,7 +467,22 @@ mirror, the animated grunt with its club, a sky, debug palette bars and camera c
   textured test head (`demo/art/head.blend`) shades its skin to grey-blue on the dark side. Wanted: a
   palette described as ramps per material (a small text or PNG source), a script that builds the 256
   entries from it, `--palette` on the converters, the palette loaded by the template, and
-  `game_model_view` showing models under it.
+  `game_model_view` showing models under it. Also needed as palettes go per-game or per-stage:
+  - *Precomputed shading and display-only updates*: storing and loading the shading table alongside
+    the palette (`kek_set_shading_palette`) so stage loads avoid the `O(256^2 × levels)`
+    `kek_palette_calculate_shading` stall at run time and allow hand-tuned ramps and overbright,
+    plus a display-only palette setter for per-frame tints and fades (damage flash, underwater)
+    without recomputing shading.
+  - *Dirty-tracked palette uploads* (`palette_version` or dirty flag on `KEK_engine`):
+    [template/platform/dos/main_dos.c](template/platform/dos/main_dos.c) currently writes 768 bytes
+    to VGA DAC port `0x3C9` every frame (not free on real ISA/PCI VGA I/O — roughly 0.4–1 ms per
+    frame plus snow risk outside vertical retrace; [demo/platform/dos/main_dos.c](demo/platform/dos/main_dos.c)
+    pushes it only once), and [template/platform/main_sdl.c](template/platform/main_sdl.c) rebuilds
+    its 256-entry RGBX table every frame. Platforms should upload only when the palette changed.
+- **Template handle pool limits.** [template/src/game.h](template/src/game.h) does not yet expose
+  `KEK_desc.models` and `KEK_desc.textures`, leaving all platform layers on the default 64 slots
+  (`KEK_DEFAULT_MODELS` / `KEK_DEFAULT_TEXTURES`), which multi-room levels will outgrow; revisit once
+  larger levels need it.
 - **Scripts**: no `requirements.txt` (Pillow is needed), no round-trip tests for `obj_to_kmf` or
   `bmp_to_kif`. The default palette has three copies: the engine's table in
   [kek_palette.c](kek/kek_palette.c), a string in [palette_to_bmp.py](scripts/palette_to_bmp.py) parsed

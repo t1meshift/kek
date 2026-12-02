@@ -114,11 +114,13 @@ static void make_room(int r, const RoomSpec* s) {
     d->volume[0] = box(s->x0, 0.f, s->z0, s->x1, s->height, s->z1);
     d->volume_count = 1;
     /* Its half of each hole, up to the portal in the middle of the two
-       walls. */
-    for (int i = 0; i < s->south_count; ++i) {
+       walls. A spec with more holes than a room has boxes left would write
+       past volume[]; the specs here stay inside, and the bound says so to
+       the analyser too. */
+    for (int i = 0; i < s->south_count && d->volume_count < KEK_LEVEL_ROOM_BOXES; ++i) {
         d->volume[d->volume_count++] = box(s->south[i].x0, 0.f, s->z0 - WALL_T, s->south[i].x1, s->south[i].top, s->z0);
     }
-    for (int i = 0; i < s->north_count; ++i) {
+    for (int i = 0; i < s->north_count && d->volume_count < KEK_LEVEL_ROOM_BOXES; ++i) {
         d->volume[d->volume_count++] = box(s->north[i].x0, 0.f, s->z1, s->north[i].x1, s->north[i].top, s->z1 + WALL_T);
     }
 }

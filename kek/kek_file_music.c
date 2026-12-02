@@ -32,7 +32,12 @@ static KEK_FileMusicError kek_file_music_load_(KEK_engine* e, KEK_AssetStream* s
     size_t pattern_bytes;
     size_t fixed_bytes;
     size_t block = 0u;
+    /* One arena block: the cells, then the samples. Typed views of it come
+       from the void* the arena returns, not by casting a byte pointer. */
+    void* mem;
     uint8_t* payload;
+    const KEK_SongCell* cells;
+    const int8_t* sample_data;
 
     if (!kek_file_music_read_(stream, &hdr, sizeof(hdr))) {
         return KEK_FILEMUSIC_TRUNCATED;
@@ -75,18 +80,21 @@ static KEK_FileMusicError kek_file_music_load_(KEK_engine* e, KEK_AssetStream* s
         return KEK_FILEMUSIC_TRUNCATED;
     }
 
-    payload = (uint8_t*)kek_arena_alloc(&e->arena, pattern_bytes + hdr.data_size, &block);
-    if (!payload) {
+    mem = kek_arena_alloc(&e->arena, pattern_bytes + hdr.data_size, &block);
+    if (!mem) {
         return KEK_FILEMUSIC_NO_MEMORY;
     }
+    payload = mem;
+    cells = mem;
+    sample_data = (const int8_t*)payload + pattern_bytes;
     if (!kek_file_music_read_(stream, payload, pattern_bytes)
         || (hdr.data_size != 0u && !kek_file_music_read_(stream, payload + pattern_bytes, hdr.data_size))) {
         kek_arena_free(&e->arena, block);
         return KEK_FILEMUSIC_TRUNCATED;
     }
 
-    for (size_t i = 0u; i < pattern_bytes; i += sizeof(KEK_SongCell)) {
-        const KEK_SongCell* cell = (const KEK_SongCell*)(const void*)(payload + i);
+    for (size_t i = 0u; i < pattern_bytes / sizeof(KEK_SongCell); ++i) {
+        const KEK_SongCell* cell = &cells[i];
         if (cell->note > KEK_SONG_NOTES || cell->sample > hdr.samples_count || cell->effect > 15u) {
             kek_arena_free(&e->arena, block);
             return KEK_FILEMUSIC_BAD_PATTERN;
@@ -99,14 +107,14 @@ static KEK_FileMusicError kek_file_music_load_(KEK_engine* e, KEK_AssetStream* s
     song->restart_order = hdr.restart_order;
     song->patterns_count = hdr.patterns_count;
     memcpy(song->orders, orders, sizeof(song->orders));
-    song->cells = (const KEK_SongCell*)(const void*)payload;
+    song->cells = cells;
     song->arena_block = block;
     for (uint32_t i = 0u; i < hdr.samples_count; ++i) {
         KEK_SongSample* dst = &song->samples[i];
         const KEK_FileMusic_Sample* src = &samples[i];
 
         dst->length = src->length;
-        dst->data = src->length ? (const int8_t*)(const void*)(payload + pattern_bytes + src->data_offset) : 0;
+        dst->data = src->length ? sample_data + src->data_offset : 0;
         dst->loop_start = src->loop_start;
         dst->loop_length = src->loop_length;
         dst->finetune = src->finetune;

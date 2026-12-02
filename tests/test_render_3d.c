@@ -1033,7 +1033,8 @@ void test_the_scissor_bounds_every_path_and_resets_with_the_view(void) {
     KEK_camera camera = KEK_DEFAULT_CAMERA;
     const int x0 = 50, y0 = 40, x1 = 150, y1 = 120;
     const int w = e.w, h = e.h;
-    size_t inside, outside;
+    /* Zero before the first pass, which draws whole and only sets them. */
+    size_t inside = 0, outside = 0;
     int pass;
 
     /* Each pass drawn whole first, for what lands inside the rectangle, then

@@ -213,6 +213,38 @@ void test_render_recovers_the_main_frame_if_a_scene_forgets_restore(void) {
     kek_set_scene(&e, 0);
 }
 
+void test_clear_depth_clears_only_bound_target_depth(void) {
+    KEK_TextureHandle handle = kek_texture_create(&e, 20, 20);
+    KEK_texture* texture = kek_texture_get(&e, handle);
+    uint8_t* main_fb = e.fb;
+    uint16_t* main_db = e.db;
+    size_t i;
+
+    TEST_ASSERT_NOT_NULL(texture);
+    main_fb[3 * e.w + 3] = 11;
+    main_db[3 * e.w + 3] = 1234;
+
+    TEST_ASSERT_TRUE(kek_target_bind(&e, handle, KEK_TARGET_CLEAR_COLOR));
+    triangle(9, 2.f);
+    TEST_ASSERT_EQUAL_UINT8(9, texture->data[3 * 20 + 3]);
+    TEST_ASSERT_GREATER_THAN_UINT16(0, e.db[3 * 20 + 3]);
+
+    kek_clear_depth(&e);
+    TEST_ASSERT_EQUAL_UINT8(9, texture->data[3 * 20 + 3]);
+    for (i = 0; i < (size_t)20 * 20; ++i) {
+        TEST_ASSERT_EQUAL_UINT16(0, e.db[i]);
+    }
+
+    triangle(5, 10.f);
+    TEST_ASSERT_EQUAL_UINT8(5, texture->data[3 * 20 + 3]);
+
+    kek_target_restore(&e);
+    TEST_ASSERT_EQUAL_PTR(main_fb, e.fb);
+    TEST_ASSERT_EQUAL_PTR(main_db, e.db);
+    TEST_ASSERT_EQUAL_UINT8(11, main_fb[3 * e.w + 3]);
+    TEST_ASSERT_EQUAL_UINT16(1234, main_db[3 * e.w + 3]);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_2d_and_3d_draw_into_the_texture_and_restore_the_main_frame);
@@ -223,5 +255,6 @@ int main(void) {
     RUN_TEST(test_destroying_a_model_leaves_an_active_texture);
     RUN_TEST(test_depth_allocation_failure_leaves_everything_untouched);
     RUN_TEST(test_render_recovers_the_main_frame_if_a_scene_forgets_restore);
+    RUN_TEST(test_clear_depth_clears_only_bound_target_depth);
     return UNITY_END();
 }

@@ -155,7 +155,10 @@ empty depth buffer. The order:
    the world left empty (below). A game without one clears to a colour
    first instead: `kek_2d_rect(e, (KEK_IVec2){0,0}, (KEK_IVec2){e->w, e->h}, color)`
    before step 1.
-4. HUD last: `kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){x,y}, "text\nmore", color)`,
+4. First-person 3D viewmodels (optional): call `kek_clear_depth(e)` after
+   world/sprites/sky to clear depth while keeping the colour buffer intact,
+   then draw the viewmodel so it does not clip into walls.
+5. HUD last: `kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){x,y}, "text\nmore", color)`,
    `kek_2d_rect`, `kek_2d_line`, `kek_2d_circle`, `kek_2d_blit_texture`.
    2D draws neither test nor write depth, so anything drawn after 3D is on top.
 
@@ -200,8 +203,12 @@ yellow, 15 white), 16..31 a grey ramp from black to white, then rings of 24
 hues at falling brightness and saturation; 77 is the sky blue the template
 uses. kek's `scripts/palette_to_bmp.py` writes it as a 256×1 BMP strip, to
 load into an image editor as the palette to paint textures with.
-`kek_set_palette` changes the palette; textures and face colours are indices
-into whatever palette is current.
+`kek_set_palette` changes the palette and recomputes shading; `kek_set_display_palette`
+updates only the display palette without recomputing `shading_palette` (for
+per-frame tints/fades or pairing with a precomputed `kek_set_shading_palette`).
+Both increment `kek_palette_version`, which the SDL and DOS platform layers
+check so palette rebuilds and VGA DAC uploads only run when it changes.
+Textures and face colours are indices into whatever palette is current.
 
 **Light and fog.** `kek_3d_set_light(e, direction, ambient)`: one
 directional light, fixed in the world, plus ambient 0..1 (1 switches shading

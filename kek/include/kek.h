@@ -89,6 +89,7 @@ struct KEK_engine {
     KEK_GraphicsSettings graphics;
     KEK_KeyboardState keyboard;
     uint8_t quit_requested;
+    uint32_t palette_version;
 #ifdef KEK_PROFILE
     /* Last, so that every field above is where it is without the profiler. */
     KEK_Profile profile;
@@ -157,8 +158,18 @@ size_t kek_memory_size(const KEK_desc* desc);
 int kek_init(KEK_engine* engine, const KEK_desc* desc, void* memory, size_t size);
 
 void kek_set_palette(KEK_engine* e, const KEK_palette_item* palette);
+/* Updates only the 256-entry display palette and increments palette_version,
+   leaving shading_palette untouched. Intended for per-frame tints/fades
+   (damage flash, underwater, fade-to-black) and for pairing with a precomputed
+   kek_set_shading_palette() without paying the O(256^2 * levels)
+   kek_palette_calculate_shading recomputation. */
+void kek_set_display_palette(KEK_engine* e, const KEK_palette_item* palette);
 void kek_set_shading_palette(KEK_engine* e, const uint8_t* shading_palette);
 void kek_invalidate_shading_palette(KEK_engine* e);
+/* Monotonic counter incremented whenever e->palette changes (starts at 1 after
+   kek_init, returns 0 if e is null). Platform layers cache this to skip
+   unchanged palette rebuilds and VGA DAC uploads. */
+uint32_t kek_palette_version(const KEK_engine* e);
 
 void kek_set_scene(KEK_engine* engine, KEK_scene* scene);
 void kek_request_scene(KEK_engine* engine, KEK_scene* scene);
@@ -167,6 +178,11 @@ void kek_request_quit(KEK_engine* engine);
 int kek_quit_requested(const KEK_engine* engine);
 
 void kek_flush_buffers(KEK_engine* engine);
+/* Clears only the active depth buffer while preserving the colour buffer.
+   Intended for 3D first-person viewmodels drawn after world/sprites/sky and
+   before 2D HUD so they do not clip into walls. Works on a bound render
+   target as well. */
+void kek_clear_depth(KEK_engine* engine);
 
 /* Bind an engine-owned texture as the current 2D/3D frame. The colour pixels
    survive by default; KEK_TARGET_CLEAR_COLOR clears them to palette index 0.

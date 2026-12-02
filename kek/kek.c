@@ -97,6 +97,7 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
     result.graphics = kek_graphics_settings_default();
     memset(&result.keyboard, 0, sizeof(result.keyboard));
     result.quit_requested = 0;
+    result.palette_version = 1u;
 #ifdef KEK_PROFILE
     memset(&result.profile, 0, sizeof(result.profile));
 #endif
@@ -116,8 +117,20 @@ int kek_init(KEK_engine* e, const KEK_desc* desc, void* memory, size_t size) {
 }
 
 void kek_set_palette(KEK_engine *e, const KEK_palette_item *palette) {
+    if (!e || !e->palette || !palette) {
+        return;
+    }
     memcpy(e->palette, palette, 256 * sizeof(KEK_palette_item));
     kek_palette_calculate_shading(e->shading_palette, e->palette);
+    ++e->palette_version;
+}
+
+void kek_set_display_palette(KEK_engine *e, const KEK_palette_item *palette) {
+    if (!e || !e->palette || !palette) {
+        return;
+    }
+    memcpy(e->palette, palette, 256 * sizeof(KEK_palette_item));
+    ++e->palette_version;
 }
 
 /* A shading palette is a table of palette *indices*, one row of 256 per shading
@@ -128,6 +141,10 @@ void kek_set_shading_palette(KEK_engine *e, const uint8_t *shading_palette) {
 
 void kek_invalidate_shading_palette(KEK_engine *e) {
     kek_palette_calculate_shading(e->shading_palette, e->palette);
+}
+
+uint32_t kek_palette_version(const KEK_engine *e) {
+    return e ? e->palette_version : 0u;
 }
 
 static int kek_keyboard_bit(const uint8_t* set, uint16_t key) {
@@ -174,6 +191,13 @@ int kek_quit_requested(const KEK_engine* engine) {
 
 void kek_flush_buffers(KEK_engine* e) {
     memset(e->fb, 0, (size_t)e->w * e->h);
+    memset(e->db, 0, (size_t)e->w * e->h * sizeof(uint16_t));
+}
+
+void kek_clear_depth(KEK_engine* e) {
+    if (!e || !e->db) {
+        return;
+    }
     memset(e->db, 0, (size_t)e->w * e->h * sizeof(uint16_t));
 }
 

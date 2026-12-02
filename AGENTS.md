@@ -108,13 +108,19 @@ needs nothing from this tree. `png_write.*`, `platform_assets_fs.*` and
 `profile_report.*` are identical copies; `main_headless.c` differs only in its
 header comment, its includes' paths, the block that names the scene and
 memory, and `--storage` / `kek_quit_requested` handling; `main_sdl.c` also
-takes its sizes from `game.h`, rebuilds the palette every frame, and binds
-`e->storage` and `kek_quit_requested`; `dos/platform_dos_keyboard.*` and
-`dos/platform_dos_clock.*` are identical copies, and `dos/main_dos.c` takes its
-sizes and scene from `game.h`, pushes the palette every frame, binds
-`e->storage`, exits via `kek_quit_requested` instead of a hard Escape break,
-and has no `--frames` measurement.
-Fix a bug in the shared parts of one, fix it in the other.
+takes its sizes from `game.h` and binds `e->storage` and `kek_quit_requested`
+(both SDL layers dirty-track `kek_palette_version` to rebuild the palette only
+on change); `dos/platform_dos_keyboard.*` and `dos/platform_dos_clock.*` are
+identical copies, and `dos/main_dos.c` takes its sizes and scene from `game.h`,
+binds `e->storage`, exits via `kek_quit_requested` instead of a hard Escape
+break, and has no `--frames` measurement (both DOS layers dirty-track
+`kek_palette_version` before pushing to the VGA DAC). Fix a bug in the shared
+parts of one, fix it in the other.
+
+Engine helpers relevant to platform and scene rendering: `kek_clear_depth`
+clears only the active depth buffer while preserving colour (for 3D viewmodels
+and bound targets); `kek_set_display_palette` updates `palette` and bumps
+`kek_palette_version` without recomputing `shading_palette`.
 
 ## Performance
 

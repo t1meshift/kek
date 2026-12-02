@@ -3,6 +3,7 @@
 
 #include <string.h>
 #include "unity.h"
+#include "kek.h"
 #include "kek_config.h"
 #include "kek_palette.h"
 
@@ -184,6 +185,63 @@ void test_shade_clamps_a_level_past_the_last_row_to_the_last_row(void) {
     TEST_ASSERT_EQUAL_UINT8(LEVELS - 1, kek_palette_shade(shading, 0, 1000));
 }
 
+static unsigned char engine_storage[KEK_MEMORY_SIZE(16, 16)];
+
+void test_palette_version_starts_at_one_and_increments_on_updates(void) {
+    KEK_engine e;
+    KEK_palette_item custom[256];
+    unsigned i;
+
+    TEST_ASSERT_EQUAL_UINT32(0u, kek_palette_version(NULL));
+    TEST_ASSERT_TRUE(kek_init(&e, &(KEK_desc){ .width = 16, .height = 16 },
+                              engine_storage, sizeof(engine_storage)));
+    TEST_ASSERT_EQUAL_UINT32(1u, kek_palette_version(&e));
+
+    for (i = 0; i < 256u; ++i) {
+        custom[i] = rgb((uint8_t)(i & 63u), (uint8_t)((i >> 1u) & 63u), (uint8_t)((i >> 2u) & 63u));
+    }
+
+    kek_set_palette(NULL, custom);
+    kek_set_palette(&e, NULL);
+    kek_set_display_palette(NULL, custom);
+    kek_set_display_palette(&e, NULL);
+    TEST_ASSERT_EQUAL_UINT32(1u, kek_palette_version(&e));
+
+    kek_set_palette(&e, custom);
+    TEST_ASSERT_EQUAL_UINT32(2u, kek_palette_version(&e));
+
+    kek_set_display_palette(&e, KEK_DEFAULT_PALETTE);
+    TEST_ASSERT_EQUAL_UINT32(3u, kek_palette_version(&e));
+}
+
+void test_set_display_palette_updates_palette_without_recomputing_shading(void) {
+    KEK_engine e;
+    KEK_palette_item tinted[256];
+    uint8_t saved_shading[256 * LEVELS];
+    uint8_t expected_shading[256 * LEVELS];
+    unsigned i;
+
+    TEST_ASSERT_TRUE(kek_init(&e, &(KEK_desc){ .width = 16, .height = 16 },
+                              engine_storage, sizeof(engine_storage)));
+
+    for (i = 0; i < 256u; ++i) {
+        tinted[i] = rgb(63, (uint8_t)(i & 15u), 0);
+    }
+
+    memcpy(saved_shading, e.shading_palette, sizeof(saved_shading));
+    kek_set_display_palette(&e, tinted);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY((const uint8_t*)tinted, (const uint8_t*)e.palette,
+                                  (size_t)(256 * sizeof(KEK_palette_item)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(saved_shading, e.shading_palette, sizeof(saved_shading));
+
+    kek_set_palette(&e, tinted);
+    kek_palette_calculate_shading(expected_shading, tinted);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY((const uint8_t*)tinted, (const uint8_t*)e.palette,
+                                  (size_t)(256 * sizeof(KEK_palette_item)));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_shading, e.shading_palette, sizeof(expected_shading));
+    TEST_ASSERT_NOT_EQUAL(0, memcmp(saved_shading, e.shading_palette, sizeof(saved_shading)));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_nearest_finds_every_colour_that_is_in_the_palette);
@@ -198,5 +256,7 @@ int main(void) {
     RUN_TEST(test_shade_picks_the_row_for_the_level);
     RUN_TEST(test_shade_clamps_a_negative_level_to_the_first_row);
     RUN_TEST(test_shade_clamps_a_level_past_the_last_row_to_the_last_row);
+    RUN_TEST(test_palette_version_starts_at_one_and_increments_on_updates);
+    RUN_TEST(test_set_display_palette_updates_palette_without_recomputing_shading);
     return UNITY_END();
 }

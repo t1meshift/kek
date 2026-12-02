@@ -1081,6 +1081,40 @@ void test_the_scissor_bounds_every_path_and_resets_with_the_view(void) {
     TEST_ASSERT_EQUAL_size_t((size_t)w * (size_t)h, inside);
 }
 
+void test_clear_depth_preserves_color_and_allows_further_viewmodel_to_draw(void) {
+    KEK_engine empty = {0};
+    int near_count_before;
+    size_t i;
+
+    kek_clear_depth(NULL);
+    kek_clear_depth(&empty);
+
+    near_square(NEAR_INK);
+    near_count_before = kek_test_frame_count(&e, NEAR_INK);
+    TEST_ASSERT_GREATER_THAN_INT(0, near_count_before);
+    TEST_ASSERT_GREATER_THAN_UINT16(0, e.db[60 * e.w + 60]);
+
+    /* Before clearing depth, a further triangle is occluded by the nearer square. */
+    far_square(FAR_INK);
+    TEST_ASSERT_EQUAL_INT(0, kek_test_frame_count(&e, FAR_INK));
+
+    kek_clear_depth(&e);
+
+    /* Colour pixels remain intact while every depth entry is cleared to 0. */
+    TEST_ASSERT_EQUAL_INT(near_count_before, kek_test_frame_count(&e, NEAR_INK));
+    for (i = 0; i < (size_t)e.w * e.h; ++i) {
+        TEST_ASSERT_EQUAL_UINT16(0, e.db[i]);
+    }
+
+    /* A further triangle (viewmodel) now draws over the cleared depth region,
+       leaving surrounding colour pixels untouched. */
+    flat(vertex(50, 40, 10.f), vertex(90, 40, 10.f), vertex(50, 80, 10.f), FAR_INK);
+    TEST_ASSERT_EQUAL_UINT8(FAR_INK, kek_test_frame_pixel(&e, 55, 45));
+    TEST_ASSERT_GREATER_THAN_UINT16(0, e.db[45 * e.w + 55]);
+    TEST_ASSERT_EQUAL_UINT8(NEAR_INK, kek_test_frame_pixel(&e, 120, 110));
+    kek_test_frame_assert_guards();
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_nearer_surface_wins_drawn_last);
@@ -1127,5 +1161,6 @@ int main(void) {
     RUN_TEST(test_dissolve_past_the_fog_end_writes_nothing);
     RUN_TEST(test_a_dissolved_vertex_blit_writes_nothing);
     RUN_TEST(test_the_scissor_bounds_every_path_and_resets_with_the_view);
+    RUN_TEST(test_clear_depth_preserves_color_and_allows_further_viewmodel_to_draw);
     return UNITY_END();
 }

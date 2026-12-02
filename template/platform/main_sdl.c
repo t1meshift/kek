@@ -36,6 +36,7 @@ typedef struct App {
     FS_AssetProvider storage;
     KEK_engine engine;
     uint32_t palette[256]; /* the engine's 18-bit palette, widened to RGBX8888 */
+    uint32_t palette_version;
     uint64_t next_frame_ticks;
     uint64_t last_update_ticks;
 } App;
@@ -65,13 +66,17 @@ static void app_build_palette(App* app) {
 
 static void app_present(App* app) {
     const KEK_engine* e = &app->engine;
+    uint32_t pv = kek_palette_version(e);
     void* pixels;
     int pitch;
 
-    /* Rebuilt every frame, 256 entries, so a scene that calls kek_set_palette
-       is shown in its new colours. Expanding it straight into the locked
-       texture keeps the copy row-wise, which is what the pitch is for. */
-    app_build_palette(app);
+    /* Rebuild the 256-entry RGBX8888 lookup only when the engine's palette
+       version changes. Expanding it straight into the locked texture keeps the
+       copy row-wise, which is what the pitch is for. */
+    if (pv != app->palette_version) {
+        app_build_palette(app);
+        app->palette_version = pv;
+    }
     if (SDL_LockTexture(app->texture, NULL, &pixels, &pitch)) {
         for (uint16_t y = 0; y < e->h; ++y) {
             const uint8_t* src = e->fb + (size_t)y * e->w;

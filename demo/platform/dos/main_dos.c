@@ -7,8 +7,8 @@
    Mode 13h is exactly the engine's frame: 320x200, one byte a pixel, indexed
    into a 256-colour palette in the VGA DAC's own 0-63 range. Presenting is a
    straight memcpy to 0xA0000 through DJGPP's near-pointer window, and the
-   palette is pushed to it once through ports 0x3C8/0x3C9 with no widening,
-   unlike the SDL backend's RGBX8888 expansion. */
+   palette is pushed through ports 0x3C8/0x3C9 when its version changes, with no
+   widening, unlike the SDL backend's RGBX8888 expansion. */
 #include <crt0.h>
 #include <dos.h>
 #include <dpmi.h>
@@ -50,6 +50,7 @@ int _crt0_startup_flags = _CRT0_FLAG_LOCK_MEMORY;
 typedef struct App {
     FS_AssetProvider assets;
     KEK_engine engine;
+    uint32_t palette_version;
     uint8_t* vga_fb; /* 0xA0000, through the near-pointer window */
     int graphics_mode_set;
     int keyboard_installed;
@@ -76,8 +77,14 @@ static void app_set_video_mode_(uint8_t mode) {
     __dpmi_int(0x10, &regs);
 }
 
-static void app_push_palette_(const App* app) {
+static void app_push_palette_(App* app) {
+    uint32_t pv = kek_palette_version(&app->engine);
     int i;
+
+    if (pv == app->palette_version) {
+        return;
+    }
+    app->palette_version = pv;
 
     outportb(0x3C8, 0);
     for (i = 0; i < 256; ++i) {
@@ -193,6 +200,7 @@ int main(int argc, char** argv) {
             kek_render(&app->engine);
             c = uclock();
             kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);
+            app_push_palette_(app);
             app_present_(app);
             kek_profile_end(&app->engine, KEK_PROFILE_PRESENT);
             t_update += b - a;
@@ -243,6 +251,7 @@ int main(int argc, char** argv) {
         app_profile_frame_(app, frame++);
         kek_render(&app->engine);
         kek_profile_begin(&app->engine, KEK_PROFILE_PRESENT);
+        app_push_palette_(app);
         app_present_(app);
         kek_profile_end(&app->engine, KEK_PROFILE_PRESENT);
     }

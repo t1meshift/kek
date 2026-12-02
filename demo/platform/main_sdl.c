@@ -33,6 +33,7 @@ typedef struct App {
     FS_AssetProvider assets;
     KEK_engine engine;
     uint32_t palette[256]; /* the engine's 18-bit palette, widened to RGBX8888 */
+    uint32_t palette_version;
     uint64_t next_frame_ticks;
     uint64_t last_update_ticks;
 } App;
@@ -63,11 +64,17 @@ static void app_build_palette(App* app) {
 
 static void app_present(App* app) {
     const KEK_engine* e = &app->engine;
+    uint32_t pv = kek_palette_version(e);
     void* pixels;
     int pitch;
 
-    /* Expanding the palette straight into the locked texture keeps the copy
-       row-wise, which is what the pitch is for. */
+    /* Rebuild the 256-entry RGBX8888 lookup only when the engine's palette
+       version changes. Expanding it straight into the locked texture keeps the
+       copy row-wise, which is what the pitch is for. */
+    if (pv != app->palette_version) {
+        app_build_palette(app);
+        app->palette_version = pv;
+    }
     if (SDL_LockTexture(app->texture, NULL, &pixels, &pitch)) {
         for (uint16_t y = 0; y < e->h; ++y) {
             const uint8_t* src = e->fb + (size_t)y * e->w;
@@ -111,7 +118,6 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     fs_asset_provider_init(&app->assets, "./assets/");
     app->engine.assets = &app->assets.base;
     kek_set_scene(&app->engine, DEMO_init_ctx());
-    app_build_palette(app);
 
     if (!SDL_CreateWindowAndRenderer("kek", APP_WINDOW_WIDTH, APP_WINDOW_HEIGHT, window_flags,
                                      &app->window, &app->renderer)) {

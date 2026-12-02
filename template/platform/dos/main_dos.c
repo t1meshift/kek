@@ -6,9 +6,8 @@
    Mode 13h is exactly the engine's frame: 320x200, one byte a pixel, indexed
    into a 256-colour palette in the VGA DAC's own 0-63 range. Presenting is a
    straight memcpy to 0xA0000 through DJGPP's near-pointer window. The palette
-   goes to ports 0x3C8/0x3C9 every frame, as main_sdl.c rebuilds it every
-   frame: a game may change it at any time, and 768 port writes are nothing
-   beside a frame. */
+   goes to ports 0x3C8/0x3C9 only when kek_palette_version changes, avoiding
+   768 port writes per unchanged frame. */
 #include <crt0.h>
 #include <dos.h>
 #include <dpmi.h>
@@ -51,6 +50,7 @@ typedef struct App {
     FS_AssetProvider assets;
     FS_AssetProvider storage;
     KEK_engine engine;
+    uint32_t palette_version;
     uint8_t* vga_fb; /* 0xA0000, through the near-pointer window */
     int graphics_mode_set;
     int keyboard_installed;
@@ -77,8 +77,14 @@ static void app_set_video_mode_(uint8_t mode) {
     __dpmi_int(0x10, &regs);
 }
 
-static void app_push_palette_(const App* app) {
+static void app_push_palette_(App* app) {
+    uint32_t pv = kek_palette_version(&app->engine);
     int i;
+
+    if (pv == app->palette_version) {
+        return;
+    }
+    app->palette_version = pv;
 
     outportb(0x3C8, 0);
     for (i = 0; i < 256; ++i) {

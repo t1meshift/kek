@@ -31,6 +31,10 @@
 /* A spinning cube to pick up, GAME_PICKUP_SIZE across. No model: it is the
    engine's default cube. */
 #define GAME_CLASS_PICKUP "pickup"
+/* A potion to pick up: a sprite (kek_sprite.h) from sprites.ksf standing on
+   the floor at the instance's position, gone when the player touches it. No
+   model. */
+#define GAME_CLASS_POTION "potion"
 /* The square pyramid game.c makes, at the instance's transform, solid as
    the box around it. No model: it is built in code. */
 #define GAME_CLASS_PYRAMID "pyramid"

@@ -188,6 +188,7 @@ static KEK_LevelRoomLight GAME_ROOM_LIGHTS[KEK_LEVEL_ROOMS_MAX];
    (GAME_LEVEL_STEPS_PER_UNIT); the game turns it to face its way. */
 #define GRUNT(x, y, z, px, pz, room) \
     INSTANCE(GAME_CLASS_GRUNT, MODEL_GRUNT, x, y, z, 0.f, 1.f, 1.f, 1.f, room, px, pz)
+#define POTION(x, y, z, room) INSTANCE(GAME_CLASS_POTION, NO_MODEL, x, y, z, 0.f, 1.f, 1.f, 1.f, room, 0, 0)
 #define PICKUP(x, y, z, room) INSTANCE(GAME_CLASS_PICKUP, NO_MODEL, x, y, z, 0.f, 1.f, 1.f, 1.f, room, 0, 0)
 
 static const KEK_FileLevelInstance GAME_INSTANCES[] = {
@@ -204,6 +205,12 @@ static const KEK_FileLevelInstance GAME_INSTANCES[] = {
     PICKUP(0.f, 2.f, 13.f, GAME_ROOM_CORRIDOR),
     PICKUP(5.f, 2.6f, 22.5f, GAME_ROOM_SECOND),
     PICKUP(-6.f, 2.f, 24.f, GAME_ROOM_SECOND),
+    /* Three potions on the floor: in the hall by the pyramid, which hides
+       part of it from the spawn; in the corridor just inside its doorway,
+       whose jamb hides part of it; in the open second room. */
+    POTION(1.2f, 0.f, 0.9f, GAME_ROOM_HALL),
+    POTION(0.85f, 0.f, 7.2f, GAME_ROOM_CORRIDOR),
+    POTION(-1.5f, 1.f, 16.5f, GAME_ROOM_SECOND),
 };
 
 int main(int argc, char** argv) {

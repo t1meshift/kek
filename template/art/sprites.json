@@ -1,0 +1,30 @@
+{
+  "atlas": "sprite_atlas.kif",
+  "transparent": 255,
+  "sprites": [
+    {
+      "name": "dust",
+      "orientation": "facing",
+      "ppm": 40,
+      "pivot": "center",
+      "frames": [
+        {"image": "sprites/dust.png", "cell": [16, 16], "count": 6}
+      ],
+      "clips": [
+        {"name": "puff", "first": 0, "steps": 6, "fps": 14, "loop": false, "directions": 1}
+      ]
+    },
+    {
+      "name": "potion",
+      "orientation": "upright",
+      "ppm": 32,
+      "pivot": "feet",
+      "frames": [
+        {"image": "sprites/potion.png", "cell": [16, 24], "count": 4}
+      ],
+      "clips": [
+        {"name": "glint", "first": 0, "steps": 4, "fps": 4, "loop": true, "directions": 1}
+      ]
+    }
+  ]
+}

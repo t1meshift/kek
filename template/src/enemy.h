@@ -6,6 +6,7 @@
 #include <kek_collide.h>
 #include <kek_entity.h>
 #include <kek_level.h>
+#include <kek_sprite.h>
 
 /* Enemies: grunts with a club, through the engine's entity pass. The engine
    keeps what is drawn — model, transform, clip, what hangs on which tag — in
@@ -14,7 +15,8 @@
 
    A grunt patrols between two points until it sees the player, walks up to
    them and swings; the swing's "hit" event lands the blow, its "step" events
-   kick up dust. F strikes the grunt in front of the player, which plays its
+   kick up dust, a sprite (kek_sprite.h) that plays its clip once and is
+   gone. F strikes the grunt in front of the player, which plays its
    death and stays down. */
 
 #define GAME_ENEMIES_MAX 4
@@ -33,26 +35,25 @@ typedef struct GAME_Enemy {
     int heading_to;       /* walking towards `to` rather than `from` */
 } GAME_Enemy;
 
-/* Dust where a foot came down: a small box that shrinks away. */
-typedef struct GAME_Puff {
-    KEK_FVec3 at;
-    float age;            /* seconds; past GAME_PUFF_LIFE it is gone */
-} GAME_Puff;
-
 typedef struct GAME_Enemies {
-    KEK_ModelHandle club, puff;
+    KEK_ModelHandle club;
     KEK_Entity entities[GAME_ENEMIES_MAX];
     GAME_Enemy enemies[GAME_ENEMIES_MAX];
-    GAME_Puff puffs[GAME_PUFFS_MAX];
-    int next_puff;
+    /* Dust where a foot came down: sprites of `effects`' "dust", facing the
+       camera and dithered, playing "puff" once. A slot with no set is free;
+       one whose clip has finished is freed by the update. */
+    const KEK_SpriteSet* effects;
+    KEK_Sprite puffs[GAME_PUFFS_MAX];
+    int next_puff;           /* the slot taken when all are busy: the next in turn */
     int hits;             /* blows that landed on the player */
     float flash;          /* seconds left of the red border after a blow */
 } GAME_Enemies;
 
-/* Loads the club from assets/ and makes the dust. Returns 0 if the club is
-   missing; spawning then does nothing, and the game runs on without
-   enemies. Every slot starts empty. */
-int game_enemies_load(GAME_Enemies* g, KEK_engine* e);
+/* Loads the club from assets/ and takes the sprites the dust is made of
+   from `effects`, which has to outlive the enemies (a set without "dust"
+   makes no dust). Returns 0 if the club is missing; spawning then does
+   nothing, and the game runs on without enemies. Every slot starts empty. */
+int game_enemies_load(GAME_Enemies* g, KEK_engine* e, const KEK_SpriteSet* effects);
 
 /* A grunt, the model `grunt` (the level's instance has it loaded), standing
    at `from`, patrolling to `to` and back. Returns 0 when there is no slot,

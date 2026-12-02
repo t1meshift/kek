@@ -83,7 +83,7 @@ frames, so a walk from the spawn to elsewhere shows both.
 | `src/level.c` | The level: rooms of brushes (boxes), drawn and solid at once, joined by portals, and the instances placed in it. Not part of the game: the source of `game_level_export`, which the build runs to write `level.klf` |
 | `src/level.h` | What the game and the exporter agree on: room and portal indices, instance class names and what their params mean |
 | `src/player.c` | First-person player: walk, run, jump, climb steps, camera |
-| `src/enemy.c` | Grunts with clubs through the entity pass: patrol, chase, swing, die |
+| `src/enemy.c` | Grunts with clubs through the entity pass: patrol, chase, swing, die; their dust, a sprite |
 | `platform/main_sdl.c` | Window, keyboard, pacing. SDL3 |
 | `platform/main_headless.c` | The headless runner above |
 | `platform/dos/` | DOS: VGA mode 13h and the keyboard straight to the hardware, for a 486 or a Pentium, and the profiler's clock. `game_dos` in a DJGPP build, below |
@@ -93,7 +93,7 @@ frames, so a walk from the spawn to elsewhere shows both.
 | `platform/model_view.c` | `game_model_view`: one `.kmf` as the engine draws it, eight sides or a clip's frames on one PNG, `--attach` for what it holds |
 | `ART_DIRECTION.md` | The game's look: palette roles, budgets, shapes. Fill it in before making models |
 | `.claude/skills/kek-models/` | How to make a model in Blender (through its MCP server) and get it into the game |
-| `art/` | Sources: `.blend` files, kept next to the game (create it) |
+| `art/` | Sources, kept next to the game: `.blend` files (create it), and `make_sprites.py` with `sprites.json` and `sprites/*.png`, which draw and convert the sprites in `assets/sprites.ksf` |
 | `assets/` | Copied next to the executables on every build, with the `level.klf` the build wrote |
 
 New `.c` files go into `game_core` in `CMakeLists.txt`. Nothing under `src/`
@@ -390,9 +390,9 @@ In it:
   room's, and in its room's fog (grunts in `enemy.c`); for things that are
   not entities, `kek_level_light_room(e, &level, room)` and
   `kek_level_fog_room(e, &level, room)` before the draw and the old
-  `e->light` back after (pickups and pyramids in `game.c`; dust in
-  `enemy.c` finds its room with `kek_level_locate`). A level with no bake
-  keeps the light set in `enter`.
+  `e->light` back after (pickups and pyramids in `game.c`; sprites, below, do it themselves in
+  `kek_sprite_draw_level`). A level with no bake keeps the light set in
+  `enter`.
 - Only four shading levels exist with the default palette: gradients are
   dither between them, smooth from a distance, a fine pattern close up.
   Warm materials go grey-blue in the dark rows until the game has a palette
@@ -496,6 +496,70 @@ grunts that patrol, chase, swing and die (F strikes), each in its room. For one 
 the entity pass, `kek_anim.h` has the pieces: `kek_anim_step`,
 `kek_anim_frame`, `kek_3d_draw_model_frame`, and `kek_anim_tag` for where
 to draw a held model.
+
+## Sprites
+
+A sprite (`kek_sprite.h`) is a picture from an atlas drawn at a point in the
+world, scaled by its distance, hidden by what is nearer and shaded and fogged
+as its room is: dust, sparks, smoke, muzzle flashes, barrels, bushes, torches,
+pickups, and Doom-style enemies with eight views. It is one scaled rectangle
+of pixels at one depth, so it costs a divide, not two triangles' setup and
+a transform: **for anything that is a flat picture, use a sprite, not a
+model**. A model is for what has to be seen from every side and turn with the
+camera in 3D, or move its parts: the grunt and its club.
+
+**Making them.** Paint frames as PNGs in palette colours (alpha 0 is
+nothing), describe them in a JSON, and convert with kek's
+`scripts/sprite_to_ksf.py`: sprites, frames (a PNG, a rectangle of a sheet, a
+strip of cells, or another frame mirrored), each frame's pivot (`"feet"` for
+what stands, `"center"` for an effect), clips (`first`, `steps`, `fps`,
+`loop`, `directions` 1 or 8, events), pixels to a metre (`ppm`: the world
+size) and `orientation`: `upright` stands on the world's vertical (turning
+only about Y), `facing` is always square to the screen. The converter packs
+the frames on a 4-pixel grid into one power-of-two atlas, quantises to the
+engine's palette as `bmp_to_kif.py` does and writes `assets/x.ksf` and the
+atlas it names. `art/make_sprites.py` is the template's whole pipeline: it
+draws `dust` and `potion` with Pillow and runs the converter; run it again
+after changing it, `python3 art/make_sprites.py` (`--kek DIR` or `$KEK_DIR`
+names kek's tree). Keep the atlas small: it is in the arena.
+
+**Using them.** A `KEK_SpriteSet` is the file's contents, a value in a scene
+struct like the level; the atlas is a KIF loaded by name, so it lives by arena
+marks as textures do (a set after the release of its mark draws nothing). A
+`KEK_Sprite` is one in the world: the set, which sprite, a position (its
+pivot), `yaw` for eight-view ones, `scale`, a clip and `flags`
+(`KEK_SPRITE_HIDDEN`, `_FULLBRIGHT` for flashes, `_DITHER_50` and `_DITHER_25`
+translucency by a screen-space dither, `_UPRIGHT`/`_FACING` to override the
+orientation). The array is the game's, and an empty slot (no set) is skipped:
+
+```c
+KEK_SpriteSet effects;  KEK_Sprite puffs[8];             /* in the scene struct */
+kek_file_sprite_load(e, "sprites.ksf", &effects);        /* after the arena mark */
+kek_sprite_init(&puffs[i], &effects, kek_sprite_set_find(&effects, "dust"), at);
+kek_sprite_play(&puffs[i], "puff");  puffs[i].flags = KEK_SPRITE_DITHER_50;
+/* update: */ kek_sprite_step(puffs, 8, dt_seconds, events, 8);  /* events like entities' */
+              if (puffs[i].anim.finished) puffs[i].set = 0;      /* gone */
+/* render, after kek_level_draw, before the sky: */
+              kek_sprite_draw_level(e, puffs, 8, &level);
+```
+
+`kek_sprite_draw_level` lights each sprite by its room's baked brightness
+and fogs it by its room's mode, as `kek_entity_draw_level` does, so a sprite
+has to know its room (`sprite.room`, from `kek_level_locate`; none is always
+drawn); `kek_sprite_draw_seen` skips unseen rooms only, `kek_sprite_draw`
+draws all. `enemy.c`'s dust (a facing, half-dithered puff that plays once on a
+grunt's `step` event and frees its slot) and `game.c`'s potions (an upright
+sprite on the floor: `kek_aabb_overlap` against the player's body, then its
+slot is cleared) are the two patterns.
+
+Limits worth knowing: a sprite is drawn at **one depth**, its pivot's, nudged
+a quarter of its width nearer so that its feet stay out of the floor; it does
+not intersect walls. An upright sprite under a pitched camera is shortened by
+where its top and bottom project to but stays vertical on screen (it does not
+lean). A set holds 16 sprites, 256 frames, 64 clips and 64 events. Fully
+fogged and behind-the-near-plane sprites are dropped, not cut. A
+translucent sprite writes no depth. The light's direction does not matter to
+one, only the room's brightness.
 
 ## What the engine does not have yet
 

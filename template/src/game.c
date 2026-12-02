@@ -23,6 +23,8 @@ a kek built with KEK_PROFILE, and F6 splits the triangles' time into setup, edge
 #include <kek_collide.h>
 #include <kek_file_image.h>
 #include <kek_file_level.h>
+#include <kek_file_sprite.h>
+#include <kek_sprite.h>
 #include <kek_model.h>
 #include <string.h>
 #include "enemy.h"
@@ -47,6 +49,7 @@ static const char* const GAME_SKY_FACES[KEK_SKY_FACES] = {
 #define GAME_INSTANCES_MAX 32
 #define GAME_PICKUPS_MAX 8
 #define GAME_PYRAMIDS_MAX 4
+#define GAME_POTIONS_MAX 4
 #define GAME_PICKUP_SIZE 0.5f
 
 typedef struct GAME_Pickup {
@@ -85,6 +88,13 @@ typedef struct GAME_MainScene {
     GAME_Pickup pickups[GAME_PICKUPS_MAX];
     int pickups_count;
     GAME_Enemies enemies;
+    /* Sprites (kek_sprite.h): the set from assets/sprites.ksf, which the
+       dust and the potions are drawn from, and the potions standing in the
+       level. A taken potion's slot has no set. */
+    KEK_SpriteSet sprites;
+    KEK_Sprite potions[GAME_POTIONS_MAX];
+    int potions_count;
+    int potions_taken;
     int taken;
     float elapsed;
     /* What the crosshair is on, for the HUD: a distance, or < 0 for nothing. */
@@ -170,9 +180,13 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
     s->pyramid = game_make_pyramid_(e);
     s->pyramids_count = 0;
     s->pickups_count = 0;
-    /* The grunts' clubs and dust. Without assets/club.kmf there are no
+    /* The sprites, then the grunts' clubs and dust. A set that does not load
+       is empty: no dust, no potions. Without assets/club.kmf there are no
        grunts. */
-    (void)game_enemies_load(&s->enemies, e);
+    (void)kek_file_sprite_load(e, "sprites.ksf", &s->sprites);
+    s->potions_count = 0;
+    s->potions_taken = 0;
+    (void)game_enemies_load(&s->enemies, e, &s->sprites);
 
     /* What each instance is, by its class; the file says where. */
     for (uint16_t i = 0; i < s->instances_count; ++i) {
@@ -190,6 +204,12 @@ static void game_main_enter_(KEK_scene* scene, KEK_engine* e) {
             p->taken = 0;
             p->room = in->room;
             ++s->pickups_count;
+        } else if (strcmp(in->class_name, GAME_CLASS_POTION) == 0 && s->potions_count < GAME_POTIONS_MAX
+                   && kek_sprite_set_find(&s->sprites, "potion") >= 0) {
+            KEK_Sprite* p = &s->potions[s->potions_count++];
+            kek_sprite_init(p, &s->sprites, (uint16_t)kek_sprite_set_find(&s->sprites, "potion"), t.position);
+            (void)kek_sprite_play(p, "glint");
+            p->room = in->room;
         } else if (strcmp(in->class_name, GAME_CLASS_PYRAMID) == 0 && s->pyramids_count < GAME_PYRAMIDS_MAX) {
             /* It blocks as the box around its base turned by its yaw. */
             float c = fabsf(cosf(t.rotation.y)), sn = fabsf(sinf(t.rotation.y));
@@ -220,7 +240,17 @@ static void game_main_exit_(KEK_scene* scene, KEK_engine* e) {
     kek_arena_release(e, s->mark);
     s->level.rooms_count = 0;
     s->instances_count = 0;
+    /* The atlas went with the mark; the sprites that point at the set go too. */
+    memset(&s->sprites, 0, sizeof s->sprites);
+    memset(&s->enemies, 0, sizeof s->enemies);
+    s->potions_count = 0;
     s->pyramid = KEK_MODEL_HANDLE_INVALID;
+}
+
+/* A potion is 0.5 wide and 0.75 high, standing on its position. */
+static KEK_AABB game_potion_box_(const KEK_Sprite* p) {
+    return kek_aabb_around((KEK_FVec3){p->position.x, p->position.y + 0.375f, p->position.z},
+                           (KEK_FVec3){0.25f, 0.375f, 0.25f});
 }
 
 static KEK_AABB game_pickup_box_(const GAME_Pickup* p) {
@@ -241,6 +271,17 @@ static void game_main_update_(KEK_scene* scene, KEK_engine* e, float dt) {
         if (!p->taken && kek_aabb_overlap(s->player.body, game_pickup_box_(p))) {
             p->taken = 1;
             ++s->taken;
+        }
+    }
+
+    /* The potions glint; one the player touches is picked up, and its slot
+       is empty, so nothing draws or steps it. */
+    (void)kek_sprite_step(s->potions, (uint16_t)s->potions_count, t, 0, 0);
+    for (int i = 0; i < s->potions_count; ++i) {
+        KEK_Sprite* p = &s->potions[i];
+        if (p->set && kek_aabb_overlap(s->player.body, game_potion_box_(p))) {
+            p->set = 0;
+            ++s->potions_taken;
         }
     }
 
@@ -451,6 +492,9 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
         e->light = light;
         if (!(s->off & GAME_OFF_THINGS)) {
             game_enemies_draw(&s->enemies, e, &s->level);
+            /* Sprites after the world and before the sky, which fills what
+               is left; each in its room's light and fog. */
+            kek_sprite_draw_level(e, s->potions, (uint16_t)s->potions_count, &s->level);
         }
         /* Last of the 3D: it fills only what nothing above drew, so it
            costs the sky that shows, and no background has to be cleared to
@@ -486,7 +530,8 @@ static void game_main_render_(KEK_scene* scene, KEK_engine* e) {
     if (s->debug != GAME_DEBUG_OFF) {
         game_debug_rooms_(s, e);
     }
-    (void)snprintf(hud, sizeof hud, "cubes %d/%d  hits taken %d", s->taken, s->pickups_count, s->enemies.hits);
+    (void)snprintf(hud, sizeof hud, "cubes %d/%d  potions %d  hits taken %d", s->taken, s->pickups_count,
+                   s->potions_taken, s->enemies.hits);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){4, 4}, hud, s->taken == s->pickups_count ? 14 : 15);
     (void)snprintf(hud, sizeof hud, "%4.1f fps", s->fps);
     kek_2d_text_5x8(e, &KEK_FONT_DEFAULT_5X8, (KEK_IVec2){e->w - 4 - 6 * 8, 4}, hud, 15);

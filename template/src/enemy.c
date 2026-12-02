@@ -21,25 +21,47 @@ patrol is the level's: its "grunt" instances, whose model is grunt.kmf.
 #define GAME_ENEMY_EYE 1.5f
 #define GAME_STRIKE_REACH 2.5f      /* the player's blow */
 #define GAME_STRIKE_CONE 0.8f       /* cosine: within about 37 degrees of straight ahead */
-#define GAME_PUFF_LIFE 0.4f
-#define GAME_PUFF_SIZE 0.25f
+#define GAME_PUFF_RISE 0.12f        /* the middle of a puff's picture, above the foot that kicked it up */
 
 static const KEK_Transform3D GAME_NOWHERE = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, {1.f, 1.f, 1.f}};
 
-int game_enemies_load(GAME_Enemies* g, KEK_engine* e) {
-    /* Dust is one box in a flat grey; a brush is the shortest way to a box. */
-    static const KEK_Brush puff = {{{-0.5f, 0.f, -0.5f}, {0.5f, 1.f, 0.5f}}, 26, 0};
-
+int game_enemies_load(GAME_Enemies* g, KEK_engine* e, const KEK_SpriteSet* effects) {
+    /* The puffs start free: a zeroed sprite has no set. */
     memset(g, 0, sizeof(*g));
     for (int i = 0; i < GAME_ENEMIES_MAX; ++i) {
         kek_entity_init(&g->entities[i], KEK_MODEL_HANDLE_INVALID, GAME_NOWHERE);
     }
-    for (int i = 0; i < GAME_PUFFS_MAX; ++i) {
-        g->puffs[i].age = GAME_PUFF_LIFE;
-    }
+    g->effects = effects;
     g->club = kek_file_model_load(e, "club.kmf");
-    g->puff = kek_brush_model(e, &puff, 1, KEK_TEXTURE_HANDLE_INVALID, 1.f);
     return g->club != KEK_MODEL_HANDLE_INVALID;
+}
+
+/* Dust at the foot that came down: the first free slot, else the next in
+   turn, which is the one that has been playing longest. It keeps the room it
+   is in for the level pass's light and fog. */
+static void game_enemies_puff_(GAME_Enemies* g, const KEK_Level* level, KEK_FVec3 foot) {
+    int dust = kek_sprite_set_find(g->effects, "dust");
+    int slot = -1;
+    KEK_Sprite* p;
+
+    if (dust < 0) {
+        return;
+    }
+    for (int i = 0; i < GAME_PUFFS_MAX && slot < 0; ++i) {
+        if (!g->puffs[i].set) {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        slot = g->next_puff;
+        g->next_puff = (g->next_puff + 1) % GAME_PUFFS_MAX;
+    }
+    p = &g->puffs[slot];
+    kek_sprite_init(p, g->effects, (uint16_t)dust, (KEK_FVec3){foot.x, foot.y + GAME_PUFF_RISE, foot.z});
+    (void)kek_sprite_play(p, "puff");
+    /* Dust is seen through: half of its pixels, in a pattern. */
+    p->flags = KEK_SPRITE_DITHER_50;
+    p->room = kek_level_locate(level, foot, KEK_LEVEL_ROOM_NONE);
 }
 
 /* Turned so that its front, +Z, points along (dx, dz). */
@@ -196,8 +218,7 @@ void game_enemies_update(GAME_Enemies* g, KEK_engine* e, const KEK_Level* level,
         const KEK_Entity* ent = &g->entities[events[k].entity];
         const char* name = events[k].event.name;
         if (strcmp(name, "step") == 0) {
-            g->puffs[g->next_puff] = (GAME_Puff){ent->transform.position, 0.f};
-            g->next_puff = (g->next_puff + 1) % GAME_PUFFS_MAX;
+            game_enemies_puff_(g, level, ent->transform.position);
         } else if (strcmp(name, "hit") == 0
                    && game_flat_distance_(ent->transform.position, player_feet) < GAME_ENEMY_HIT_REACH) {
             ++g->hits;
@@ -205,9 +226,11 @@ void game_enemies_update(GAME_Enemies* g, KEK_engine* e, const KEK_Level* level,
         }
     }
 
+    /* Dust plays once and is gone: its slot is free when the clip is done. */
+    (void)kek_sprite_step(g->puffs, GAME_PUFFS_MAX, t, 0, 0);
     for (int i = 0; i < GAME_PUFFS_MAX; ++i) {
-        if (g->puffs[i].age < GAME_PUFF_LIFE) {
-            g->puffs[i].age += t;
+        if (g->puffs[i].set && g->puffs[i].anim.finished) {
+            g->puffs[i].set = 0;
         }
     }
     if (g->flash > 0.f) {
@@ -246,21 +269,9 @@ int game_enemies_strike(GAME_Enemies* g, KEK_engine* e, KEK_FVec3 eye, KEK_FVec3
 }
 
 void game_enemies_draw(const GAME_Enemies* g, KEK_engine* e, const KEK_Level* level) {
-    KEK_model* puff = kek_model_get(e, g->puff);
-    uint8_t fog_mode = e->light.fog_mode;
-
     /* The grunts the level saw, each in its room's baked light and fog. */
     kek_entity_draw_level(e, g->entities, GAME_ENEMIES_MAX, level);
-    for (int i = 0; puff && i < GAME_PUFFS_MAX; ++i) {
-        const GAME_Puff* p = &g->puffs[i];
-        float s = GAME_PUFF_SIZE * (1.f - p->age / GAME_PUFF_LIFE);
-        if (p->age < GAME_PUFF_LIFE) {
-            /* Dust keeps no room of its own: found where it is, for its
-               fog, so that a puff across the open room dissolves into the
-               sky as the grunt that kicked it up does. */
-            (void)kek_level_fog_room(e, level, kek_level_locate(level, p->at, KEK_LEVEL_ROOM_NONE));
-            kek_3d_draw_model(e, puff, (KEK_Transform3D){p->at, {0.f, p->age * 4.f, 0.f}, {s, s * 0.6f, s}});
-        }
-    }
-    kek_3d_set_fog_mode(e, (KEK_FogMode)fog_mode);
+    /* The dust in the rooms seen, in theirs: a puff across the open room
+       dissolves into the sky as the grunt that kicked it up does. */
+    kek_sprite_draw_level(e, g->puffs, GAME_PUFFS_MAX, level);
 }

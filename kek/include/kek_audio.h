@@ -201,6 +201,13 @@ uint32_t kek_audio_active_voices(const KEK_Audio* audio);
    it does not matter how they are split across calls. */
 void kek_audio_mix(KEK_Audio* audio, void* out_buffer, uint32_t frames);
 
+/* Advances active voices and tracker music by frames output frames without
+   mixing or writing audio samples (the same clock advancement muted mixing
+   performs). For platform backends recovering from a buffer underrun so song
+   tempo and voice timing stay locked to real time. Safe with NULL audio or
+   frames == 0. */
+void kek_audio_skip(KEK_Audio* audio, uint32_t frames);
+
 #ifdef __cplusplus
 }
 #endif

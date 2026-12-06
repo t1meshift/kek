@@ -830,6 +830,76 @@ static void test_f00_stops_the_song(void) {
     TEST_ASSERT_EQUAL_INT(0, kek_music_is_playing(&audio));
 }
 
+static void test_skip_matches_mix_across_effects_fade_and_pause(void) {
+    static uint8_t reference[20000u * 4u];
+    static uint8_t resumed[6000u * 4u];
+    static const int16_t sfx_pcm[4] = { 4000, 8000, -4000, -8000 };
+    KEK_AudioSettings st = audio.settings;
+    KEK_Sound sfx;
+    KEK_VoiceHandle hv;
+
+    put(0u, 0u, 0u, NOTE_C2, 1u, 0u, 0x37u);
+    put(0u, 1u, 1u, NOTE_E2, 1u, 4u, 0x4Fu);
+    put(0u, 2u, 2u, NOTE_C3, 2u, 3u, 0x10u);
+    put(0u, 3u, 3u, NOTE_C2, 1u, 0xFu, 140u);
+    put(0u, 4u, 0u, 0u, 0u, 0xAu, 0x03u);
+
+    /* Continuous reference: 20,000 frames with a fade starting at frame 2000. */
+    kek_music_play(&audio, &song, 0u, 1);
+    mix(2000u);
+    memcpy(reference, buf, (size_t)2000u * 4u);
+    kek_music_fade(&audio, 50u, 400u, 0);
+    mix(18000u);
+    memcpy(reference + (size_t)2000u * 4u, buf, (size_t)18000u * 4u);
+
+    /* Mix 2000, skip 12000 in uneven splits, then mix the remaining 6000:
+       the resumed audio must match the reference stream byte-for-byte. */
+    kek_audio_init(&audio, &st);
+    kek_music_play(&audio, &song, 0u, 1);
+    mix(2000u);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(reference, buf, 2000u * 4u);
+    kek_music_fade(&audio, 50u, 400u, 0);
+    kek_audio_skip(&audio, 137u);
+    kek_audio_skip(&audio, 4863u);
+    kek_audio_skip(&audio, 7000u);
+    kek_audio_mix(&audio, resumed, 6000u);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(reference + (size_t)14000u * 4u, resumed, sizeof(resumed));
+
+    /* Muted kek_audio_skip advances identically and does not lose song clock. */
+    kek_audio_init(&audio, &st);
+    kek_music_play(&audio, &song, 0u, 1);
+    mix(2000u);
+    kek_music_fade(&audio, 50u, 400u, 0);
+    st.enabled = 0u;
+    kek_audio_configure(&audio, &st);
+    kek_audio_skip(&audio, 12000u);
+    st.enabled = 1u;
+    kek_audio_configure(&audio, &st);
+    kek_audio_mix(&audio, resumed, 6000u);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(reference + (size_t)14000u * 4u, resumed, sizeof(resumed));
+
+    /* Paused music stays frozen during kek_audio_skip while SFX voices still advance. */
+    memset(&sfx, 0, sizeof(sfx));
+    sfx.data = (const uint8_t*)sfx_pcm;
+    sfx.byte_size = sizeof(sfx_pcm);
+    sfx.sample_count = 4u;
+    sfx.sample_rate = 22050u;
+    sfx.codec = KEK_SOUND_PCM16;
+
+    kek_audio_init(&audio, &st);
+    kek_music_play(&audio, &song, 0u, 1);
+    mix(2000u);
+    kek_music_pause(&audio);
+    hv = kek_audio_play(&audio, &sfx, 1.f, 0.f, 1.f, 0);
+    TEST_ASSERT_TRUE(kek_audio_is_playing(&audio, hv));
+    kek_audio_skip(&audio, 5000u);
+    TEST_ASSERT_FALSE(kek_audio_is_playing(&audio, hv));
+    kek_music_resume(&audio);
+    kek_music_fade(&audio, 50u, 400u, 0);
+    kek_audio_mix(&audio, resumed, 6000u);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(reference + (size_t)2000u * 4u, resumed, sizeof(resumed));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_calls_are_safe_without_audio_and_refuse_bad_songs);
@@ -863,5 +933,6 @@ int main(void) {
     RUN_TEST(test_muted_mixer_keeps_the_song_clock);
     RUN_TEST(test_output_rate_change_keeps_timing_in_frames);
     RUN_TEST(test_f00_stops_the_song);
+    RUN_TEST(test_skip_matches_mix_across_effects_fade_and_pause);
     return UNITY_END();
 }

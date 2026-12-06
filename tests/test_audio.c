@@ -178,6 +178,8 @@ static void test_null_safety(void) {
     kek_audio_mix(NULL, buf, 4u);
     kek_audio_mix(&audio, NULL, 4u);
     kek_audio_mix(&audio, buf, 0u);
+    kek_audio_skip(NULL, 4u);
+    kek_audio_skip(&audio, 0u);
 }
 
 static void test_codecs_formats_panning_resampling_and_mute(void) {
@@ -422,6 +424,89 @@ static void test_handles_stealing_and_clamping(void) {
     TEST_ASSERT_EQUAL_UINT8(255u, out[0]);
 }
 
+static void test_skip_advances_voices_identically_to_mix(void) {
+    static const uint8_t pcm8_bytes[8] = { 128u, 160u, 200u, 250u, 100u, 40u, 10u, 128u };
+    static const uint8_t pcm16_bytes[16] = {
+        0x00u, 0x10u, 0x00u, 0x20u, 0x00u, 0x30u, 0x00u, 0x40u,
+        0x00u, 0xD0u, 0x00u, 0xE0u, 0x00u, 0xF0u, 0x00u, 0x08u
+    };
+    /* IMA-ADPCM: 8 samples -> initial_pred=500, step_idx=15, reserved=0, 4 nibble bytes */
+    static const uint8_t adpcm_bytes[8] = {
+        0xF4u, 0x01u, 15u, 0u, 0x37u, 0xA2u, 0x5Cu, 0x18u
+    };
+    static KEK_Audio ref_audio;
+    static KEK_Audio skip_audio;
+    static uint8_t ref_discard[600u * 4u];
+    static uint8_t ref_tail[64u * 4u];
+    static uint8_t skip_tail[64u * 4u];
+    KEK_Sound s8, s16, sadp;
+    KEK_AudioSettings cfg = kek_audio_settings_default();
+    KEK_VoiceHandle h_ref_oneshot, h_skip_oneshot;
+    KEK_VoiceHandle h_ref_loop, h_skip_loop;
+    KEK_VoiceHandle h_ref_adp, h_skip_adp;
+
+    cfg.sfx_volume = 100u;
+    cfg.sample_rate = 22050u;
+    cfg.channels = 2u;
+    cfg.bits = 16u;
+    kek_audio_init(&ref_audio, &cfg);
+    kek_audio_init(&skip_audio, &cfg);
+
+    memset(&s8, 0, sizeof(s8));
+    s8.data = pcm8_bytes;
+    s8.byte_size = sizeof(pcm8_bytes);
+    s8.sample_count = 8u;
+    s8.sample_rate = 22050u;
+    s8.codec = KEK_SOUND_PCM8;
+
+    s16 = make_pcm16_sound(pcm16_bytes, 8u, 11025u);
+
+    memset(&sadp, 0, sizeof(sadp));
+    sadp.data = adpcm_bytes;
+    sadp.byte_size = sizeof(adpcm_bytes);
+    sadp.sample_count = 8u;
+    sadp.sample_rate = 22050u;
+    sadp.codec = KEK_SOUND_IMA_ADPCM;
+
+    /* Non-looping PCM8 (expires during skip), looping resampled PCM16, looping ADPCM */
+    h_ref_oneshot = kek_audio_play(&ref_audio, &s8, 0.8f, -0.5f, 1.f, 0);
+    h_skip_oneshot = kek_audio_play(&skip_audio, &s8, 0.8f, -0.5f, 1.f, 0);
+    h_ref_loop = kek_audio_play(&ref_audio, &s16, 0.6f, 0.4f, 1.3f, 1);
+    h_skip_loop = kek_audio_play(&skip_audio, &s16, 0.6f, 0.4f, 1.3f, 1);
+    h_ref_adp = kek_audio_play(&ref_audio, &sadp, 0.7f, 0.f, 1.f, 1);
+    h_skip_adp = kek_audio_play(&skip_audio, &sadp, 0.7f, 0.f, 1.f, 1);
+
+    /* Advance 3 frames in common, then skip 517 frames (crossing chunk and loop wraps). */
+    kek_audio_mix(&ref_audio, ref_discard, 3u);
+    kek_audio_mix(&skip_audio, ref_discard, 3u);
+
+    kek_audio_mix(&ref_audio, ref_discard, 517u);
+    kek_audio_skip(&skip_audio, 200u);
+    kek_audio_skip(&skip_audio, 317u);
+
+    TEST_ASSERT_FALSE(kek_audio_is_playing(&ref_audio, h_ref_oneshot));
+    TEST_ASSERT_FALSE(kek_audio_is_playing(&skip_audio, h_skip_oneshot));
+    TEST_ASSERT_TRUE(kek_audio_is_playing(&ref_audio, h_ref_loop));
+    TEST_ASSERT_TRUE(kek_audio_is_playing(&skip_audio, h_skip_loop));
+    TEST_ASSERT_TRUE(kek_audio_is_playing(&ref_audio, h_ref_adp));
+    TEST_ASSERT_TRUE(kek_audio_is_playing(&skip_audio, h_skip_adp));
+
+    kek_audio_mix(&ref_audio, ref_tail, 64u);
+    kek_audio_mix(&skip_audio, skip_tail, 64u);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(ref_tail, skip_tail, sizeof(ref_tail));
+
+    /* Skipping while muted advances identically to unmuted skipping. */
+    cfg.enabled = 0u;
+    kek_audio_configure(&skip_audio, &cfg);
+    kek_audio_mix(&ref_audio, ref_discard, 100u);
+    kek_audio_skip(&skip_audio, 100u);
+    cfg.enabled = 1u;
+    kek_audio_configure(&skip_audio, &cfg);
+    kek_audio_mix(&ref_audio, ref_tail, 64u);
+    kek_audio_mix(&skip_audio, skip_tail, 64u);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(ref_tail, skip_tail, sizeof(ref_tail));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_settings_defaults_version_and_ini_round_trip);
@@ -429,5 +514,6 @@ int main(void) {
     RUN_TEST(test_codecs_formats_panning_resampling_and_mute);
     RUN_TEST(test_3d_spatialization_rolloff_and_listener_turn);
     RUN_TEST(test_handles_stealing_and_clamping);
+    RUN_TEST(test_skip_advances_voices_identically_to_mix);
     return UNITY_END();
 }

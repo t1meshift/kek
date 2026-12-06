@@ -940,6 +940,18 @@ static void kek_audio_mix_voice_(KEK_AudioVoice* v, int32_t* accum, uint32_t fra
     }
 }
 
+void kek_audio_skip(KEK_Audio* audio, uint32_t frames) {
+    if (!audio || frames == 0u) {
+        return;
+    }
+    for (uint32_t i = 0u; i < KEK_AUDIO_VOICES_MAX; ++i) {
+        if (audio->voices[i].active) {
+            kek_audio_advance_voice_(&audio->voices[i], frames);
+        }
+    }
+    kek_music_skip_(audio, frames);
+}
+
 void kek_audio_mix(KEK_Audio* audio, void* out_buffer, uint32_t frames) {
     uint32_t out_channels;
     uint32_t out_bits;
@@ -957,60 +969,52 @@ void kek_audio_mix(KEK_Audio* audio, void* out_buffer, uint32_t frames) {
     out_bytes = (uint8_t*)out_buffer;
     remaining = frames;
 
-    if (audio->settings.enabled) {
-        kek_audio_update_all_gains_(audio);
+    if (!audio->settings.enabled) {
+        memset(out_bytes, out_bits == 8u ? 128 : 0, (size_t)frames * bytes_per_frame);
+        kek_audio_skip(audio, frames);
+        return;
     }
+
+    kek_audio_update_all_gains_(audio);
 
     while (remaining > 0u) {
         uint32_t chunk = (remaining > KEK_AUDIO_MIX_CHUNK) ? KEK_AUDIO_MIX_CHUNK : remaining;
         int32_t accum[KEK_AUDIO_MIX_CHUNK * 2u];
+        uint32_t total_samples = chunk * out_channels;
 
-        if (!audio->settings.enabled) {
-            size_t chunk_bytes = (size_t)chunk * bytes_per_frame;
-            memset(out_bytes, out_bits == 8u ? 128 : 0, chunk_bytes);
-            for (uint32_t i = 0u; i < KEK_AUDIO_VOICES_MAX; ++i) {
-                if (audio->voices[i].active) {
-                    kek_audio_advance_voice_(&audio->voices[i], chunk);
-                }
+        memset(accum, 0, (size_t)total_samples * sizeof(int32_t));
+        kek_music_mix_(audio, accum, chunk, out_channels);
+        for (uint32_t i = 0u; i < KEK_AUDIO_VOICES_MAX; ++i) {
+            KEK_AudioVoice* v = &audio->voices[i];
+            if (!v->active) {
+                continue;
             }
-            kek_music_skip_(audio, chunk);
-        } else {
-            uint32_t total_samples = chunk * out_channels;
-
-            memset(accum, 0, (size_t)total_samples * sizeof(int32_t));
-            kek_music_mix_(audio, accum, chunk, out_channels);
-            for (uint32_t i = 0u; i < KEK_AUDIO_VOICES_MAX; ++i) {
-                KEK_AudioVoice* v = &audio->voices[i];
-                if (!v->active) {
-                    continue;
-                }
-                if (v->gain_l == 0 && v->gain_r == 0) {
-                    kek_audio_advance_voice_(v, chunk);
-                } else {
-                    kek_audio_mix_voice_(v, accum, chunk, out_channels);
-                }
-            }
-
-            if (out_bits == 16u) {
-                for (uint32_t i = 0u; i < total_samples; ++i) {
-                    int32_t s = accum[i];
-                    if (s < -32768) {
-                        s = -32768;
-                    } else if (s > 32767) {
-                        s = 32767;
-                    }
-                    kek_audio_write_i16_le_(out_bytes + (size_t)i * 2u, s);
-                }
+            if (v->gain_l == 0 && v->gain_r == 0) {
+                kek_audio_advance_voice_(v, chunk);
             } else {
-                for (uint32_t i = 0u; i < total_samples; ++i) {
-                    int32_t s = accum[i];
-                    if (s < -32768) {
-                        s = -32768;
-                    } else if (s > 32767) {
-                        s = 32767;
-                    }
-                    out_bytes[i] = (uint8_t)((s + 32768) >> 8);
+                kek_audio_mix_voice_(v, accum, chunk, out_channels);
+            }
+        }
+
+        if (out_bits == 16u) {
+            for (uint32_t i = 0u; i < total_samples; ++i) {
+                int32_t s = accum[i];
+                if (s < -32768) {
+                    s = -32768;
+                } else if (s > 32767) {
+                    s = 32767;
                 }
+                kek_audio_write_i16_le_(out_bytes + (size_t)i * 2u, s);
+            }
+        } else {
+            for (uint32_t i = 0u; i < total_samples; ++i) {
+                int32_t s = accum[i];
+                if (s < -32768) {
+                    s = -32768;
+                } else if (s > 32767) {
+                    s = 32767;
+                }
+                out_bytes[i] = (uint8_t)((s + 32768) >> 8);
             }
         }
 

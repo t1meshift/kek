@@ -788,7 +788,8 @@ static void refuse_to_write(KEK_FileLevelError expected, uint16_t index) {
 }
 
 void test_the_writer_refuses_what_the_loader_would(void) {
-    static const KEK_Brush nan_brush[] = {{{{0.f, 0.f, 0.f}, {NAN, 1.f, 1.f}}, 1, 0}};
+    /* DJGPP's NAN is not a constant expression for a static initializer. */
+    const KEK_Brush nan_brush[] = {{{{0.f, 0.f, 0.f}, {NAN, 1.f, 1.f}}, 1, 0}};
     static const char* const empty[] = {""};
     static const char* const nothing[] = {0};
 

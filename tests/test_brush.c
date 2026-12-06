@@ -180,8 +180,10 @@ static int seam_edges(const KEK_model* m, float* xs, int most) {
             KEK_FVec3 p = kek_model_position(m, v[k]), q = kek_model_position(m, v[(k + 1) % 3]);
             if (fabsf(p.z - 6.f) < 0.001f && fabsf(q.z - 6.f) < 0.001f && fabsf(p.y) < 0.001f
                 && fabsf(q.y) < 0.001f && n + 2 <= most) {
-                xs[n++] = fminf(p.x, q.x);
-                xs[n++] = fmaxf(p.x, q.x);
+                /* DJGPP's strict C99 headers don't declare fminf/fmaxf. */
+                const int p_first = p.x <= q.x;
+                xs[n++] = p_first ? p.x : q.x;
+                xs[n++] = p_first ? q.x : p.x;
             }
         }
     }

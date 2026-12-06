@@ -646,7 +646,9 @@ static void kek_music_run_(KEK_Audio* a, int32_t* mus, uint32_t frames, uint32_t
         if (n > frames - done) {
             n = frames - done;
         }
-        kek_music_gains_(a);
+        if (mus) {
+            kek_music_gains_(a);
+        }
         for (uint32_t i = 0u; i < p->song.channels; ++i) {
             KEK_MusicChannel* c = &p->ch[i];
             if (!c->active) {

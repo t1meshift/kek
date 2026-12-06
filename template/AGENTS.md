@@ -662,7 +662,9 @@ and `KEK_AudioSettings`), `kek_file_sound.h` (`.ksb` sound banks), `kek_music.h`
   there is no menu item for it.
 - **DOS sound** (`platform/dos/platform_dos_sb.c`) is a Sound Blaster
   playing an auto-init DMA ring the main loop tops up once a frame from
-  `kek_audio_mix`; the IRQ handler only acknowledges the card. The card
+  `kek_audio_mix` (and advances with `kek_audio_skip` on underrun resync so
+  music tempo holds across slow frames); the IRQ handler only acknowledges
+  the card. The card
   decides the format: an SB16 (DSP 4.x) plays 16-bit stereo, an SB Pro or
   SB 2.0 (DSP 2.01 to 3.x) 8-bit mono, whatever `channels` and `bits` say;
   `rate` and `enabled` are honoured. The settings are `blaster` in

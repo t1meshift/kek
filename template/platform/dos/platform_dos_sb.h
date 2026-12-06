@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include <kek_audio.h>
+#include "platform_dos_sb_ring.h"
 
 /* Sound Blaster output for the DOS platform layer: an auto-init DMA ring
    that the main loop tops up once a frame, from kek_audio_mix(). Not part of
@@ -56,11 +57,7 @@ typedef struct DosSb {
     int dma16;         /* the channel is one of the second controller's */
     int dos_selector;  /* the conventional-memory block, 2x the ring */
     unsigned long ring_phys;
-    unsigned ring_size;  /* bytes, a power of two */
-    unsigned frame_bytes;
-    unsigned write_pos;  /* bytes into the ring */
-    unsigned guard;      /* bytes kept between the play cursor and anything written */
-    unsigned peak_ms;    /* the longest recent frame, decayed */
+    DosSbRing ring;
     uclock_t last_pump;
     int irq_hooked;
     int irq_vector;
@@ -88,7 +85,9 @@ void dos_sb_stop(DosSb* sb);
 
 /* Once a frame: fills the ring from just past what has been written up to a
    lead ahead of the play cursor, at least two frames at target_fps and more
-   if frames have been running longer than that. */
+   if frames have been running longer than that. When a slow frame lets the
+   play cursor overtake the write position, resyncs past the cursor and calls
+   kek_audio_skip() for the unmixed gap so music tempo holds across stalls. */
 void dos_sb_pump(DosSb* sb, KEK_Audio* audio, unsigned target_fps);
 
 #endif // PLATFORM_DOS_SB_H

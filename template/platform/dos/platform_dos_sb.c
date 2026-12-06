@@ -306,7 +306,7 @@ static unsigned dos_sb_play_pos_(const DosSb* sb) {
     DosDmaPorts p = dos_sb_dma_ports_(sb->dma_channel);
     unsigned a = dos_sb_dma_read_count_(&p);
     unsigned b = a;
-    unsigned units = sb->dma16 ? sb->ring_size / 2u : sb->ring_size;
+    unsigned units = sb->dma16 ? sb->ring.ring_size / 2u : sb->ring.ring_size;
     int i;
 
     for (i = 0; i < 8; ++i) {
@@ -410,7 +410,7 @@ static int dos_sb_alloc_ring_(DosSb* sb) {
     unsigned long boundary = sb->dma16 ? 0x20000ul : 0x10000ul;
     unsigned long base, start;
     int seg;
-    unsigned paragraphs = (sb->ring_size * 2u + 15u) / 16u;
+    unsigned paragraphs = (sb->ring.ring_size * 2u + 15u) / 16u;
 
     if (paragraphs > 0xFFFFu) {
         return 0;
@@ -424,7 +424,7 @@ static int dos_sb_alloc_ring_(DosSb* sb) {
        the page boundary the controller's address cannot carry across. */
     base = (unsigned long)seg << 4;
     start = base;
-    if ((base % boundary) + sb->ring_size > boundary) {
+    if ((base % boundary) + sb->ring.ring_size > boundary) {
         start = (base / boundary + 1ul) * boundary;
     }
     sb->ring_phys = start;
@@ -466,6 +466,8 @@ void dos_sb_stop(DosSb* sb) {
 
 int dos_sb_start(DosSb* sb, uint16_t sample_rate) {
     unsigned frame_bytes;
+    unsigned ring_size;
+    unsigned guard;
     unsigned block;
     unsigned bytes_at_rate;
     uint8_t* ring;
@@ -478,12 +480,10 @@ int dos_sb_start(DosSb* sb, uint16_t sample_rate) {
     sb->dma16 = sb->sb16;
     sb->dma_channel = sb->sb16 ? sb->cfg.dma16 : sb->cfg.dma8;
     frame_bytes = sb->sb16 ? 4u : 1u;
-    sb->frame_bytes = frame_bytes;
     bytes_at_rate = (unsigned)sample_rate * frame_bytes;
-    sb->ring_size = dos_sb_pow2_at_least_(bytes_at_rate / 1000u * DOS_SB_RING_MS);
-    sb->guard = ((unsigned)sample_rate * DOS_SB_GUARD_MS / 1000u) * frame_bytes;
-    sb->write_pos = sb->guard;
-    sb->peak_ms = 0;
+    ring_size = dos_sb_pow2_at_least_(bytes_at_rate / 1000u * DOS_SB_RING_MS);
+    guard = ((unsigned)sample_rate * DOS_SB_GUARD_MS / 1000u) * frame_bytes;
+    dos_sb_ring_init(&sb->ring, ring_size, frame_bytes, guard, sample_rate);
     sb->last_pump = 0;
 
     if (!dos_sb_alloc_ring_(sb)) {
@@ -493,17 +493,17 @@ int dos_sb_start(DosSb* sb, uint16_t sample_rate) {
     /* Silence is 0x80 for unsigned 8-bit and 0 for signed 16-bit. The ring
        is looped by the controller, so whatever is in it plays. */
     if (sb->sb16) {
-        memset(ring, 0, sb->ring_size);
+        memset(ring, 0, sb->ring.ring_size);
     } else {
-        memset(ring, 0x80, sb->ring_size);
+        memset(ring, 0x80, sb->ring.ring_size);
     }
     if (!dos_sb_dsp_reset_(sb) || !dos_sb_hook_irq_(sb)) {
         dos_sb_stop(sb);
         return 0;
     }
 
-    block = sb->ring_size / 2u; /* an interrupt every half ring; only the ack matters */
-    dos_sb_dma_program_(sb->dma_channel, sb->ring_phys, sb->ring_size);
+    block = sb->ring.ring_size / 2u; /* an interrupt every half ring; only the ack matters */
+    dos_sb_dma_program_(sb->dma_channel, sb->ring_phys, sb->ring.ring_size);
     sb->running = 1; /* from here stop() must undo the DMA and the DSP */
 
     if (sb->sb16) {
@@ -543,58 +543,37 @@ int dos_sb_start(DosSb* sb, uint16_t sample_rate) {
 
 void dos_sb_pump(DosSb* sb, KEK_Audio* audio, unsigned target_fps) {
     uclock_t now;
-    unsigned interval_ms = 0;
-    unsigned play, ahead, lead, lead_ms, lead_frames, need, first;
-    unsigned mask;
+    uint32_t elapsed_ms = 0u;
+    uint8_t has_elapsed = 0u;
+    uint32_t play;
+    DosSbRingPlan plan;
 
     if (!sb || !audio || !sb->running) {
         return;
     }
-    mask = sb->ring_size - 1u;
     now = uclock();
-    if (sb->last_pump) {
-        unsigned long long d = (unsigned long long)(now - sb->last_pump) * 1000ull / UCLOCKS_PER_SEC;
-        interval_ms = d > 1000ull ? 1000u : (unsigned)d;
+    if (sb->last_pump && now >= sb->last_pump) {
+        unsigned long long max_ticks = (unsigned long long)DOS_SB_RING_MAX_ELAPSED_SEC
+            * (unsigned long long)UCLOCKS_PER_SEC;
+        unsigned long long dt_ticks = (unsigned long long)(now - sb->last_pump);
+        if (dt_ticks > max_ticks) {
+            dt_ticks = max_ticks;
+        }
+        elapsed_ms = (uint32_t)(dt_ticks * 1000ull / (unsigned long long)UCLOCKS_PER_SEC);
+        has_elapsed = 1u;
     }
     sb->last_pump = now ? now : 1;
-    /* The longest recent frame, decaying: a lead sized for the target rate
-       alone repeats the ring on a machine that renders at a third of it. */
-    sb->peak_ms = interval_ms >= sb->peak_ms ? interval_ms : (sb->peak_ms * 7u + interval_ms) / 8u;
 
-    play = dos_sb_play_pos_(sb) & ~(sb->frame_bytes - 1u);
-    ahead = (sb->write_pos - play) & mask;
-    if (ahead > sb->ring_size / 2u) {
-        /* The play cursor passed the write position (a frame longer than
-           the lead): what lies between them is stale data from the last
-           lap, so skip over it instead of filling in behind the cursor. */
-        sb->write_pos = (play + sb->guard) & mask;
-        ahead = sb->guard;
+    play = (uint32_t)dos_sb_play_pos_(sb);
+    dos_sb_ring_plan(&sb->ring, play, elapsed_ms, has_elapsed, (uint32_t)target_fps, &plan);
+    if (plan.skip_frames > 0u) {
+        kek_audio_skip(audio, plan.skip_frames);
     }
-
-    lead_ms = target_fps ? 2000u / target_fps : 66u;
-    if (sb->peak_ms * 3u / 2u > lead_ms) {
-        lead_ms = sb->peak_ms * 3u / 2u;
+    if (plan.first_frames > 0u) {
+        uint8_t* ring = dos_sb_ring_(sb);
+        kek_audio_mix(audio, ring + plan.write_offset, plan.first_frames);
+        if (plan.wrap_frames > 0u) {
+            kek_audio_mix(audio, ring, plan.wrap_frames);
+        }
     }
-    lead_frames = (unsigned)sb->rate * lead_ms / 1000u;
-    lead = lead_frames * sb->frame_bytes + sb->guard;
-    if (lead > sb->ring_size / 2u) {
-        lead = sb->ring_size / 2u;
-    }
-    if (lead <= ahead) {
-        return;
-    }
-    need = (lead - ahead) & ~(sb->frame_bytes - 1u);
-    if (need == 0) {
-        return;
-    }
-    /* Mixed straight into the ring, in two pieces where it wraps. */
-    first = sb->ring_size - sb->write_pos;
-    if (first > need) {
-        first = need;
-    }
-    kek_audio_mix(audio, dos_sb_ring_(sb) + sb->write_pos, first / sb->frame_bytes);
-    if (need > first) {
-        kek_audio_mix(audio, dos_sb_ring_(sb), (need - first) / sb->frame_bytes);
-    }
-    sb->write_pos = (sb->write_pos + need) & mask;
 }

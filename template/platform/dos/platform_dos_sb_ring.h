@@ -10,7 +10,8 @@
    headers so unit tests can exercise it directly on any host. */
 
 /* Maximum backward DMA counter readback jitter treated as wobble rather than
-   nearly a full ring advance (matches dos_sb_play_pos_'s 64-count window). */
+   nearly a full ring advance, in output frames (converted to bytes and capped
+   at an eighth of the ring before comparing). */
 #define DOS_SB_RING_WOBBLE_FRAMES 64u
 
 /* Upper bound on elapsed-time lap disambiguation (seconds) so a corrupt or
